@@ -31,7 +31,7 @@ it('opens plain paths, inline paths and Markdown file links while preserving web
   for (const label of ['src/lib/api.ts', '/workspace/Report draft.md', 'guide']) {
     fireEvent.click(await screen.findByRole('link', { name: label }));
   }
-  expect(openFile.mock.calls).toEqual([['src/lib/api.ts'], ['/workspace/Report draft.md'], ['docs/guide.md']]);
+  expect(openFile.mock.calls).toEqual([['src/lib/api.ts'], ['/workspace/Report draft.md', undefined, true], ['docs/guide.md']]);
   expect(screen.getByRole('link', { name: 'web' }).getAttribute('href')).toBe('https://example.com/a/b');
   expect(screen.queryByRole('link', { name: 'src/private.txt' })).toBeNull();
   await waitFor(() => expect(client.getQueryData(['session-file-exists', 'session', 'docs/missing.md'])).toBe(false));
@@ -50,7 +50,7 @@ it('opens the resolved tab, keeps its draft and preserves selection after failur
   const read = vi.spyOn(api, 'sessionFileRead').mockResolvedValue({ projectId: 'project', path: 'src/file.ts', document });
   const files = useFileStore.getState();
   await files.openSessionFile('session', './src/file.ts', () => true);
-  expect(read).toHaveBeenCalledWith('session', './src/file.ts');
+  expect(read).toHaveBeenCalledWith('session', './src/file.ts', undefined);
   const [tab] = useFileStore.getState().tabs;
   expect(useFileStore.getState().active.project).toBe(tab.id);
   files.edit(tab.id, 'draft');
@@ -64,6 +64,46 @@ it('opens the resolved tab, keeps its draft and preserves selection after failur
   read.mockRejectedValueOnce(new Error('The file could not be found.'));
   await expect(files.openSessionFile('session', 'src/missing.ts', () => true)).rejects.toThrow('could not be found');
   expect(useFileStore.getState()).toBe(state);
+});
+
+it('opens external message paths in one read-only tab and keeps the tab if a later read fails', async () => {
+  const path = '/vault/issue 292/solution-v4-draft.md';
+  const plain = '/vault/notes.md';
+  const document = { text: 'original', writable: false };
+  const exists = vi.spyOn(api, 'sessionFileExists').mockImplementation(async (_session, reference, allowExternal) =>
+    allowExternal === true && (reference === path || reference === plain));
+  const read = vi.spyOn(api, 'sessionFileRead').mockResolvedValue({ projectId: 'project', path, document });
+  const openFile = vi.fn((reference, position, allowExternal) =>
+    useFileStore.getState().openSessionFile('session', reference, () => true, position, allowExternal).catch(() => undefined));
+  render(<QueryClientProvider client={new QueryClient()}>
+    <Markdown
+      text={`See \`${path}\`, ${plain}, [line 4](</vault/issue 292/solution-v4-draft.md:4:2>), and [missing](/vault/deleted.md).`}
+      sessionId="session"
+      openFile={openFile}
+    />
+  </QueryClientProvider>);
+
+  const draft = await screen.findByRole('link', { name: path });
+  expect(screen.getByRole('link', { name: plain })).toBeTruthy();
+  expect(exists).toHaveBeenCalledWith('session', path, true);
+  expect(read).not.toHaveBeenCalled();
+  fireEvent.click(draft);
+  await waitFor(() => expect(useFileStore.getState().tabs).toHaveLength(1));
+  const [tab] = useFileStore.getState().tabs;
+  expect(tab).toMatchObject({ path, document });
+  expect(useFileStore.getState().active.project).toBe(tab.id);
+  expect(read).toHaveBeenLastCalledWith('session', path, true);
+
+  fireEvent.click(screen.getByRole('link', { name: 'line 4' }));
+  await waitFor(() => expect(useFileStore.getState().tabs[0].position).toEqual({ line: 4, column: 2 }));
+  expect(useFileStore.getState().tabs).toHaveLength(1);
+
+  const state = useFileStore.getState();
+  read.mockRejectedValueOnce(new Error('The file could not be found.'));
+  fireEvent.click(draft);
+  await openFile.mock.results[2].value;
+  expect(useFileStore.getState()).toBe(state);
+  expect(screen.queryByRole('link', { name: 'missing' })).toBeNull();
 });
 
 it('resolves locations and inline filenames while checking only the file path', async () => {

@@ -174,10 +174,10 @@ export const api = {
     invoke<ProjectFileEntry[]>('project_files_search', { projectId, query }),
   projectFileRead: (projectId: string, path: string) =>
     invoke<ProjectFileDocument>('project_file_read', { projectId, path }),
-  sessionFileExists: (sessionId: string, path: string) =>
-    invoke<boolean>('session_file_exists', { sessionId, path }),
-  sessionFileRead: (sessionId: string, path: string) =>
-    invoke<{ projectId: string; path: string; document: ProjectFileDocument }>('session_file_read', { sessionId, path }),
+  sessionFileExists: (sessionId: string, path: string, allowExternal?: boolean) =>
+    invoke<boolean>('session_file_exists', { sessionId, path, allowExternal }),
+  sessionFileRead: (sessionId: string, path: string, allowExternal?: boolean) =>
+    invoke<{ projectId: string; path: string; document: ProjectFileDocument }>('session_file_read', { sessionId, path, allowExternal }),
   absoluteFileRead: (path: string) =>
     invoke<ProjectFileDocument>('absolute_file_read', { path }),
   absoluteFilesSearch: (path: string) =>

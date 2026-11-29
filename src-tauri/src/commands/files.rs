@@ -137,10 +137,19 @@ fn session_workspace(st: &St<'_>, session_id: &str) -> AppResult<store::Workspac
 }
 
 #[tauri::command]
-pub async fn session_file_exists(st: St<'_>, session_id: String, path: String) -> AppResult<bool> {
+pub async fn session_file_exists(
+    st: St<'_>,
+    session_id: String,
+    path: String,
+    allow_external: Option<bool>,
+) -> AppResult<bool> {
     let workspace = session_workspace(&st, &session_id)?;
     tokio::task::spawn_blocking(move || {
-        crate::project_files::workspace_file_exists(Path::new(&workspace.work_dir), Path::new(&path))
+        crate::project_files::reference_exists(
+            Path::new(&workspace.work_dir),
+            Path::new(&path),
+            allow_external.unwrap_or_default(),
+        )
     })
     .await
     .map_err(|error| AppError::new("file_task", error.to_string()))
@@ -151,13 +160,15 @@ pub async fn session_file_read(
     st: St<'_>,
     session_id: String,
     path: String,
+    allow_external: Option<bool>,
 ) -> AppResult<SessionFile> {
     let workspace = session_workspace(&st, &session_id)?;
     tokio::task::spawn_blocking(move || {
-        let (path, document) = crate::project_files::read_workspace(
+        let (path, document) = crate::project_files::read_reference(
             Path::new(&workspace.work_dir),
             Path::new(&path),
             workspace.dir_kind == "worktree",
+            allow_external.unwrap_or_default(),
         )?;
         Ok(SessionFile {
             project_id: workspace.project_id,

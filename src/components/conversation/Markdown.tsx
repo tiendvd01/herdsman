@@ -23,7 +23,7 @@ function makeComponents(streaming: boolean, sessionId?: string, openFile?: OpenF
     a: ({ href, children }) => {
       const path = openFile && markdownFilePath(href);
       return path && sessionId && openFile ? (
-        <FileLink sessionId={sessionId} {...fileReference(path)} open={openFile}>{children}</FileLink>
+        <FileLink sessionId={sessionId} {...fileReference(path)} open={openFile} allowExternal>{children}</FileLink>
       ) : (
         <a href={href} target="_blank" rel="noreferrer noopener">{children}</a>
       );

@@ -4,7 +4,7 @@ import { useQuery } from '@tanstack/react-query';
 import { api } from '@/lib/api';
 import type { FilePosition } from '@/stores/useFileStore';
 
-export type OpenFile = (path: string, position?: FilePosition) => void;
+export type OpenFile = (path: string, position?: FilePosition, allowExternal?: boolean) => void;
 
 export function fileReference(reference: string) {
   const match = /^(.+?):([1-9]\d*)(?::([1-9]\d*))?$/.exec(reference);
@@ -12,17 +12,19 @@ export function fileReference(reference: string) {
     : { path: reference };
 }
 
-export function FileLink({ sessionId, path, position, open, children }: {
+export function FileLink({ sessionId, path, position, open, allowExternal, children }: {
   sessionId: string;
   path: string;
   position?: FilePosition;
   open: OpenFile;
+  allowExternal?: boolean;
   children: ReactNode;
 }) {
   const pathLabel = usePathLabel();
+  const external: [true] | [] = allowExternal && path.startsWith('/') ? [true] : [];
   const { data: exists } = useQuery({
-    queryKey: ['session-file-exists', sessionId, path],
-    queryFn: () => api.sessionFileExists(sessionId, path),
+    queryKey: ['session-file-exists', sessionId, path, ...external],
+    queryFn: () => api.sessionFileExists(sessionId, path, ...external),
     retry: false,
     staleTime: 5_000,
   });
@@ -31,7 +33,12 @@ export function FileLink({ sessionId, path, position, open, children }: {
     ? cloneElement(children, {}, pathLabel(path))
     : children === path ? pathLabel(path) : children;
   return (
-    <button type="button" role="link" className="cursor-pointer text-left text-primary underline underline-offset-2 focus-visible:outline-ring" onClick={() => position ? open(path, position) : open(path)}>
+    <button
+      type="button"
+      role="link"
+      className="max-w-full cursor-pointer wrap-anywhere text-left text-primary underline underline-offset-2 focus-visible:outline-ring"
+      onClick={() => position || external.length ? open(path, position, ...external) : open(path)}
+    >
       {label}
     </button>
   );

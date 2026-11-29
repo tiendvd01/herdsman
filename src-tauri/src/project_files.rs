@@ -215,28 +215,48 @@ fn read_document(path: &Path) -> AppResult<Document> {
 }
 
 pub(crate) fn resolve_workspace(root: &Path, path: &Path) -> AppResult<(PathBuf, String)> {
+    resolve_reference(root, path, false)
+}
+
+fn resolve_reference(
+    root: &Path,
+    reference: &Path,
+    allow_external: bool,
+) -> AppResult<(PathBuf, String)> {
     let root = root.canonicalize()?;
-    let path = root.join(path).canonicalize()?;
-    let relative = path
-        .strip_prefix(&root)
-        .map_err(|_| AppError::new("outside_workspace", "The file is outside this workspace."))?;
-    let relative = relative
+    let path = root.join(reference).canonicalize()?;
+    let relative = match path.strip_prefix(&root) {
+        Ok(relative) => Some(relative),
+        Err(_) if allow_external && reference.is_absolute() => None,
+        Err(_) => return Err(AppError::new("outside_workspace", "The file is outside this workspace.")),
+    };
+    let tab_path = relative
+        .unwrap_or(&path)
         .to_str()
-        .ok_or_else(|| AppError::new("invalid_path", "Choose a UTF-8 file path."))?;
-    let path = resolve(&root, relative)?;
-    let relative = relative.to_owned();
-    Ok((path, relative))
+        .ok_or_else(|| AppError::new("invalid_path", "Choose a UTF-8 file path."))?
+        .to_owned();
+    let path = if relative.is_some() {
+        resolve(&root, &tab_path)?
+    } else {
+        path
+    };
+    Ok((path, tab_path))
 }
 
-pub fn workspace_file_exists(root: &Path, path: &Path) -> bool {
-    resolve_workspace(root, path).is_ok_and(|(path, _)| path.is_file())
+pub fn reference_exists(root: &Path, path: &Path, allow_external: bool) -> bool {
+    resolve_reference(root, path, allow_external).is_ok_and(|(path, _)| path.is_file())
 }
 
-pub fn read_workspace(root: &Path, path: &Path, is_worktree: bool) -> AppResult<(String, Document)> {
-    let (path, relative) = resolve_workspace(root, path)?;
-    if !is_worktree {
+pub fn read_reference(
+    root: &Path,
+    path: &Path,
+    is_worktree: bool,
+    allow_external: bool,
+) -> AppResult<(String, Document)> {
+    let (path, tab_path) = resolve_reference(root, path, allow_external)?;
+    if !is_worktree && !Path::new(&tab_path).is_absolute() {
         let document = read_document(&path)?;
-        return Ok((relative, document));
+        return Ok((tab_path, document));
     }
     let document = read_absolute(&path)?;
     let tab_path = path.to_str()
@@ -382,10 +402,13 @@ mod tests {
         fs::write(root.join("draft note.md"), "workspace content").unwrap();
         fs::write(dir.path().join("draft note.md"), "other content").unwrap();
 
-        let (path, document) = read_workspace(&root, Path::new("./draft note.md"), false).unwrap();
+        let (path, document) = read_reference(&root, Path::new("./draft note.md"), false, false).unwrap();
         assert_eq!(path, "draft note.md");
         assert_eq!(document.text, "workspace content");
-        let (path, document) = read_workspace(&root, &root.join("draft note.md"), true).unwrap();
+        let (path, document) = read_reference(&root, &root.join("draft note.md"), false, true).unwrap();
+        assert_eq!(path, "draft note.md");
+        assert!(document.writable);
+        let (path, document) = read_reference(&root, &root.join("draft note.md"), true, false).unwrap();
         assert_eq!(
             path,
             root.canonicalize().unwrap().join("draft note.md").to_str().unwrap()
@@ -401,16 +424,53 @@ mod tests {
         fs::write(dir.path().join("outside.txt"), "outside").unwrap();
         fs::write(root.join("binary.dat"), b"a\0b").unwrap();
         for reference in ["../outside.txt", "missing.txt", ".", "binary.dat"] {
-            assert!(read_workspace(&root, Path::new(reference), false).is_err(), "{reference}");
-            assert_eq!(workspace_file_exists(&root, Path::new(reference)), reference == "binary.dat");
+            assert!(read_reference(&root, Path::new(reference), false, false).is_err(), "{reference}");
+            assert_eq!(reference_exists(&root, Path::new(reference), false), reference == "binary.dat");
         }
-        assert!(read_workspace(&root, &dir.path().join("outside.txt"), false).is_err());
+        assert!(read_reference(&root, &dir.path().join("outside.txt"), false, false).is_err());
         #[cfg(unix)]
         {
             std::os::unix::fs::symlink(dir.path().join("outside.txt"), root.join("alias.txt")).unwrap();
-            assert!(read_workspace(&root, Path::new("alias.txt"), false).is_err());
-            assert!(!workspace_file_exists(&root, Path::new("alias.txt")));
+            assert!(read_reference(&root, Path::new("alias.txt"), false, false).is_err());
+            assert!(!reference_exists(&root, Path::new("alias.txt"), false));
         }
+    }
+
+    #[test]
+    fn opens_external_absolute_references_only_when_enabled() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("workspace");
+        let outside = dir.path().join("issue 292");
+        fs::create_dir(&root).unwrap();
+        fs::create_dir(&outside).unwrap();
+        let draft = outside.join("solution-v4-draft.md");
+        fs::write(&draft, "# External draft").unwrap();
+
+        assert!(!reference_exists(&root, &draft, false));
+        assert!(reference_exists(&root, &draft, true));
+        let (path, document) = read_reference(&root, &draft, true, true).unwrap();
+        assert_eq!(Path::new(&path), draft.canonicalize().unwrap());
+        assert_eq!(document.text, "# External draft");
+        assert!(!document.writable);
+
+        let escape = Path::new("../issue 292/solution-v4-draft.md");
+        assert!(!reference_exists(&root, escape, true));
+        assert!(read_reference(&root, escape, true, true).is_err());
+        #[cfg(unix)]
+        {
+            let alias = root.join("alias.md");
+            std::os::unix::fs::symlink(&draft, &alias).unwrap();
+            assert!(!reference_exists(&root, Path::new("alias.md"), true));
+            assert_eq!(read_reference(&root, &alias, false, true).unwrap().0, path);
+        }
+
+        assert!(!reference_exists(&root, &outside, true));
+        assert!(read_reference(&root, &outside, false, true).is_err());
+        fs::write(&draft, b"a\0b").unwrap();
+        assert!(read_reference(&root, &draft, false, true).is_err());
+        fs::remove_file(&draft).unwrap();
+        assert!(!reference_exists(&root, &draft, true));
+        assert!(read_reference(&root, &draft, false, true).is_err());
     }
 
     #[test]
@@ -510,7 +570,7 @@ mod tests {
         assert_eq!(list(root, ".claude/skills").unwrap()[0].path, relative);
         assert_eq!(search(root, "example").unwrap()[0].path, relative);
         assert_eq!(read(root, relative).unwrap().text, "example");
-        assert_eq!(read_workspace(root, &root.join(relative), true).unwrap().1.text, "example");
+        assert_eq!(read_reference(root, &root.join(relative), true, false).unwrap().1.text, "example");
     }
 
     #[test]
