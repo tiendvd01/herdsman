@@ -2,13 +2,15 @@ import { ModuleHeader } from './ModuleHeader';
 import { isTauri, invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
 import { getCurrentWindow } from '@tauri-apps/api/window';
+import { check } from '@tauri-apps/plugin-updater';
+import { useQuery } from '@tanstack/react-query';
 import { useFileClose } from '@/components/files/FileCloseDialog';
 import { isDirty, useFileStore } from '@/stores/useFileStore';
 import { toast } from '@/components/ui/toast';
 import { errMsg } from '@/lib/api';
 import { Sidebar } from './Sidebar';
 import { WorkspaceView } from './WorkspaceView';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { RightPanel } from '@/components/panels/RightPanel';
 import lightIconUrl from '@/assets/herdsman_lightmode.png';
 import darkIconUrl from '@/assets/herdsman_darkmode.png';
@@ -30,6 +32,25 @@ import { useUiStore } from '@/stores/useUiStore';
 export function AppShell() {
   useZoomEffect();
   const fileClose = useFileClose();
+  const installingUpdate = useRef(false);
+  const [restarting, setRestarting] = useState(false);
+  const update = useQuery({
+    queryKey: ['downloaded-app-update'],
+    enabled: import.meta.env.PROD && IS_MAC && isTauri(),
+    queryFn: async () => {
+      const next = await check({ timeout: 15000 });
+      if (!next) return null;
+      try {
+        await next.download();
+        return next;
+      } catch (error) {
+        await next.close().catch(() => {});
+        throw error;
+      }
+    },
+    staleTime: Infinity,
+    refetchInterval: ({ state }) => state.data ? false : 60 * 60 * 1000,
+  });
   const { appearance } = useThemeColors();
   const pullRequests = usePullRequests();
   const screen = useUiStore((s) => s.screen);
@@ -56,29 +77,45 @@ export function AppShell() {
     if (projectSettingsVisible && projectQuery.isSuccess) setSkillsSelection(skillsProjectId);
   }, [projectSettingsVisible, projectQuery.isSuccess, skillsProjectId]);
 
+  function reviewFiles(finish: () => void) {
+    if (installingUpdate.current) return;
+    const { tabs } = useFileStore.getState();
+    if (tabs.some((file) => file.saving)) {
+      toast('Wait for the file to finish saving before quitting.', 'error');
+      return;
+    }
+    const dirty = tabs.find(isDirty);
+    if (dirty) fileClose.close(dirty, () => reviewFiles(finish));
+    else finish();
+  }
+
+  async function restartToUpdate() {
+    const next = update.data;
+    if (!next || installingUpdate.current) return;
+    installingUpdate.current = true;
+    setRestarting(true);
+    try {
+      await next.install();
+      await invoke('exit_after_file_review', { restart: true });
+    } catch (error) {
+      installingUpdate.current = false;
+      setRestarting(false);
+      toast(errMsg(error), 'error');
+    }
+  }
+
   useEffect(() => {
     if (!isTauri()) return;
-    const nativeWindow = getCurrentWindow();
-    function finish() {
+    const quit = () => reviewFiles(() => {
       void invoke('exit_after_file_review').catch((error) => toast(errMsg(error), 'error'));
-    }
-    function review() {
-      const { tabs } = useFileStore.getState();
-      if (tabs.some((file) => file.saving)) {
-        toast('Wait for the file to finish saving before quitting.', 'error');
-        return;
-      }
-      const dirty = tabs.find(isDirty);
-      if (dirty) fileClose.close(dirty, review);
-      else finish();
-    }
-    const stop = [
-      listen('review-files-before-quit', review),
-      nativeWindow.onCloseRequested((event) => {
+    });
+    const stop = [listen('review-files-before-quit', quit)];
+    if (!IS_MAC) {
+      stop.push(getCurrentWindow().onCloseRequested((event) => {
         event.preventDefault();
-        review();
-      }),
-    ];
+        quit();
+      }));
+    }
     return () => {
       for (const listener of stop) void listener.then((unlisten) => unlisten()).catch(() => {});
     };
@@ -137,7 +174,9 @@ export function AppShell() {
         <div hidden={!projectsVisible} className={!projectsVisible ? undefined : 'contents'}><RightPanel /></div>
         <ZoomIndicator />
       </div>
-      <StatusBar workspaceId={workspaceId} projectId={terminalProjectId ?? null} />
+      <StatusBar workspaceId={workspaceId} projectId={terminalProjectId ?? null}
+        updateVersion={update.data?.version} restarting={restarting}
+        onRestartToUpdate={() => reviewFiles(() => void restartToUpdate())} />
     </div>
   );
 }

@@ -11,10 +11,14 @@ import { useAppInfo } from '@/lib/queries';
 import { cn } from '@/lib/utils';
 import { useUiStore } from '@/stores/useUiStore';
 import { AccountUsage } from './AccountUsage';
+import { version } from '../../../src-tauri/tauri.conf.json';
 
-export function StatusBar({ workspaceId, projectId }: {
+export function StatusBar({ workspaceId, projectId, updateVersion, restarting, onRestartToUpdate }: {
   workspaceId: string | null;
   projectId: string | null;
+  updateVersion?: string;
+  restarting?: boolean;
+  onRestartToUpdate?: () => void;
 }) {
   const { data, isError } = useAppInfo();
   const [open, setOpen] = useState(false);
@@ -81,6 +85,14 @@ export function StatusBar({ workspaceId, projectId }: {
           )}
         </div>
         <div className="flex items-center gap-1">
+          <span className="tabular-nums">v{version}</span>
+          {updateVersion && (
+            <Tooltip content={`Herdsman v${updateVersion} is ready to install`}>
+              <Button variant="muted" size="xs" disabled={restarting} onClick={onRestartToUpdate}>
+                {restarting ? 'Restarting…' : 'Restart to Update'}
+              </Button>
+            </Tooltip>
+          )}
           <AccountUsage />
           <Button variant="muted" size="xs" aria-expanded={open} aria-controls={open ? "floating-terminal-panel" : undefined}
             onClick={() => desktop ? setOpen(!open) : toast('Terminal is available in the desktop app.', 'error')}>

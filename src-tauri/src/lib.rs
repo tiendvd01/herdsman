@@ -196,12 +196,19 @@ fn set_shortcut_accelerators(
 }
 
 #[tauri::command]
-fn exit_after_file_review(app: tauri::AppHandle) {
-    app.exit(0);
+fn exit_after_file_review(app: tauri::AppHandle, restart: Option<bool>) {
+    if restart == Some(true) {
+        app.request_restart();
+    } else {
+        app.exit(0);
+    }
 }
 
 pub fn run() {
-    tauri::Builder::default()
+    let builder = tauri::Builder::default();
+    #[cfg(target_os = "macos")]
+    let builder = builder.plugin(tauri_plugin_updater::Builder::new().build());
+    builder
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_notification::init())
         .setup(|app| {
@@ -354,13 +361,33 @@ pub fn run() {
             exit_after_file_review,
             set_shortcut_accelerators,
         ])
+        .on_window_event(|window, event| {
+            if cfg!(target_os = "macos") && window.label() == "main" {
+                if let tauri::WindowEvent::CloseRequested { api, .. } = event {
+                    api.prevent_close();
+                    let _ = window.hide();
+                }
+            }
+        })
         .build(tauri::generate_context!())
         .expect("failed to start Herdsman")
         .run(|app, event| {
+            #[cfg(target_os = "macos")]
+            if let tauri::RunEvent::Reopen { has_visible_windows: false, .. } = event {
+                if let Some(window) = app.get_webview_window("main") {
+                    let _ = window.show();
+                    let _ = window.set_focus();
+                }
+            }
+
             if let tauri::RunEvent::ExitRequested { code: None, api, .. } = event {
                 if let Some(window) = app.get_webview_window("main") {
                     if window.emit("review-files-before-quit", ()).is_ok() {
                         api.prevent_exit();
+                        if matches!(window.is_visible(), Ok(false)) {
+                            let _ = window.show();
+                            let _ = window.set_focus();
+                        }
                     }
                 }
             }

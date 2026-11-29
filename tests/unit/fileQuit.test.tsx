@@ -5,17 +5,27 @@ import { AppShell } from '@/components/layout/AppShell';
 import { useFileStore } from '@/stores/useFileStore';
 
 const native = vi.hoisted(() => ({
+  isMac: false,
   invoke: vi.fn(async () => {}),
   listen: vi.fn(async (_name: string, _callback: () => void) => () => {}),
   onCloseRequested: vi.fn(async (_callback: (event: { preventDefault: () => void }) => void) => () => {}),
+  check: vi.fn(),
 }));
 
 vi.mock('@tauri-apps/api/core', () => ({ isTauri: () => true, invoke: native.invoke }));
 vi.mock('@tauri-apps/api/event', () => ({ listen: native.listen }));
 vi.mock('@tauri-apps/api/window', () => ({ getCurrentWindow: () => ({ onCloseRequested: native.onCloseRequested }) }));
+vi.mock('@tauri-apps/plugin-updater', () => ({ check: native.check }));
+vi.mock('@/lib/platform', async (importOriginal) => ({
+  ...await importOriginal<typeof import('@/lib/platform')>(),
+  get IS_MAC() { return native.isMac; },
+}));
 vi.mock('@/components/layout/PullRequests', () => ({ usePullRequests: () => ({ unread: 0, projectQuery: { data: [] } }) }));
 vi.mock('@/components/layout/NavigationRail', () => ({ NavigationRail: () => null }));
-vi.mock('@/components/layout/StatusBar', () => ({ StatusBar: () => null }));
+vi.mock('@/components/layout/StatusBar', () => ({
+  StatusBar: ({ updateVersion, onRestartToUpdate }: { updateVersion?: string; onRestartToUpdate: () => void }) =>
+    updateVersion ? <button onClick={onRestartToUpdate}>Restart to Update</button> : null,
+}));
 vi.mock('@/components/layout/Sidebar', () => ({ Sidebar: () => null }));
 vi.mock('@/components/layout/WorkspaceView', () => ({ WorkspaceView: () => null }));
 vi.mock('@/components/layout/ZoomIndicator', () => ({ ZoomIndicator: () => null }));
@@ -24,8 +34,53 @@ vi.mock('@/lib/zoomShortcuts', () => ({ useZoomEffect: () => {} }));
 
 afterEach(() => {
   cleanup();
+  native.isMac = false;
+  vi.unstubAllEnvs();
   useFileStore.setState({ tabs: [], active: {} });
   vi.clearAllMocks();
+});
+
+it('downloads the update and reviews drafts before installing and restarting', async () => {
+  vi.stubEnv('PROD', true);
+  native.isMac = true;
+  const download = vi.fn(async () => {});
+  const install = vi.fn(async () => {});
+  native.check.mockResolvedValue({ version: '0.1.2', download, install });
+  useFileStore.setState({ tabs: [
+    { id: 'one', projectId: 'p', path: 'note.txt', name: 'note.txt',
+      document: { text: 'saved', writable: true }, draft: 'unsaved' },
+  ] });
+  render(<QueryClientProvider client={new QueryClient()}><AppShell /></QueryClientProvider>);
+  const restart = await screen.findByRole('button', { name: 'Restart to Update' });
+  expect(download).toHaveBeenCalledOnce();
+  fireEvent.click(restart);
+  fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+  expect(install).not.toHaveBeenCalled();
+  expect(useFileStore.getState().tabs[0].draft).toBe('unsaved');
+
+  fireEvent.click(restart);
+  fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+  await waitFor(() => expect(native.invoke).toHaveBeenCalledWith('exit_after_file_review', { restart: true }));
+  expect(native.invoke).toHaveBeenNthCalledWith(1, 'project_file_save', {
+    projectId: 'p', path: 'note.txt', baseline: 'saved', text: 'unsaved',
+  });
+  expect(native.invoke.mock.invocationCallOrder[0]).toBeLessThan(install.mock.invocationCallOrder[0]);
+  expect(install.mock.invocationCallOrder[0]).toBeLessThan(native.invoke.mock.invocationCallOrder[1]);
+});
+
+it('leaves macOS window closing to the native handler and reviews drafts on quit', () => {
+  native.isMac = true;
+  useFileStore.setState({ tabs: [
+    { id: 'one', projectId: 'p', path: 'note.txt', name: 'note.txt',
+      document: { text: 'saved', writable: true }, draft: 'unsaved' },
+  ] });
+  render(<QueryClientProvider client={new QueryClient()}><AppShell /></QueryClientProvider>);
+  expect(native.onCloseRequested).not.toHaveBeenCalled();
+
+  expect(native.listen.mock.calls[0][0]).toBe('review-files-before-quit');
+  act(() => native.listen.mock.calls[0][1]());
+  expect(screen.getByRole('button', { name: 'Save' })).toBeTruthy();
+  expect(native.invoke).not.toHaveBeenCalled();
 });
 
 it('holds a native close request until the file draft has been reviewed', async () => {

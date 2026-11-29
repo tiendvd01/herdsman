@@ -97,3 +97,24 @@ it('uses the latest item from the displayed session and handles image-only promp
   act(() => useSessionStore.getState().reset('claude'));
   expect(screen.queryByRole('button', { name: jumpLabel })).toBeNull();
 });
+
+it('keeps the original prompt in view after jumping to it near the bottom', () => {
+  vi.spyOn(HTMLElement.prototype, 'offsetHeight', 'get').mockImplementation(function (this: HTMLElement) {
+    if (this.dataset.index === '2') return 40;
+    if (this.dataset.index === '6') return 20;
+    return this.hasAttribute('data-index') ? 120 : 360;
+  });
+  vi.spyOn(HTMLElement.prototype, 'scrollHeight', 'get').mockReturnValue(660);
+  const { applyEvents } = useSessionStore.getState();
+  applyEvents('codex', [...replies(1, 2), userMessage(3, 'Nearby prompt'), ...replies(4, 3)]);
+  render(<MessageList sessionId="codex" working agentName="Codex" />);
+  const viewport = screen.getByRole('region', { name: 'Conversation' });
+
+  scroll(viewport, 0);
+  scroll(viewport, 290);
+  fireEvent.click(screen.getByRole('button', { name: jumpLabel }));
+  expect(viewport.scrollTop).toBe(240);
+  fireEvent.scroll(viewport);
+  act(() => applyEvents('codex', [{ type: 'delta', seq: 7, ts: 7, message_id: 'live', text: 'More' }]));
+  expect(viewport.scrollTop).toBe(240);
+});

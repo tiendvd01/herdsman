@@ -36,6 +36,7 @@ keyring = { version = "3", features = ["apple-native"] }
 
 # spec 010: list installed font families for Settings → Appearance.
 [target.'cfg(target_os = "macos")'.dependencies]
+tauri-plugin-updater = "2"
 core-text = "21"
 block2 = "0.6"
 objc2-user-notifications = { version = "0.3", default-features = false, features = ["std", "UNUserNotificationCenter", "block2"] }

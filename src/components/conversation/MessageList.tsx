@@ -44,6 +44,7 @@ export function MessageList({ sessionId, working, agentName }: { sessionId: stri
   const hasStream = useSessionStore((s) => !!s.sessions[sessionId]?.streaming);
   const parentRef = useRef<HTMLDivElement>(null);
   const stick = useRef(true);
+  const lastScrollTop = useRef(0);
   const [selection, setSelection] = useState<ImageSelection | null>(null);
   const fileRequest = useRef(0);
   useEffect(() => () => { fileRequest.current += 1; }, [sessionId]);
@@ -116,7 +117,11 @@ export function MessageList({ sessionId, working, agentName }: { sessionId: stri
             title="Jump to latest user message"
             onClick={() => {
               stick.current = false;
-              parentRef.current?.focus({ preventScroll: true });
+              const el = parentRef.current;
+              if (el) {
+                lastScrollTop.current = el.scrollTop;
+                el.focus({ preventScroll: true });
+              }
               v.scrollToIndex(latestUserMessage.index, { align: 'start' });
             }}
           >
@@ -135,7 +140,10 @@ export function MessageList({ sessionId, working, agentName }: { sessionId: stri
         onScroll={(e) => {
           const el = e.currentTarget;
           if (previewScrollTop.current !== null) return;
-          stick.current = el.scrollHeight - el.scrollTop - el.clientHeight < 80;
+          const scrollingDown = el.scrollTop > lastScrollTop.current;
+          lastScrollTop.current = el.scrollTop;
+          stick.current = (stick.current || scrollingDown)
+            && el.scrollHeight - el.scrollTop - el.clientHeight < 80;
         }}
       >
         <div ref={innerRef} style={{ height: v.getTotalSize(), position: 'relative' }}>

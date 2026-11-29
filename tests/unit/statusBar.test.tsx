@@ -6,6 +6,7 @@ import { Toaster } from '@/components/ui/toast';
 import { TooltipProvider } from '@/components/ui/tooltip';
 import { api } from '@/lib/api';
 import { qk } from '@/lib/queries';
+import { version } from '../../src-tauri/tauri.conf.json';
 
 vi.mock('@tauri-apps/api/core', () => ({
   isTauri: () => true,
@@ -42,6 +43,7 @@ it('toggles the numbered terminal tabs, switches shells and creates a new shell 
   );
 
   expect(screen.getByText('Checking hc…')).toBeTruthy();
+  expect(screen.getByText(`v${version}`)).toBeTruthy();
   act(() => { client.setQueryData(qk.appInfo, { ...info, hc_connected: false, hc_path: null }); });
   expect(await screen.findByText('hc not installed')).toBeTruthy();
   act(() => { client.setQueryData(qk.appInfo, { ...info, hc_connected: false }); });

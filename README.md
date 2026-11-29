@@ -53,6 +53,12 @@ To work on the frontend by itself, run `pnpm dev` and open `http://localhost:142
 
 The DMG installer is written to `src-tauri/target/release/bundle/dmg/`. The packaging process bundles Node.js, the Codex CLI, and the sidecar dependencies with the app.
 
+### macOS updates
+
+`pnpm tauri build --bundles app` creates a standalone app in `src-tauri/target/release/bundle/macos/`. Install the first updater-enabled build in Applications. The status bar shows the installed version and offers **Restart to Update** once a signed release has been downloaded.
+
+To publish an update, set the repository secret `TAURI_SIGNING_PRIVATE_KEY` to the key matching the updater public key in `src-tauri/tauri.conf.json`. Set `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` if the key is password-protected. Increase the version in `tauri.conf.json`, then push the matching `vX.Y.Z` tag. The macOS release workflow creates a draft GitHub release with a signed app archive for each architecture and a shared `latest.json`. Publish the draft after both builds finish successfully.
+
 ## Repository structure
 
 | Directory | Contents |
