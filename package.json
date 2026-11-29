@@ -8,6 +8,7 @@
     "dev": "vite",
     "prebuild": "node scripts/gen-theme-css.mjs",
     "build": "tsc --noEmit && vite build",
+    "build:bundle": "tauri build --bundles app",
     "build:installer": "tauri build --bundles dmg",
     "preview": "vite preview",
     "tauri": "tauri",

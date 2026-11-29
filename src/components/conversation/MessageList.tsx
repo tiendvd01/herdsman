@@ -1,5 +1,5 @@
 // Long conversations use a virtual list; each row subscribes on its own so deltas only re-render the live part.
-import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { skipToken, useQuery } from '@tanstack/react-query';
 import { useVirtualizer } from '@tanstack/react-virtual';
 import { AlertCircle, ArrowUp, Info, Terminal } from 'lucide-react';
@@ -30,16 +30,12 @@ const activityStatusLabel = {
 export function MessageList({ sessionId, working, agentName }: { sessionId: string; working: boolean; agentName: string }) {
   const items = useSessionStore((s) => s.sessions[sessionId]?.items);
   const count = items?.length ?? 0;
-  const latestUserMessage = useMemo(() => {
-    if (!items) return null;
-    for (let index = items.length - 1; index >= 0; index--) {
-      const item = items[index];
-      if (item.kind !== 'user') continue;
-      const images = item.images.length;
-      const preview = item.text.trim() || (images ? `${images} ${images === 1 ? 'image' : 'images'}` : 'User message');
-      return { index, preview };
-    }
-    return null;
+  const userMessageIndices = useMemo(() => {
+    const indices: number[] = [];
+    items?.forEach((item, index) => {
+      if (item.kind === 'user') indices.push(index);
+    });
+    return indices;
   }, [items]);
   const hasStream = useSessionStore((s) => !!s.sessions[sessionId]?.streaming);
   const parentRef = useRef<HTMLDivElement>(null);
@@ -99,22 +95,44 @@ export function MessageList({ sessionId, working, agentName }: { sessionId: stri
   }, []);
 
   const rows = v.getVirtualItems();
-  const firstRow = rows[0];
-  const latestRow = rows.find((row) => row.index === latestUserMessage?.index);
-  // An unmounted message can still be older than the first rendered row.
-  const showPreview = latestUserMessage && firstRow && (latestRow
-    ? latestRow.end <= (v.scrollOffset ?? 0)
-    : latestUserMessage.index < firstRow.index);
+  const [hiddenMessageIndex, setHiddenMessageIndex] = useState<number | null>(null);
+  function updatePreview() {
+    const viewport = parentRef.current;
+    const firstRow = rows[0];
+    const lastRow = rows[rows.length - 1];
+    if (!viewport || !firstRow || !lastRow) {
+      setHiddenMessageIndex(null);
+      return;
+    }
+
+    const viewportTop = viewport.getBoundingClientRect().top + viewport.clientTop;
+    for (let position = userMessageIndices.length - 1; position >= 0; position--) {
+      const index = userMessageIndices[position];
+      if (index > lastRow.index) continue;
+      if (index < firstRow.index) {
+        setHiddenMessageIndex(index);
+        return;
+      }
+
+      const rect = innerRef.current?.querySelector(`[data-index="${index}"]`)?.getBoundingClientRect();
+      if (!rect || rect.top > viewportTop) continue;
+      setHiddenMessageIndex(rect.bottom <= viewportTop ? index : null);
+      return;
+    }
+    setHiddenMessageIndex(null);
+  }
+  useLayoutEffect(updatePreview);
+  const pinnedMessage = hiddenMessageIndex === null ? null : items?.[hiddenMessageIndex];
 
   return (
     <>
-      {showPreview && (
+      {pinnedMessage?.kind === 'user' && hiddenMessageIndex !== null && (
         <div className={`${COLUMN} shrink-0 py-1.5`}>
           <Button
             variant="outline"
             size="sm"
             className="w-full justify-start"
-            title="Jump to latest user message"
+            title="Jump to user message"
             onClick={() => {
               stick.current = false;
               const el = parentRef.current;
@@ -122,12 +140,14 @@ export function MessageList({ sessionId, working, agentName }: { sessionId: stri
                 lastScrollTop.current = el.scrollTop;
                 el.focus({ preventScroll: true });
               }
-              v.scrollToIndex(latestUserMessage.index, { align: 'start' });
+              v.scrollToIndex(hiddenMessageIndex, { align: 'start' });
             }}
           >
             <ArrowUp aria-hidden="true" data-icon="inline-start" />
-            <span className="sr-only">Jump to latest user message:</span>
-            <span className="truncate">{latestUserMessage.preview}</span>
+            <span className="sr-only">Jump to user message:</span>
+            <span className="truncate">{pinnedMessage.text.trim() || (pinnedMessage.images.length
+              ? `${pinnedMessage.images.length} ${pinnedMessage.images.length === 1 ? 'image' : 'images'}`
+              : 'User message')}</span>
           </Button>
         </div>
       )}
@@ -138,6 +158,7 @@ export function MessageList({ sessionId, working, agentName }: { sessionId: stri
         tabIndex={-1}
         className="min-h-0 flex-1 overflow-y-auto [scrollbar-gutter:stable_both-edges]"
         onScroll={(e) => {
+          updatePreview();
           const el = e.currentTarget;
           if (previewScrollTop.current !== null) return;
           const scrollingDown = el.scrollTop > lastScrollTop.current;

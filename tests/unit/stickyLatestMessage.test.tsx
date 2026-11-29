@@ -5,7 +5,7 @@ import { MessageList } from '@/components/conversation/MessageList';
 import type { AgentEvent } from '@/lib/types';
 import { useSessionStore } from '@/stores/useSessionStore';
 
-const jumpLabel = /^Jump to latest user message/;
+const jumpLabel = /^Jump to user message/;
 
 function userMessage(seq: number, text: string, images?: Extract<AgentEvent, { type: 'user_message' }>['images']): AgentEvent {
   return { type: 'user_message', seq, ts: seq, text, source: 'app', images };
@@ -32,6 +32,12 @@ beforeEach(() => {
   });
   vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockReturnValue(360);
   vi.spyOn(HTMLElement.prototype, 'scrollHeight', 'get').mockReturnValue(2400);
+  vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
+    const viewport = this.closest('[aria-label="Conversation"]');
+    const offset = this.style.transform.match(/translateY\((.+)px\)/);
+    const top = offset ? Number(offset[1]) - (viewport?.scrollTop ?? 0) : 0;
+    return new DOMRect(0, top, 0, this.offsetHeight);
+  });
   Object.defineProperty(HTMLDivElement.prototype, 'scrollTo', {
     configurable: true,
     value(this: HTMLDivElement, { top }: ScrollToOptions) {
@@ -60,6 +66,12 @@ it.each(['Codex', 'Claude'])('previews only the user message above the %s viewpo
   expect(screen.queryByRole('button', { name: jumpLabel })).toBeNull();
   scroll(viewport, 360);
   expect(screen.getByRole('button', { name: jumpLabel }).textContent).toContain('Review this change');
+  // The rendered row can still be visible when the virtualizer reports it above the viewport.
+  const prompt = viewport.querySelector<HTMLElement>('[data-index="2"]')!;
+  const rect = vi.spyOn(prompt, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, -119, 0, 120));
+  scroll(viewport, 360);
+  expect(screen.queryByRole('button', { name: jumpLabel })).toBeNull();
+  rect.mockRestore();
   scroll(viewport, 1560);
   expect(screen.queryByText('Review this change', { selector: 'div' })).toBeNull();
 
@@ -71,7 +83,7 @@ it.each(['Codex', 'Claude'])('previews only the user message above the %s viewpo
   expect(document.activeElement).toBe(viewport);
 });
 
-it('uses the latest item from the displayed session and handles image-only prompts', () => {
+it('follows the turn at the top of the viewport and handles image-only prompts', () => {
   const { applyEvents } = useSessionStore.getState();
   applyEvents('codex', [userMessage(1, 'Old prompt'), ...replies(2, 18)]);
   applyEvents('claude', [userMessage(1, '', [{ media_type: 'image/png' }]), ...replies(2, 18)]);
@@ -87,10 +99,15 @@ it('uses the latest item from the displayed session and handles image-only promp
   expect(screen.getByRole('button', { name: jumpLabel }).textContent).toContain('Old prompt');
 
   act(() => applyEvents('codex', [userMessage(20, 'New prompt'), ...replies(21, 7)]));
-  expect(screen.queryByRole('button', { name: jumpLabel })).toBeNull();
+  expect(screen.getByRole('button', { name: jumpLabel }).textContent).toContain('Old prompt');
   expect(viewport.scrollTop).toBe(1080);
+  scroll(viewport, 2280);
+  expect(screen.queryByRole('button', { name: jumpLabel })).toBeNull();
   scroll(viewport, 2400);
   expect(screen.getByRole('button', { name: jumpLabel }).textContent).toContain('New prompt');
+
+  scroll(viewport, 1080);
+  expect(screen.getByRole('button', { name: jumpLabel }).textContent).toContain('Old prompt');
 
   rerender(view('claude'));
   expect(screen.getByRole('button', { name: jumpLabel }).textContent).toContain('1 image');

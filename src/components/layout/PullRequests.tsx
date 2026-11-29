@@ -22,10 +22,10 @@ interface Notification {
 }
 
 const notificationTypes = {
-  warning: { label: 'Warning', variant: 'warn', Icon: TriangleAlert },
-  approved: { label: 'Approved', variant: 'success', Icon: CircleCheck },
-  info: { label: 'Info', variant: 'info', Icon: Info },
-  error: { label: 'Error', variant: 'danger', Icon: CircleX },
+  warning: { label: 'Warning', variant: 'warn', frame: 'border-warn-border bg-warn-bg', iconColor: 'text-warn-fg', Icon: TriangleAlert },
+  approved: { label: 'Approved', variant: 'success', frame: 'border-st-done/30 bg-diff-add', iconColor: 'text-diff-add-fg', Icon: CircleCheck },
+  info: { label: 'Info', variant: 'info', frame: 'border-st-working/30 bg-st-working/10', iconColor: 'text-git-rename-fg', Icon: Info },
+  error: { label: 'Error', variant: 'danger', frame: 'border-destructive/40 bg-danger-bg', iconColor: 'text-destructive', Icon: CircleX },
 } as const;
 
 const notificationTypeByEvent = new Map<string, keyof typeof notificationTypes>([
@@ -36,8 +36,12 @@ const notificationTypeByEvent = new Map<string, keyof typeof notificationTypes>(
   ['CI failed', 'error'],
 ]);
 
+function getNotificationType(kind: string) {
+  return notificationTypes[notificationTypeByEvent.get(kind) ?? 'info'];
+}
+
 function NotificationTypeBadge({ kind }: { kind: string }) {
-  const { label, variant, Icon } = notificationTypes[notificationTypeByEvent.get(kind) ?? 'info'];
+  const { label, variant, Icon } = getNotificationType(kind);
   return <Badge variant={variant}><Icon aria-hidden="true" />{label}</Badge>;
 }
 
@@ -501,39 +505,43 @@ export function PullRequestsView({ tracker }: { tracker: Tracker }) {
                   )}
                   {notifications.length > 0 && (
                     <ul className="min-w-0 grid gap-2">
-                      {notifications.map((item) => (
-                        <li key={`${item.repository}:${item.event.key}`} className="min-w-0 rounded-lg border border-border bg-surface shadow-raised">
-                          <Button variant={item.event.read ? 'ghost' : 'secondary'} size="sm"
-                            className="grid h-auto w-full min-w-0 cursor-pointer grid-cols-[0.375rem_minmax(0,1fr)_auto] items-start gap-2 whitespace-normal py-3 text-left focus-visible:ring-inset focus-visible:ring-offset-0"
-                            onClick={() => {
-                              resume.current = undefined;
-                              void tracker.showNotification(item);
-                            }}>
-                            <span aria-hidden="true" className="mt-1 size-1.5">
-                              {!item.event.read && <span className="block size-full rounded-full bg-st-working" />}
-                            </span>
-                            <span className="flex min-w-0 flex-col gap-0.5 wrap-anywhere">
-                              <span className="font-semibold">{item.event.kind} · #{item.event.number}</span>
-                              <span>{item.event.title}</span>
-                              <span className="text-xs font-normal text-muted-foreground">{item.projects.map((project) => project.name).join(', ')}</span>
-                            </span>
-                            <span className="flex flex-col items-end gap-1 whitespace-nowrap text-xs font-normal text-muted-foreground">
-                              <NotificationTypeBadge kind={item.event.kind} />
-                              <NotificationTime at={item.event.at} />
-                              {!item.event.read && <span className="sr-only">Unread</span>}
-                            </span>
-                          </Button>
-                          {choice?.event.key === item.event.key && choice.repository === item.repository && (
-                            <div role="group" aria-label="Choose a project" className="flex flex-wrap gap-2 px-6 py-2">
-                              {item.projects.map((project, i) => (
-                                <Button key={project.id} ref={i === 0 ? destination : undefined} variant="outline" size="xs" onClick={() => void tracker.showNotification(item, project.id)}>
-                                  {project.name}
-                                </Button>
-                              ))}
-                            </div>
-                          )}
-                        </li>
-                      ))}
+                      {notifications.map((item) => {
+                        const { label, frame, iconColor, Icon } = getNotificationType(item.event.kind);
+                        return (
+                          <li key={`${item.repository}:${item.event.key}`} className={`min-w-0 rounded-lg border shadow-raised ${frame}`}>
+                            <Button variant="ghost" size="sm"
+                              className="grid h-auto w-full min-w-0 cursor-pointer grid-cols-[0.375rem_minmax(0,1fr)_auto] items-start gap-2 whitespace-normal py-3 text-left hover:bg-foreground/5 active:bg-foreground/10 focus-visible:ring-inset focus-visible:ring-offset-0"
+                              onClick={() => {
+                                resume.current = undefined;
+                                void tracker.showNotification(item);
+                              }}>
+                              <span aria-hidden="true" className="mt-1 size-1.5">
+                                {!item.event.read && <span className="block size-full rounded-full bg-st-working" />}
+                              </span>
+                              <span className="flex min-w-0 flex-col gap-0.5 wrap-anywhere">
+                                <span className="font-semibold">{item.event.kind} · #{item.event.number}</span>
+                                <span>{item.event.title}</span>
+                                <span className="text-xs font-normal text-muted-foreground">{item.projects.map((project) => project.name).join(', ')}</span>
+                              </span>
+                              <span className="flex flex-col items-end gap-1 whitespace-nowrap text-xs font-normal text-muted-foreground">
+                                <Icon aria-hidden="true" className={iconColor} />
+                                <span className="sr-only">{label}</span>
+                                <NotificationTime at={item.event.at} />
+                                {!item.event.read && <span className="sr-only">Unread</span>}
+                              </span>
+                            </Button>
+                            {choice?.event.key === item.event.key && choice.repository === item.repository && (
+                              <div role="group" aria-label="Choose a project" className="flex flex-wrap gap-2 px-6 py-2">
+                                {item.projects.map((project, i) => (
+                                  <Button key={project.id} ref={i === 0 ? destination : undefined} variant="outline" size="xs" onClick={() => void tracker.showNotification(item, project.id)}>
+                                    {project.name}
+                                  </Button>
+                                ))}
+                              </div>
+                            )}
+                          </li>
+                        );
+                      })}
                     </ul>
                   )}
                 </section>

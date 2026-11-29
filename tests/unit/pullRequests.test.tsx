@@ -289,7 +289,7 @@ it('keeps readable details through an offline refresh and removes them when acce
   expect(screen.queryByText('Private change')).toBeNull();
 });
 
-it('asks for a project before reading an ambiguous notification and opens in-app details for a merged PR', async () => {
+it.each(['Overview', 'Notifications'])('opens a merged PR from %s after choosing a project', async (view) => {
   useUiStore.getState().setScreen('projects');
   useUiStore.getState().selectWorkspace('a', 'workspace-a');
   native.invoke.mockImplementation(async (command) => command === 'pull_request_detail' ? {
@@ -309,7 +309,7 @@ it('asks for a project before reading an ambiguous notification and opens in-app
   fireEvent.click(await screen.findByRole('button', { name: 'Pull Requests, 1 unread' }));
   const picker = within(screen.getByRole('navigation', { name: 'Select project' }));
   fireEvent.click(picker.getByRole('button', { name: 'All projects' }));
-  chooseView(/^Notifications/);
+  chooseView(new RegExp(`^${view}`));
   fireEvent.click(screen.getByRole('button', { name: /^New comment/ }));
   const choice = within(screen.getByRole('group', { name: 'Choose a project' }));
   expect(document.activeElement).toBe(choice.getByRole('button', { name: 'Project A' }));
@@ -327,7 +327,7 @@ it('asks for a project before reading an ambiguous notification and opens in-app
   fireEvent.click(within(detail).getByRole('button', { name: 'Open on GitHub' }));
   expect(native.invoke).toHaveBeenCalledWith('pull_request_open', { repository: 'me/shared', number: 4 });
   fireEvent.click(screen.getByRole('button', { name: 'Back to list' }));
-  expect(screen.getByRole('tab', { name: /^Notifications/, selected: true })).toBeTruthy();
+  expect(screen.getByRole('tab', { name: new RegExp(`^${view}`), selected: true })).toBeTruthy();
   expect(screen.getByRole('button', { name: /^New comment/ })).toBeTruthy();
 });
 
@@ -366,7 +366,7 @@ it('opens a toast from the workspace in the PR detail of its project', async () 
   expect(screen.getByRole('tab', { name: 'Overview', selected: true })).toBeTruthy();
 });
 
-it('shows the same notification types in Overview, Notifications and toasts', async () => {
+it('colors notification rows by type in both tabs and keeps type chips on toasts', async () => {
   useUiStore.getState().setScreen('projects');
   useUiStore.getState().selectWorkspace('a', 'workspace-a');
   const client = new QueryClient();
@@ -380,6 +380,12 @@ it('shows the same notification types in Overview, Notifications and toasts', as
     ['Unknown event', 'Info'],
     ['CI failed', 'Error'],
   ];
+  const rowColors: Record<string, string> = {
+    Warning: 'bg-warn-bg',
+    Approved: 'bg-diff-add',
+    Info: 'bg-st-working/10',
+    Error: 'bg-danger-bg',
+  };
   const notifications = cases.map(([kind], index) => ({
     repository: 'me/a',
     projects: [{ id: 'a', name: 'Project A' }],
@@ -404,21 +410,22 @@ it('shows the same notification types in Overview, Notifications and toasts', as
     expect(toast.textContent).toContain(kind);
     fireEvent.click(within(toast).getByRole('button', { name: 'Dismiss' }));
     const row = within(section).getByRole('button', { name: new RegExp(`^${kind} · #${index + 1}`) });
-    expect(within(row).getByText(label, { exact: true }).querySelector('svg')).toBeTruthy();
+    expect(row.closest('li')?.classList.contains(rowColors[label])).toBe(true);
+    expect(within(row).getByText(label, { exact: true }).classList.contains('sr-only')).toBe(true);
   }
 
   chooseView(/^Notifications.*8/);
   const list = screen.getByRole('region', { name: 'PR Notifications' });
   for (const [index, [kind, label]] of cases.entries()) {
     const row = within(list).getByRole('button', { name: new RegExp(`^${kind} · #${index + 1}`) });
-    expect(within(row).getByText(label, { exact: true })).toBeTruthy();
+    expect(row.closest('li')?.classList.contains(rowColors[label])).toBe(true);
   }
   fireEvent.click(within(list).getByRole('button', { name: 'Mark all as read' }));
   await waitFor(() => expect(within(list).queryByText('Unread', { exact: true })).toBeNull());
-  expect(within(list).getAllByText('Warning', { exact: true })).toHaveLength(3);
+  expect(within(list).getAllByRole('listitem').filter((row) => row.classList.contains('bg-warn-bg'))).toHaveLength(3);
   fireEvent.click(within(list).getByRole('button', { name: 'Mark all as unread' }));
   await waitFor(() => expect(within(list).getAllByText('Unread', { exact: true })).toHaveLength(8));
-  expect(within(list).getAllByText('Warning', { exact: true })).toHaveLength(3);
+  expect(within(list).getAllByRole('listitem').filter((row) => row.classList.contains('bg-warn-bg'))).toHaveLength(3);
 });
 
 const emptyDetail = {

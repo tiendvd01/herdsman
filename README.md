@@ -49,6 +49,7 @@ To work on the frontend by itself, run `pnpm dev` and open `http://localhost:142
 | `pnpm --dir sidecar test` | Run sidecar tests |
 | `cargo test --manifest-path src-tauri/Cargo.toml` | Run Rust backend tests |
 | `pnpm build` | Type-check and build the frontend into `dist/` |
+| `pnpm build:bundle` | Build `src-tauri/target/release/bundle/macos/Herdsman.app` for manual installation |
 | `pnpm build:installer` | Build the macOS DMG installer |
 
 The DMG installer is written to `src-tauri/target/release/bundle/dmg/`. The packaging process bundles Node.js, the Codex CLI, and the sidecar dependencies with the app.
