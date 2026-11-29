@@ -4,6 +4,9 @@ version = "0.1.0"
 description = "Herdsman — GUI quản lý agent theo Project → Workspace → Session"
 edition = "2021"
 
+[profile.release]
+strip = "symbols"
+
 [lib]
 name = "herdsman_lib"
 crate-type = ["staticlib", "cdylib", "rlib"]
