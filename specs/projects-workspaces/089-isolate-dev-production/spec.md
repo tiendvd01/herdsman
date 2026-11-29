@@ -4,7 +4,7 @@
 
 **Created**: 2026-11-27
 
-**Status**: Draft
+**Status**: Superseded by [095 · Khôi phục luồng dùng chung giữa dev và production](../095-restore-shared-environment/spec.md)
 
 **Input**: User description: "Triển khai cô lập môi trường production và môi trường dev, để có thể develop app ngay trên herdsman mà không gây conflict"
 

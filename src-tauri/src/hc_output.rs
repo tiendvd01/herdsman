@@ -277,9 +277,6 @@ async fn resolve(st: &AppState, session_id: &str, tool_id: &str) -> AppResult<Te
         }
         None => Err(unavailable()),
     }?;
-    if hc.terminal_environment(&terminal).await?.is_some_and(|owner| owner != st.environment) {
-        return Err(unavailable());
-    }
     Ok(terminal)
 }
 
@@ -326,7 +323,7 @@ pub(crate) async fn hc_output_open(
     }
     let title = term.name.as_deref().unwrap_or(&term.address);
     WebviewWindowBuilder::new(&app, &label, WebviewUrl::App("index.html?hc-output".into()))
-        .title(format!("{title} — Terminal Output ({})", st.environment.name()))
+        .title(format!("{title} — Terminal Output"))
         .inner_size(780.0, 460.0)
         .min_inner_size(420.0, 240.0)
         .decorations(true)
@@ -361,7 +358,7 @@ pub(crate) async fn hc_output_read(st: St<'_>, window: WebviewWindow) -> AppResu
     let hc = st.hc()?;
     let check = |term: &Terminal| term.address == address && term.created_ms == Some(created);
     let terminal = hc.get(address).await?;
-    if !check(&terminal) || hc.terminal_environment(&terminal).await?.is_some_and(|owner| owner != st.environment) {
+    if !check(&terminal) {
         return Err(unavailable());
     }
     let (text, complete) = hc.read_output(address, 1500).await?;

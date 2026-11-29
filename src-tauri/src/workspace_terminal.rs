@@ -1,4 +1,3 @@
-use crate::environment::Environment;
 use crate::error::{AppError, AppResult};
 use crate::hc::{Hc, Terminal};
 use crate::state::AppState;
@@ -13,7 +12,10 @@ use tauri::{AppHandle, Manager, State, WebviewWindow};
 
 pub(crate) static LIFECYCLE: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
-const FLOATING_KIND: (&str, &str) = ("herdsman.kind", "floating-terminal");
+const FLOATING_LABELS: [(&str, &str); 2] = [
+    ("herdsman.app", "1"),
+    ("herdsman.kind", "floating-terminal"),
+];
 
 type St<'a> = State<'a, Arc<AppState>>;
 
@@ -46,11 +48,11 @@ fn workspace(st: &AppState, id: &str) -> AppResult<Workspace> {
     Ok(ws)
 }
 
-async fn list(hc: &Hc, environment: Environment, ws: &Workspace) -> AppResult<Vec<Terminal>> {
+async fn list(hc: &Hc, ws: &Workspace) -> AppResult<Vec<Terminal>> {
     let mut terminals = hc
         .list(
             &[
-                environment.hc_label(),
+                ("herdsman.app", "1"),
                 ("herdsman.kind", "terminal"),
                 ("herdsman.project", &ws.project_id),
                 ("herdsman.workspace", &ws.id),
@@ -62,16 +64,16 @@ async fn list(hc: &Hc, environment: Environment, ws: &Workspace) -> AppResult<Ve
     Ok(terminals)
 }
 
-fn belongs_to(terminal: &Terminal, environment: Environment, ws: &Workspace) -> bool {
-    environment.owns(terminal)
+fn belongs_to(terminal: &Terminal, ws: &Workspace) -> bool {
+    terminal.label("herdsman.app") == Some("1")
         && terminal.label("herdsman.kind") == Some("terminal")
         && terminal.label("herdsman.project") == Some(ws.project_id.as_str())
         && terminal.label("herdsman.workspace") == Some(ws.id.as_str())
 }
 
-async fn owned_terminal(hc: &Hc, environment: Environment, ws: &Workspace, address: &str) -> AppResult<Terminal> {
+async fn owned_terminal(hc: &Hc, ws: &Workspace, address: &str) -> AppResult<Terminal> {
     let terminal = hc.get(address).await?;
-    if !belongs_to(&terminal, environment, ws) {
+    if !belongs_to(&terminal, ws) {
         return Err(AppError::new(
             "terminal_not_found",
             "Workspace terminal not found",
@@ -80,13 +82,12 @@ async fn owned_terminal(hc: &Hc, environment: Environment, ws: &Workspace, addre
     Ok(terminal)
 }
 
-async fn create(hc: &Hc, environment: Environment, ws: &Workspace) -> AppResult<Terminal> {
-    let (app_label, app_value) = environment.hc_label();
+async fn create(hc: &Hc, ws: &Workspace) -> AppResult<Terminal> {
     hc.run(
         &[],
         &ws.work_dir,
         &[
-            (app_label, app_value.into()),
+            ("herdsman.app", "1".into()),
             ("herdsman.kind", "terminal".into()),
             ("herdsman.project", ws.project_id.clone()),
             ("herdsman.workspace", ws.id.clone()),
@@ -108,7 +109,7 @@ async fn stop(hc: &Hc, terminal: Terminal) -> AppResult<()> {
 
 pub(crate) async fn stop_for_workspace(st: &AppState, ws: &Workspace) -> AppResult<()> {
     if let Some(hc) = &st.hc {
-        for terminal in list(hc, st.environment, ws).await? {
+        for terminal in list(hc, ws).await? {
             stop(hc, terminal).await?;
         }
     }
@@ -122,7 +123,7 @@ pub(crate) async fn workspace_terminal_create(
 ) -> AppResult<Terminal> {
     let _lifecycle = LIFECYCLE.lock().await;
     let ws = workspace(&st, &workspace_id)?;
-    create(st.hc()?, st.environment, &ws).await
+    create(st.hc()?, &ws).await
 }
 
 #[tauri::command]
@@ -131,7 +132,7 @@ pub(crate) async fn workspace_terminal_list(
     workspace_id: String,
 ) -> AppResult<Vec<Terminal>> {
     let ws = workspace(&st, &workspace_id)?;
-    list(st.hc()?, st.environment, &ws).await
+    list(st.hc()?, &ws).await
 }
 
 #[tauri::command]
@@ -142,7 +143,7 @@ pub(crate) async fn workspace_terminal_stop(
 ) -> AppResult<()> {
     let ws = workspace(&st, &workspace_id)?;
     let hc = st.hc()?;
-    stop(hc, owned_terminal(hc, st.environment, &ws, &address).await?).await
+    stop(hc, owned_terminal(hc, &ws, &address).await?).await
 }
 
 fn size(rows: u16, cols: u16) -> PtySize {
@@ -247,7 +248,7 @@ pub(crate) async fn workspace_terminal_attach(
     }
     let ws = workspace(&st, &workspace_id)?;
     let hc = st.hc()?;
-    let terminal = owned_terminal(hc, st.environment, &ws, &address).await?;
+    let terminal = owned_terminal(hc, &ws, &address).await?;
     start_view(
         hc,
         &viewers,
@@ -259,8 +260,8 @@ pub(crate) async fn workspace_terminal_attach(
     )
 }
 
-async fn floating_list(hc: &Hc, environment: Environment) -> AppResult<Vec<Terminal>> {
-    let mut terminals = hc.list(&[environment.hc_label(), FLOATING_KIND], false).await?;
+async fn floating_list(hc: &Hc) -> AppResult<Vec<Terminal>> {
+    let mut terminals = hc.list(&FLOATING_LABELS, false).await?;
     terminals.sort_by(|a, b| {
         a.created_ms
             .cmp(&b.created_ms)
@@ -269,18 +270,18 @@ async fn floating_list(hc: &Hc, environment: Environment) -> AppResult<Vec<Termi
     Ok(terminals)
 }
 
-async fn create_floating(hc: &Hc, environment: Environment, cwd: &str) -> AppResult<Terminal> {
+async fn create_floating(hc: &Hc, cwd: &str) -> AppResult<Terminal> {
     hc.run(
         &[],
         cwd,
-        &[environment.hc_label(), FLOATING_KIND].map(|(key, value)| (key, value.into())),
+        &FLOATING_LABELS.map(|(key, value)| (key, value.into())),
     )
     .await
 }
 
 #[tauri::command]
 pub(crate) async fn floating_terminal_list(st: St<'_>) -> AppResult<Vec<Terminal>> {
-    floating_list(st.hc()?, st.environment).await
+    floating_list(st.hc()?).await
 }
 
 fn floating_directory(
@@ -324,12 +325,14 @@ pub(crate) async fn floating_terminal_create(
             .to_string_lossy()
             .into_owned())
     })?;
-    create_floating(hc, st.environment, &cwd).await
+    create_floating(hc, &cwd).await
 }
 
-async fn owned_floating_terminal(hc: &Hc, environment: Environment, address: &str) -> AppResult<Terminal> {
+async fn owned_floating_terminal(hc: &Hc, address: &str) -> AppResult<Terminal> {
     let terminal = hc.get(address).await?;
-    if !environment.owns(&terminal) || terminal.label(FLOATING_KIND.0) != Some(FLOATING_KIND.1)
+    if !FLOATING_LABELS
+        .iter()
+        .all(|(key, value)| terminal.label(key) == Some(*value))
     {
         return Err(AppError::new(
             "terminal_not_found",
@@ -349,7 +352,7 @@ pub(crate) async fn floating_terminal_stop(
         return Err(AppError::new("terminal_view", "Expected the main window."));
     }
     let hc = st.hc()?;
-    stop(hc, owned_floating_terminal(hc, st.environment, &address).await?).await
+    stop(hc, owned_floating_terminal(hc, &address).await?).await
 }
 
 #[tauri::command]
@@ -367,7 +370,7 @@ pub(crate) async fn floating_terminal_attach(
         return Err(AppError::new("terminal_view", "Expected the main window."));
     }
     let hc = st.hc()?;
-    let terminal = owned_floating_terminal(hc, st.environment, &address).await?;
+    let terminal = owned_floating_terminal(hc, &address).await?;
     start_view(
         hc,
         &viewers,
@@ -527,14 +530,13 @@ mod tests {
         )
         .unwrap();
 
-        let production = Environment::Production;
-        let project_terminal = create(hc, production, &project_ws).await.unwrap();
+        let project_terminal = create(hc, &project_ws).await.unwrap();
         assert_eq!(project_terminal.cwd, project_ws.work_dir);
-        let first = create(hc, production, &ws).await.unwrap();
-        let second = create(hc, production, &ws).await.unwrap();
+        let first = create(hc, &ws).await.unwrap();
+        let second = create(hc, &ws).await.unwrap();
         assert_eq!(first.cwd, ws.work_dir);
-        assert_eq!(list(hc, production, &ws).await.unwrap().len(), 2);
-        assert!(owned_terminal(hc, production, &project_ws, &first.address)
+        assert_eq!(list(hc, &ws).await.unwrap().len(), 2);
+        assert!(owned_terminal(hc, &project_ws, &first.address)
             .await
             .is_err());
 
@@ -602,19 +604,12 @@ mod tests {
             project.path
         );
         let cwd = floating_directory(&app, Some(&ws.id), Some(&project.id), home).unwrap();
-        let floating = create_floating(hc, production, &cwd).await.unwrap();
-        let next = create_floating(hc, production, &project.path).await.unwrap();
-        let development = Environment::Development;
-        let dev_shell = create_floating(hc, development, &cwd).await.unwrap();
-        assert_eq!(floating_list(hc, production).await.unwrap().len(), 2);
-        assert_eq!(floating_list(hc, development).await.unwrap()[0].address, dev_shell.address);
-        assert!(owned_floating_terminal(hc, development, &floating.address).await.is_err());
-        assert!(owned_floating_terminal(hc, production, &dev_shell.address).await.is_err());
-        stop(hc, dev_shell).await.unwrap();
-        assert_eq!(hc.get(&floating.address).await.unwrap().state, "live");
+        let floating = create_floating(hc, &cwd).await.unwrap();
+        let next = create_floating(hc, &project.path).await.unwrap();
+        assert_eq!(floating_list(hc).await.unwrap().len(), 2);
         assert_eq!(floating.cwd, ws.work_dir);
-        assert_eq!(list(hc, production, &ws).await.unwrap().len(), 2);
-        assert!(owned_terminal(hc, production, &ws, &floating.address).await.is_err());
+        assert_eq!(list(hc, &ws).await.unwrap().len(), 2);
+        assert!(owned_terminal(hc, &ws, &floating.address).await.is_err());
         let (viewer, reader) = attach(hc, &floating.address, size(24, 80)).unwrap();
         let output = wait_for_output(reader);
         expect_output(&output, "\x1b[");
@@ -630,7 +625,7 @@ mod tests {
         drop(app);
 
         let reopened_app = start_app();
-        let found = floating_list(reopened_app.hc().unwrap(), reopened_app.environment)
+        let found = floating_list(reopened_app.hc().unwrap())
             .await
             .unwrap()
             .remove(0);
@@ -639,18 +634,18 @@ mod tests {
         let output = wait_for_output(reader);
         expect_output(&output, "float_continued");
         drop(viewer);
-        assert!(owned_floating_terminal(hc, production, &first.address).await.is_err());
+        assert!(owned_floating_terminal(hc, &first.address).await.is_err());
         stop(
             hc,
-            owned_floating_terminal(hc, production, &found.address).await.unwrap(),
+            owned_floating_terminal(hc, &found.address).await.unwrap(),
         )
         .await
         .unwrap();
-        assert_eq!(floating_list(hc, production).await.unwrap()[0].address, next.address);
+        assert_eq!(floating_list(hc).await.unwrap()[0].address, next.address);
         stop(hc, next).await.unwrap();
 
         stop(hc, first).await.unwrap();
-        assert_eq!(list(hc, production, &ws).await.unwrap()[0].address, second.address);
+        assert_eq!(list(hc, &ws).await.unwrap()[0].address, second.address);
         assert_eq!(hc.get(&second.address).await.unwrap().state, "live");
         stop(hc, second).await.unwrap();
         stop(hc, project_terminal).await.unwrap();

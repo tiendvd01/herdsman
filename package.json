@@ -10,7 +10,7 @@
     "build": "tsc --noEmit && vite build",
     "build:installer": "tauri build --bundles dmg",
     "preview": "vite preview",
-    "tauri": "node scripts/tauri.mjs",
+    "tauri": "tauri",
     "test": "vitest run",
     "pretest": "node scripts/gen-theme-css.mjs",
     "typecheck": "tsc --noEmit",

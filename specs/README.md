@@ -21,6 +21,7 @@ Khi chạy script tạo feature trực tiếp, truyền `--module <module>` vào
 - [087 · Chỉnh Worktree Postscript bằng CodeMirror](projects-workspaces/087-edit-postscript-codemirror/spec.md)
 - [088 · Khởi tạo CodeGraph theo project](projects-workspaces/088-init-codegraph/spec.md)
 - [090 · Dùng skill trong project với Codex](projects-workspaces/090-codex-project-skills/spec.md)
+- [095 · Khôi phục luồng dùng chung giữa dev và production](projects-workspaces/095-restore-shared-environment/spec.md)
 
 ## Phiên agent, trạng thái và thông báo
 
