@@ -1,17 +1,18 @@
 import { TruncatedText } from '@/components/ui/truncated-text';
 // Message box (FR-016): send, paste/attach images, slash commands, interrupt a turn; permission mode (FR-022a/b).
 import { useEffect, useRef, useState } from 'react';
-import { ArrowUp, Maximize2, Minimize2, Paperclip, X } from 'lucide-react';
-import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { ArrowUp, Maximize2, Minimize2, Paperclip, Square, X } from 'lucide-react';
+import { useIsMutating, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api, errCode, errMsg } from '@/lib/api';
 import { createWorkspaceSession } from '@/lib/actions';
 import { qk } from '@/lib/queries';
 import { COMPOSER, effectiveComposerHeight } from '@/lib/layout';
 import { useViewportHeight } from '@/lib/useLayoutWidths';
 import { useUiStore } from '@/stores/useUiStore';
+import { useSessionStore } from '@/stores/useSessionStore';
 import type { PermissionMode, Session, SessionStatus, SlashCommandInfo } from '@/lib/types';
 import { cn } from '@/lib/utils';
-import { Button, Kbd } from '@/components/ui/button';
+import { Button } from '@/components/ui/button';
 import { Tooltip } from '@/components/ui/tooltip';
 import { toast } from '@/components/ui/toast';
 import { ImagePreview, ImageThumbnail, type ImageSelection } from '@/components/conversation/ImagePreview';
@@ -20,6 +21,7 @@ import { ResizeHandle } from '@/components/layout/ResizeHandle';
 import { Badge } from '@/components/ui/badge';
 import { ModeSwitcher } from './ModeSwitcher';
 import { ModelSwitcher } from './ModelSwitcher';
+import { ReasoningSwitcher } from './ReasoningSwitcher';
 import { UsageIndicators } from './UsageIndicators';
 
 interface SlashItem {
@@ -73,7 +75,19 @@ async function toImg(f: File): Promise<Img> {
 }
 
 // Unsent drafts survive switching conversations (in memory, per session).
-const drafts = new Map<string, { text: string; images: Img[] }>();
+interface Draft {
+  text: string;
+  images: Img[];
+}
+
+const drafts = new Map<string, Draft>();
+const submissions = new Map<string, Map<string, Draft & { warned?: boolean }>>();
+
+function removeSubmission(sessionId: string, id: string) {
+  const pending = submissions.get(sessionId);
+  pending?.delete(id);
+  if (pending?.size === 0) submissions.delete(sessionId);
+}
 
 export function Composer({
   session,
@@ -98,6 +112,7 @@ export function Composer({
   const [preview, setPreview] = useState<ImageSelection | null>(null);
   const draftOwner = useRef(session.id);
   const [sending, setSending] = useState(false);
+  const [stopping, setStopping] = useState(false);
   const sendInFlight = useRef(false);
   const [slashOpen, setSlashOpen] = useState(false);
   const [slashIdx, setSlashIdx] = useState(0);
@@ -112,6 +127,14 @@ export function Composer({
   const ta = useRef<HTMLTextAreaElement>(null);
   const fileRef = useRef<HTMLInputElement>(null);
   const working = status === 'working' || status === 'blocked';
+  const outcomes = useSessionStore((state) => state.sessions[session.id]?.submissions);
+  const connectionClosed = useSessionStore((state) => state.sessions[session.id]?.closed);
+  const pending = submissions.get(session.id);
+  const draftPending = !connectionClosed && !!pending && [...pending].some(([id, draft]) => {
+    const result = outcomes?.[id]?.status;
+    return (!result || (result === 'unknown' && status !== 'error')) && draft.text === text && draft.images === images;
+  });
+  const changingReasoning = useIsMutating({ mutationKey: ['reasoning-effort', session.id] }) > 0;
   const typedSlash = text.startsWith('/') && !/\s/.test(text);
   const typedSkill = session.engine === 'codex' && text.startsWith('$') && !/\s/.test(text);
   const clearCommand = images.length === 0 && !/[\r\n]/.test(text)
@@ -132,6 +155,23 @@ export function Composer({
     if (text || images.length) drafts.set(session.id, { text, images });
     else drafts.delete(session.id);
   }, [session.id, text, images]);
+  useEffect(() => {
+    if (draftOwner.current !== session.id || !pending) return;
+    for (const [id, draft] of pending) {
+      const outcome = outcomes?.[id];
+      if (outcome?.message && !draft.warned) {
+        toast(outcome.message, 'error');
+        draft.warned = true;
+      }
+      if (!connectionClosed && (!outcome || (outcome.status === 'unknown' && status !== 'error'))) continue;
+      removeSubmission(session.id, id);
+      if (outcome?.status === 'accepted' && text === draft.text && images === draft.images) {
+        setText('');
+        setImages([]);
+        setExpanded(false);
+      }
+    }
+  }, [connectionClosed, images, outcomes, pending, session.id, status, text]);
   // Engine-reported commands: built-ins plus the project's/user's skills and custom commands.
   const commands = useQuery({
     queryKey: commandsKey(session.id),
@@ -174,9 +214,10 @@ export function Composer({
 
   async function send(compact = false) {
     const body = compact ? '/compact' : text.trim();
-    if (!body || disabled || sendInFlight.current) return;
+    if (!body || disabled || sendInFlight.current || (!compact && (draftPending || changingReasoning))) return;
     sendInFlight.current = true;
     setSending(true);
+    let submissionId: string | undefined;
     try {
       if (clearCommand && !compact) {
         const next = await createWorkspaceSession(qc, session.workspace_id, session.engine, clearCommand[1]);
@@ -187,13 +228,21 @@ export function Composer({
         }
       } else {
         if (onNeedResume) await onNeedResume();
-        await api.sessionPrompt(
-          session.id,
-          body,
-          compact ? [] : images.map(({ media_type, data_b64 }) => ({ media_type, data_b64 })),
-        );
+        const attachments = compact ? [] : images.map(({ media_type, data_b64 }) => ({ media_type, data_b64 }));
+        let tracked = false;
+        if (session.engine === 'codex' && (body !== '/compact' || attachments.length)) {
+          submissionId = crypto.randomUUID();
+          const waiting = submissions.get(session.id) ?? new Map();
+          waiting.set(submissionId, { text, images });
+          submissions.set(session.id, waiting);
+          tracked = await api.sessionPrompt(session.id, body, attachments, submissionId);
+          if (!tracked) removeSubmission(session.id, submissionId);
+        } else {
+          await api.sessionPrompt(session.id, body, attachments);
+        }
         qc.invalidateQueries({ queryKey: qk.sessions(session.workspace_id) });
         qc.invalidateQueries({ queryKey: ['workspaces'] });
+        if (tracked) return;
       }
       if (!compact && draftOwner.current === session.id) {
         setText('');
@@ -201,6 +250,10 @@ export function Composer({
         setExpanded(false);
       }
     } catch (e) {
+      const code = errCode(e);
+      if (submissionId && code !== 'timeout' && code !== 'sidecar_closed') {
+        removeSubmission(session.id, submissionId);
+      }
       toast(errMsg(e), 'error');
     } finally {
       sendInFlight.current = false;
@@ -214,8 +267,16 @@ export function Composer({
     ta.current?.focus();
   }
 
-  function interrupt() {
-    api.sessionInterrupt(session.id).catch((e) => toast(errMsg(e), 'error'));
+  async function interrupt() {
+    if (disabled || stopping) return;
+    setStopping(true);
+    try {
+      await api.sessionInterrupt(session.id);
+    } catch (e) {
+      toast(errMsg(e), 'error');
+    } finally {
+      setStopping(false);
+    }
   }
 
   async function addFiles(files: File[]) {
@@ -266,7 +327,7 @@ export function Composer({
           </div>
         </div>
       ) : null}
-      <div className="relative flex min-h-0 flex-col gap-2 rounded-xl border border-input bg-code p-3 shadow-recessed focus-within:ring-2 focus-within:ring-ring">
+      <div className="relative flex min-h-0 flex-col gap-1 rounded-xl border border-input bg-code p-2 shadow-recessed focus-within:ring-2 focus-within:ring-ring">
         {expanded ? (
           <ResizeHandle
             orientation="horizontal"
@@ -356,8 +417,8 @@ export function Composer({
           )}
           style={expanded ? { height: editorHeight } : undefined}
         />
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <div className="flex min-w-0 flex-wrap items-center gap-1">
+        <div className="@container/composer flex min-w-0 items-center gap-1">
+          <div className="-my-1 -ml-1 flex min-w-0 flex-1 items-center gap-0.5 overflow-x-auto px-1 py-1 [scrollbar-width:none]">
             <input
               ref={fileRef}
               type="file"
@@ -370,14 +431,15 @@ export function Composer({
               }}
             />
             <Tooltip content="Attach image (or paste with ⌘V)">
-              <Button variant="ghost" size="icon" aria-label="Attach image" onClick={() => fileRef.current?.click()} disabled={disabled}>
+              <Button variant="ghost" size="icon-sm" className="shrink-0" aria-label="Attach image" onClick={() => fileRef.current?.click()} disabled={disabled}>
                 <Paperclip />
               </Button>
             </Tooltip>
             <Tooltip content={expanded ? 'Collapse editor (Esc)' : 'Expand editor'}>
               <Button
                 variant="ghost"
-                size="icon"
+                size="icon-sm"
+                className="shrink-0"
                 aria-label={expanded ? 'Collapse editor' : 'Expand editor'}
                 aria-pressed={expanded}
                 onClick={toggleExpanded}
@@ -388,32 +450,35 @@ export function Composer({
             </Tooltip>
             <Button
               variant="ghost"
-              size="icon"
+              size="icon-sm"
               aria-label="Slash commands"
               aria-expanded={slash.length > 0}
-              className={cn('font-mono text-base font-normal', slashOpen && 'bg-accent')}
+              className={cn('shrink-0 font-mono text-sm font-normal', slashOpen && 'bg-accent')}
               onClick={() => setSlashOpen((o) => !o)}
             >
               /
             </Button>
-            <span aria-hidden="true" className="mx-1 h-4 w-px bg-border" />
+            <span aria-hidden="true" className="mx-0.5 h-3.5 w-px shrink-0 bg-border @max-[34rem]/composer:hidden" />
             <ModeSwitcher session={session} mode={mode} />
             <ModelSwitcher session={session} disabled={disabled || !!onNeedResume} />
+            {(session.engine === 'codex' || session.engine === 'claude') && <ReasoningSwitcher session={session} disabled={!!disabled || !!onNeedResume || working || sending || draftPending} />}
+            <div className="ml-auto flex shrink-0 items-center gap-0.5 pl-0.5">
+              <UsageIndicators sessionId={session.id}
+                onCompact={session.engine === 'claude' || session.engine === 'codex' ? () => void send(true) : undefined}
+                compactDisabled={disabled || working || sending} />
+            </div>
           </div>
-          <div className="flex min-w-0 flex-wrap items-center gap-3">
-            <UsageIndicators sessionId={session.id}
-              onCompact={session.engine === 'claude' || session.engine === 'codex' ? () => void send(true) : undefined}
-              compactDisabled={disabled || working || sending} />
-            {working ? (
-              <Button variant="outline" size="sm" className="gap-2" onClick={interrupt}>
-                Interrupt turn
-                <Kbd className="h-[18px] border-0 px-1">Esc</Kbd>
-              </Button>
-            ) : null}
-            <Button size="icon" onClick={() => void send()} disabled={!text.trim() || sending || disabled} aria-label="Send">
-              <ArrowUp />
-            </Button>
-          </div>
+          <Button
+            size="icon-sm"
+            className="shrink-0"
+            variant={working ? 'destructive' : 'default'}
+            onClick={working ? interrupt : () => void send()}
+            disabled={disabled || (working ? stopping : !text.trim() || sending || draftPending || changingReasoning)}
+            aria-label={working ? 'Stop' : 'Send'}
+            title={working ? 'Stop' : 'Send'}
+          >
+            {working ? <Square aria-hidden="true" fill="currentColor" /> : <ArrowUp aria-hidden="true" />}
+          </Button>
         </div>
       </div>
     </div>

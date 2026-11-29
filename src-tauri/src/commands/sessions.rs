@@ -109,20 +109,59 @@ pub struct ImageInput {
 }
 
 #[tauri::command]
-pub async fn session_prompt(st: St<'_>, id: String, text: String, images: Option<Vec<ImageInput>>) -> AppResult<()> {
+pub async fn session_prompt(
+    st: St<'_>, id: String, text: String, images: Option<Vec<ImageInput>>, submission_id: Option<String>,
+) -> AppResult<bool> {
     let images: Vec<Value> = images
         .unwrap_or_default()
         .into_iter()
         .map(|i| json!({"media_type": i.media_type, "data_b64": i.data_b64}))
         .collect();
-    agent::command(&st, &id, json!({"cmd": "prompt", "text": text, "images": images})).await?;
+    let session = store::session_get(&st.db.lock(), &id)?;
+    let mut tracked = false;
+    if session.engine == "codex" && (text.trim() != "/compact" || !images.is_empty()) {
+        if let Some(submission_id) = submission_id {
+            let command = json!({
+                "cmd": "prompt_with_reasoning", "text": text, "images": images,
+                "submission_id": submission_id, "reasoning_effort": session.reasoning_effort,
+            });
+            match agent::command(&st, &id, command).await {
+                Ok(_) => tracked = true,
+                Err(e) if e.code == "unknown_command" && session.reasoning_effort.is_none() => {},
+                Err(e) if e.code == "unknown_command" => return Err(AppError::new(
+                    "unsupported", "This session does not support reasoning levels. Select Default or reopen the agent session.",
+                )),
+                Err(e) => return Err(e),
+            }
+        }
+    }
+    if !tracked {
+        let prompt = json!({"cmd": "prompt", "text": text, "images": images});
+        if session.engine == "claude" {
+            let mut command = prompt.clone();
+            command["cmd"] = json!("claude_prompt_with_effort");
+            command["reasoning_effort"] = json!(session.reasoning_effort);
+            match agent::command(&st, &id, command).await {
+                Ok(_) => {},
+                Err(e) if e.code == "unknown_command" && session.reasoning_effort.is_none() => {
+                    agent::command(&st, &id, prompt).await?;
+                }
+                Err(e) if e.code == "unknown_command" => return Err(AppError::new(
+                    "unsupported", "Select Default or reopen the Claude session to use reasoning levels.",
+                )),
+                Err(e) => return Err(e),
+            }
+        } else {
+            agent::command(&st, &id, prompt).await?;
+        }
+    }
     let db = st.db.lock();
     let s = store::session_get(&db, &id)?;
     store::session_touch(&db, &id)?;
     store::session_set_pinned(&db, &id, true)?;
     let ws = store::workspace_get(&db, &s.workspace_id)?;
     st.emit("workspace:changed", json!({"project_id": ws.project_id, "workspace_id": ws.id}));
-    Ok(())
+    Ok(tracked)
 }
 
 #[tauri::command]
@@ -182,6 +221,7 @@ pub async fn session_set_permission_mode(st: St<'_>, id: String, mode: String, c
             return Err(AppError::new("agent_busy", "Wait for the Codex turn to finish before updating permissions."));
         }
         let terminal = session.hc_terminal.ok_or(error)?;
+        let hc = st.hc()?;
         agent::command(&st, &id, json!({"cmd": "shutdown"})).await?;
         for _ in 0..25 {
             if !hc.get(&terminal).await.is_ok_and(|term| term.state == "live") {
@@ -221,7 +261,6 @@ pub async fn session_list_commands(st: St<'_>, id: String) -> AppResult<Value> {
         Err(e) if e.code == "unknown_command" => Err(AppError::new("unsupported", "Restart this session to load its commands")),
         Err(e) => Err(e),
     }
-        let hc = st.hc()?;
 }
 
 #[tauri::command]
@@ -254,6 +293,26 @@ pub async fn session_set_model(st: St<'_>, id: String, model: String) -> AppResu
     }
     agent::command(&st, &id, json!({"cmd": "set_model", "model": model})).await?;
     store::session_confirm_model(&st.db.lock(), &id, &model)
+}
+
+#[tauri::command]
+pub async fn session_set_reasoning_effort(
+    st: St<'_>, id: String, effort: Option<String>, model: Option<String>, previous: Option<String>,
+) -> AppResult<()> {
+    let session = store::session_get(&st.db.lock(), &id)?;
+    if !matches!(session.engine.as_str(), "codex" | "claude") || matches!(session.status.as_str(), "working" | "blocked") {
+        return Err(AppError::new("reasoning_unavailable", "Reasoning levels can be changed between turns."));
+    }
+    if session.model.is_some() && session.model != model {
+        return Err(AppError::new("reasoning_changed", "The model changed. Try again."));
+    }
+    if let Some(effort) = &effort {
+        if effort.trim().is_empty() || (session.engine == "codex" && model.is_none()) {
+            return Err(AppError::new("invalid_reasoning_effort", "Choose a reasoning level supported by the current model."));
+        }
+        agent::command(&st, &id, json!({"cmd": "check_reasoning", "model": model, "effort": effort})).await?;
+    }
+    store::session_set_reasoning_effort(&st.db.lock(), &id, effort.as_deref(), session.model.as_deref(), previous.as_deref())
 }
 
 /// Resume: terminal đã kết thúc/mất → chạy lại sidecar, engine nạp lại transcript gốc; seq nối tiếp.

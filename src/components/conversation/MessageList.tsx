@@ -1,13 +1,16 @@
 // Long conversations use a virtual list; each row subscribes on its own so deltas only re-render the live part.
-import { memo, useCallback, useEffect, useRef, useState } from 'react';
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { skipToken, useQuery } from '@tanstack/react-query';
 import { useVirtualizer } from '@tanstack/react-virtual';
-import { AlertCircle, Info, Terminal } from 'lucide-react';
+import { AlertCircle, ArrowUp, Info, Terminal } from 'lucide-react';
 import { useSessionStore, type Item } from '@/stores/useSessionStore';
 import { api, errMsg } from '@/lib/api';
 import { toast } from '@/components/ui/toast';
 import { Button } from '@/components/ui/button';
 import { useFileStore } from '@/stores/useFileStore';
+import { useUiStore } from '@/stores/useUiStore';
+import { isHcShell } from '@/lib/hcShell';
+import { clockTime } from '@/lib/utils';
 import type { ChatAttachment } from '@/lib/types';
 import { ImagePreview, ImageThumbnail, UnavailableImage, type ImageSelection } from './ImagePreview';
 import { Markdown } from './Markdown';
@@ -15,19 +18,39 @@ import { FileLink, fileParts, fileReference, type OpenFile } from './fileLinks';
 import { ToolCard } from './ToolCard';
 
 export const COLUMN = 'mx-auto w-full max-w-[768px] px-6';
+const activityStatusLabel = {
+  pending: 'Pending',
+  running: 'In progress',
+  completed: 'Completed',
+  failed: 'Failed',
+  stopped: 'Stopped',
+  unknown: 'Status unknown',
+};
 
 export function MessageList({ sessionId, working, agentName }: { sessionId: string; working: boolean; agentName: string }) {
-  const count = useSessionStore((s) => s.sessions[sessionId]?.items.length ?? 0);
+  const items = useSessionStore((s) => s.sessions[sessionId]?.items);
+  const count = items?.length ?? 0;
+  const latestUserMessage = useMemo(() => {
+    if (!items) return null;
+    for (let index = items.length - 1; index >= 0; index--) {
+      const item = items[index];
+      if (item.kind !== 'user') continue;
+      const images = item.images.length;
+      const preview = item.text.trim() || (images ? `${images} ${images === 1 ? 'image' : 'images'}` : 'User message');
+      return { index, preview };
+    }
+    return null;
+  }, [items]);
   const hasStream = useSessionStore((s) => !!s.sessions[sessionId]?.streaming);
   const parentRef = useRef<HTMLDivElement>(null);
   const stick = useRef(true);
   const [selection, setSelection] = useState<ImageSelection | null>(null);
   const fileRequest = useRef(0);
   useEffect(() => () => { fileRequest.current += 1; }, [sessionId]);
-  const openFile = useCallback<OpenFile>((path, position) => {
+  const openFile = useCallback<OpenFile>((path, position, allowExternal) => {
     const request = ++fileRequest.current;
     const isCurrent = () => request === fileRequest.current;
-    void useFileStore.getState().openSessionFile(sessionId, path, isCurrent, position).catch((error) => {
+    void useFileStore.getState().openSessionFile(sessionId, path, isCurrent, position, allowExternal).catch((error) => {
       if (isCurrent()) toast(`Could not open file: ${errMsg(error)}`, 'error');
     });
   }, [sessionId]);
@@ -70,39 +93,72 @@ export function MessageList({ sessionId, working, agentName }: { sessionId: stri
       if (stick.current) el.scrollTop = el.scrollHeight;
     });
     ro.observe(inner);
+    ro.observe(el);
     return () => ro.disconnect();
   }, []);
 
+  const rows = v.getVirtualItems();
+  const firstRow = rows[0];
+  const latestRow = rows.find((row) => row.index === latestUserMessage?.index);
+  // An unmounted message can still be older than the first rendered row.
+  const showPreview = latestUserMessage && firstRow && (latestRow
+    ? latestRow.end <= (v.scrollOffset ?? 0)
+    : latestUserMessage.index < firstRow.index);
+
   return (
-    <div
-      ref={parentRef}
-      className="min-h-0 flex-1 overflow-y-auto [scrollbar-gutter:stable_both-edges]"
-      onScroll={(e) => {
-        const el = e.currentTarget;
-        if (previewScrollTop.current !== null) return;
-        stick.current = el.scrollHeight - el.scrollTop - el.clientHeight < 80;
-      }}
-    >
-      <div ref={innerRef} style={{ height: v.getTotalSize(), position: 'relative' }}>
-        {v.getVirtualItems().map((row) => (
-          <div
-            key={row.key}
-            data-index={row.index}
-            ref={v.measureElement}
-            style={{ position: 'absolute', top: 0, left: 0, width: '100%', transform: `translateY(${row.start}px)` }}
+    <>
+      {showPreview && (
+        <div className={`${COLUMN} shrink-0 py-1.5`}>
+          <Button
+            variant="outline"
+            size="sm"
+            className="w-full justify-start"
+            title="Jump to latest user message"
+            onClick={() => {
+              stick.current = false;
+              parentRef.current?.focus({ preventScroll: true });
+              v.scrollToIndex(latestUserMessage.index, { align: 'start' });
+            }}
           >
-            <div className={COLUMN}>
-              {row.index < count ? (
-                <Row sessionId={sessionId} index={row.index} onSelect={selectImage} openFile={openFile} />
-              ) : (
-                <StreamRow sessionId={sessionId} show={hasStream || working} agentName={agentName} openFile={openFile} />
-              )}
+            <ArrowUp aria-hidden="true" data-icon="inline-start" />
+            <span className="sr-only">Jump to latest user message:</span>
+            <span className="truncate">{latestUserMessage.preview}</span>
+          </Button>
+        </div>
+      )}
+      <div
+        ref={parentRef}
+        role="region"
+        aria-label="Conversation"
+        tabIndex={-1}
+        className="min-h-0 flex-1 overflow-y-auto [scrollbar-gutter:stable_both-edges]"
+        onScroll={(e) => {
+          const el = e.currentTarget;
+          if (previewScrollTop.current !== null) return;
+          stick.current = el.scrollHeight - el.scrollTop - el.clientHeight < 80;
+        }}
+      >
+        <div ref={innerRef} style={{ height: v.getTotalSize(), position: 'relative' }}>
+          {rows.map((row) => (
+            <div
+              key={row.key}
+              data-index={row.index}
+              ref={v.measureElement}
+              style={{ position: 'absolute', top: 0, left: 0, width: '100%', transform: `translateY(${row.start}px)` }}
+            >
+              <div className={COLUMN}>
+                {row.index < count ? (
+                  <Row sessionId={sessionId} index={row.index} onSelect={selectImage} openFile={openFile} />
+                ) : (
+                  <StreamRow sessionId={sessionId} show={hasStream || working} working={working} agentName={agentName} openFile={openFile} />
+                )}
+              </div>
             </div>
-          </div>
-        ))}
+          ))}
+        </div>
+        <ImagePreview image={selection} onClose={closeImage} />
       </div>
-      <ImagePreview image={selection} onClose={closeImage} />
-    </div>
+    </>
   );
 }
 
@@ -116,7 +172,7 @@ const Row = memo(function Row({ sessionId, index, onSelect, openFile }: {
   const prevKind = useSessionStore((s) => (index > 0 ? s.sessions[sessionId]?.items[index - 1]?.kind : undefined));
   if (!item) return null;
   // A reply opens with the first assistant/tool item after a user message; give it extra room.
-  const startsReply = (item.kind === 'assistant' || item.kind === 'tool') && (prevKind === undefined || prevKind === 'user');
+  const startsReply = (item.kind === 'assistant' || item.kind === 'activity' || item.kind === 'tool') && (prevKind === undefined || prevKind === 'user');
   return (
     <>
       {startsReply ? <div className="pt-2" /> : null}
@@ -134,29 +190,18 @@ function SessionToolCard({ item, sessionId, openFile }: {
     const session = s.sessions[sessionId];
     return !!(session?.closed || session?.error);
   });
-  const command = item.input.command;
-  const eligible = item.tool === 'Bash' && typeof command === 'string' &&
-    /^\s*["']?(?:[^\s"']*\/)?hc["']?\s+(?:run|read|wait|attach)\b/.test(command);
-  const blocked = !!item.shell?.permission;
-  const { data: target, error } = useQuery({
-    queryKey: ['hc-output-target', sessionId, item.tool_use_id, !!item.result, item.shell?.permission],
-    queryFn: eligible && !blocked ? () => api.hcOutputTarget(sessionId, item.tool_use_id) : skipToken,
-    refetchInterval: !blocked && !item.result ? 1000 : false,
-    retry: false,
-  });
-  const action = target && !blocked ? (
+  const hcShell = isHcShell(item);
+  const action = hcShell ? (
     <Button
       variant="ghost"
       size="xs"
       className="mr-2 shrink-0"
-      onClick={() => void api.hcOutputOpen(sessionId, item.tool_use_id, target).catch((e) => toast(errMsg(e), 'error'))}
+      onClick={() => useUiStore.getState().showAgentOutput(sessionId, item.key)}
     >
-      Open Output
+      View in Agents
     </Button>
-  ) : eligible && error && item.result && !blocked ? (
-    <span className="mr-2 shrink-0 text-xs text-muted-foreground">Output unavailable</span>
   ) : null;
-  return <ToolCard item={item} sessionId={sessionId} disconnected={disconnected} action={action} openFile={openFile} />;
+  return <ToolCard item={item} sessionId={sessionId} disconnected={disconnected} action={action} openFile={openFile} hideOutput={hcShell} />;
 }
 
 function ItemView({ item, sessionId, onSelect, openFile }: {
@@ -189,7 +234,7 @@ function ItemView({ item, sessionId, onSelect, openFile }: {
               </div>
             ) : null}
             {fileParts(item.text).map(({ text, path }, i) => path
-              ? <FileLink sessionId={sessionId} key={i} {...fileReference(path)} open={openFile}>{text}</FileLink>
+              ? <FileLink sessionId={sessionId} key={i} {...fileReference(path)} open={openFile} allowExternal>{text}</FileLink>
               : text)}
           </div>
         </div>
@@ -209,6 +254,64 @@ function ItemView({ item, sessionId, onSelect, openFile }: {
           )}
         </div>
       );
+    case 'activity': {
+      const text = item.sections.filter(Boolean).join('\n\n');
+      if (item.activity === 'checklist') {
+        if (!text && !item.steps?.length) return null;
+        return (
+          <section aria-label="Plan progress" className="mt-4 rounded-lg border border-border bg-surface p-3 text-sm">
+            <div className="font-medium">Plan progress</div>
+            {text && <div className="mt-2"><Markdown sessionId={sessionId} text={text} openFile={openFile} /></div>}
+            <ul className="mt-2 flex flex-col gap-1">
+              {item.steps?.map(({ step, status }, index) => (
+                <li key={index} className="flex flex-wrap items-baseline justify-between gap-x-3">
+                  <span>{step}</span>
+                  <span className="text-xs text-muted-foreground">
+                    {status === 'completed' ? 'Done' : status === 'inProgress' ? 'In progress' : 'Pending'}
+                  </span>
+                </li>
+              ))}
+            </ul>
+          </section>
+        );
+      }
+      const thinking = item.activity === 'thinking';
+      return (
+        <div className="pt-4">
+          <details open={thinking ? undefined : true} className="text-sm">
+            <summary className="cursor-pointer select-none text-xs font-medium text-muted-foreground focus-visible:outline-ring">
+              {thinking ? 'Thinking' : 'Proposed plan'}
+            </summary>
+            <div className="mt-2 break-words border-l border-border pl-3">
+              <Markdown sessionId={sessionId} text={text} openFile={openFile} />
+            </div>
+          </details>
+        </div>
+      );
+    }
+    case 'activity_status': {
+      const status = (
+        <span className={item.status === 'failed' ? 'text-destructive' : 'text-muted-foreground'}>
+          {item.background && 'Background · '}{activityStatusLabel[item.status]}
+        </span>
+      );
+      return (
+        <div className="pt-4 text-xs">
+          {item.detail ? (
+            <details className="rounded-lg border border-border bg-surface">
+              <summary className="cursor-pointer break-words rounded-lg px-3 py-2 focus-visible:outline-ring">
+                <span className="font-medium">{item.label}</span>{' · '}{status}
+              </summary>
+              <p className="whitespace-pre-wrap break-words px-3 pb-2 text-muted-foreground">{item.detail}</p>
+            </details>
+          ) : (
+            <p className="break-words rounded-lg border border-border bg-surface px-3 py-2">
+              <span className="font-medium">{item.label}</span>{' · '}{status}
+            </p>
+          )}
+        </div>
+      );
+    }
     case 'tool':
       return (
         <div className="pt-4">
@@ -216,26 +319,16 @@ function ItemView({ item, sessionId, onSelect, openFile }: {
         </div>
       );
     case 'turn_end': {
-      const usage = item.usage;
-      const cacheRead = usage?.cache_read_input_tokens;
-      const cacheWrite = usage?.cache_creation_input_tokens;
+      const seconds = item.durationMs == null ? null : Math.round(item.durationMs / 1000);
+      const finished = new Date(item.ts);
       return (
-        <div className="flex items-center gap-3 pt-6 text-xs text-muted-foreground">
-          <div className="h-px flex-1 bg-border" />
-          <span className="text-center font-mono">
-            {item.interrupted ? 'interrupted · ' : ''}
-            {item.tokens != null ? `${item.tokens.toLocaleString('en-US')} tokens` : 'turn complete'}
-            {usage && (cacheRead != null || cacheWrite != null) && (
-              <span className="block">
-                {Math.max(0, usage.input_tokens - (cacheRead ?? 0) - (cacheWrite ?? 0)).toLocaleString('en-US')} new input
-                {cacheRead != null && ` · ${cacheRead.toLocaleString('en-US')} cache read`}
-                {cacheWrite != null && ` · ${cacheWrite.toLocaleString('en-US')} cache write`}
-                {` · ${usage.output_tokens.toLocaleString('en-US')} output`}
-              </span>
-            )}
-            {item.cost != null ? ` · $${item.cost.toFixed(4)}` : ''}
+        <div className="flex items-baseline gap-2 pt-6 font-mono text-sm text-muted-foreground">
+          <span aria-hidden="true">✻</span>
+          <span>
+            {seconds != null && `Worked for ${formatElapsed(seconds)} · `}
+            {item.interrupted ? 'stopped ' : item.failed ? 'failed ' : 'done '}
+            <time dateTime={finished.toISOString()} title={finished.toLocaleString()}>{clockTime(item.ts)}</time>
           </span>
-          <div className="h-px flex-1 bg-border" />
         </div>
       );
     }
@@ -254,13 +347,37 @@ function ItemView({ item, sessionId, onSelect, openFile }: {
   }
 }
 
-function StreamRow({ sessionId, show, agentName, openFile }: {
+function formatElapsed(seconds: number) {
+  const minutes = Math.floor(seconds / 60);
+  return `${minutes ? `${minutes}m ` : ''}${seconds % 60}s`;
+}
+
+function ElapsedTime({ startedAt }: { startedAt: number }) {
+  const [now, setNow] = useState(Date.now);
+  useEffect(() => {
+    let timeout: number;
+    function tick() {
+      const current = Date.now();
+      setNow(current);
+      const elapsed = Math.max(0, current - startedAt);
+      timeout = window.setTimeout(tick, 1000 - (elapsed % 1000));
+    }
+    tick();
+    return () => window.clearTimeout(timeout);
+  }, [startedAt]);
+  const seconds = Math.max(0, Math.floor((now - startedAt) / 1000));
+  return ` (${formatElapsed(seconds)})`;
+}
+
+function StreamRow({ sessionId, show, working, agentName, openFile }: {
   sessionId: string;
   show: boolean;
+  working: boolean;
   agentName: string;
   openFile: OpenFile;
 }) {
   const text = useSessionStore((s) => s.sessions[sessionId]?.streaming?.text);
+  const startedAt = useSessionStore((s) => s.sessions[sessionId]?.turnStartedAt);
   const lastKind = useSessionStore((s) => {
     const items = s.sessions[sessionId]?.items;
     return items?.[items.length - 1]?.kind;
@@ -270,8 +387,18 @@ function StreamRow({ sessionId, show, agentName, openFile }: {
     <div className="pb-6">
       {lastKind === undefined || lastKind === 'user' ? <div className="pt-2" /> : null}
       <div className="pt-4">
-        {text ? <Markdown sessionId={sessionId} text={text} streaming openFile={openFile} /> : null}
-        <span className="hs-caret text-foreground" aria-label={`${agentName} is replying`} />
+        {text && (
+          <>
+            <Markdown sessionId={sessionId} text={text} streaming openFile={openFile} />
+            <span className="hs-caret text-foreground" aria-label={`${agentName} is replying`} />
+          </>
+        )}
+        {working && (
+          <div className="flex items-center gap-2 font-mono text-sm tabular-nums text-muted-foreground">
+            <span aria-hidden="true" className="size-1.5 shrink-0 rounded-full bg-current" />
+            <span>Working{startedAt != null && <ElapsedTime key={`${sessionId}:${startedAt}`} startedAt={startedAt} />}</span>
+          </div>
+        )}
       </div>
     </div>
   );

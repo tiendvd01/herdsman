@@ -1,6 +1,6 @@
 // Four per-session approval modes; "Bypass all approvals" needs its own confirmation (FR-022a/b).
 import { useState } from 'react';
-import { Check, ChevronDown, ShieldAlert } from 'lucide-react';
+import { Check, ChevronDown, Shield, ShieldAlert } from 'lucide-react';
 import { api, errMsg } from '@/lib/api';
 import type { PermissionMode, Session } from '@/lib/types';
 import { Button } from '@/components/ui/button';
@@ -44,10 +44,14 @@ export function ModeSwitcher({ session, mode }: { session: Session; mode: Permis
     <>
       <DropdownMenu>
         <DropdownMenuTrigger asChild>
-          <Button variant={mode === 'bypass' ? 'warn' : 'ghost'} size="sm" className="gap-1.5 font-normal" aria-label={`Permission mode: ${cur.label}`}>
-            {mode === 'bypass' ? <ShieldAlert className="size-3.5" /> : null}
-            {cur.label}
-            <ChevronDown className="size-3.5 text-muted-foreground" />
+          <Button variant={mode === 'bypass' ? 'warn' : 'ghost'} size="xs"
+            className="shrink-0 gap-1 font-normal [&_svg]:size-[15px] @max-[34rem]/composer:w-7 @max-[34rem]/composer:px-0"
+            aria-label={`Permission mode: ${cur.label}`} title={cur.label}>
+            {mode === 'bypass'
+              ? <ShieldAlert aria-hidden="true" />
+              : <Shield aria-hidden="true" className="hidden @max-[34rem]/composer:block" />}
+            <span className="@max-[34rem]/composer:hidden">{cur.label}</span>
+            <ChevronDown aria-hidden="true" className="text-muted-foreground @max-[34rem]/composer:hidden" />
           </Button>
         </DropdownMenuTrigger>
         <DropdownMenuContent side="top" className="w-80">

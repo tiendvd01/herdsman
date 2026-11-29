@@ -48,6 +48,29 @@ it('shows running Bash output as text and keeps the card open on failure', () =>
   expect(screen.queryByText('Earlier output omitted.')).toBeNull();
 });
 
+it('previews Codex command output and exposes the final command, exit code and output', () => {
+  const item: Extract<Item, { kind: 'tool' }> = {
+    kind: 'tool', key: '1', tool_use_id: 'codex-shell', tool: 'Bash',
+    input: { command: 'printf test', cwd: '/workspace' }, steps: 0, ts: 1, previewOutput: true,
+    shell: { status: 'running', output: 'one\ntwo\nthree\nfour' },
+  };
+  const { container, rerender } = render(<ToolCard item={item} />, { wrapper: TooltipProvider });
+  expect(container.querySelector('pre')?.textContent).toBe('one\ntwo\nthree');
+  const toggle = screen.getByRole('button', { name: /printf test.*Running/ });
+  expect(toggle.getAttribute('aria-expanded')).toBe('false');
+  fireEvent.click(toggle);
+  expect(screen.getByLabelText('Live shell output').textContent).toBe('one\ntwo\nthree\nfour');
+  rerender(<ToolCard item={{
+    ...item,
+    shell: { ...item.shell, status: 'failed', exit_code: 3, duration_ms: 55, permission: 'cancelled' },
+    result: { content: 'final output', is_error: true },
+  }} />);
+  expect(screen.getByText('Exited (3)')).toBeTruthy();
+  expect(screen.getByText('Exit code 3')).toBeTruthy();
+  expect(screen.getByLabelText('Shell output').textContent).toBe('final output');
+  expect(screen.queryByLabelText('Live shell output')).toBeNull();
+});
+
 it.each(['Read', 'Write', 'Edit', 'MultiEdit'])('opens the original %s path independently of the details toggle', (tool) => {
   const path = '/home/dev/worktree/src/a long filename.ts';
   const openFile = vi.fn();
@@ -71,4 +94,18 @@ it.each(['Read', 'Write', 'Edit', 'MultiEdit'])('opens the original %s path inde
     expect(toggle.getAttribute('aria-expanded')).not.toBe(expanded);
   }
   expect(openFile.mock.calls).toEqual([[path], [path]]);
+});
+
+it('shows elapsed progress before a Claude tool completes and keeps it in the expanded result', () => {
+  const item: Extract<Item, { kind: 'tool' }> = {
+    kind: 'tool', key: '1', tool_use_id: 'read', tool: 'Read', input: { file_path: '/tmp/a.txt' },
+    steps: 0, ts: 1, progress: 'Elapsed: 31 s',
+  };
+  const { rerender } = render(<ToolCard item={item} />, { wrapper: TooltipProvider });
+  expect(screen.getByText('Elapsed: 31 s')).toBeTruthy();
+  rerender(<ToolCard item={{ ...item, result: { is_error: false, content: 'Read successfully' } }} />);
+  expect(screen.queryByText('Elapsed: 31 s')).toBeNull();
+  fireEvent.click(screen.getByRole('button'));
+  expect(screen.getByText('Elapsed: 31 s')).toBeTruthy();
+  expect(screen.getByText('Read successfully')).toBeTruthy();
 });

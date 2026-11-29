@@ -22,6 +22,7 @@ import { StatusDot, STATUS_LABEL } from '@/components/ui/status-dot';
 import { filePanelHeader, fileRow, gitStatusMarker, gitStatusPresentation, selectedFileRow } from '@/components/files/fileRows';
 import { materialFileIcon } from '@/components/files/materialFileIcons';
 import { useFileStore } from '@/stores/useFileStore';
+import { HcOutputPanel } from './HcOutputPanel';
 
 const TABS: { id: RightTab; label: string; Icon: typeof Bot }[] = [
   { id: 'project-files', label: 'Files', Icon: FolderTree },
@@ -157,8 +158,9 @@ function AgentsPanel({ sessionId }: { sessionId?: string }) {
   const { data: sessions = [] } = useSessions(workspaceId);
   const title = sessions.find((s) => s.id === sessionId)?.title ?? 'This session';
   return (
-    <section aria-label="Agents" className="flex flex-col gap-3 p-4">
+    <section aria-label="Agents" className="flex min-w-0 flex-col gap-3 p-4">
       <SectionHead title="Agents" desc="Main session and the sub-agents it delegates to" />
+      {sessionId && <HcOutputPanel key={sessionId} sessionId={sessionId} />}
       {!sessionId ? (
         <Empty>Pick a session to see its agent tree.</Empty>
       ) : isLoading ? (

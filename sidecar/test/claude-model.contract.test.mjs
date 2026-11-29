@@ -76,6 +76,33 @@ test('Claude uses the inherited model before submitting the first prompt', { tim
   assert.equal(s.events.find((event) => event.type === 'turn_end').model, 'claude-sonnet');
 });
 
+test('Claude validates model effort levels and applies or clears the override before the prompt', { timeout: 3000 }, async (t) => {
+  let effort = null;
+  const changes = [];
+  const observed = [];
+  const s = fixture(t, undefined, () => {
+    observed.push(effort);
+    return [result()];
+  }, {
+    async supportedModels() {
+      return [{ value: 'default', resolvedModel: 'claude-default', supportedEffortLevels: ['high'] }];
+    },
+    async applyFlagSettings({ effortLevel }) {
+      changes.push(effortLevel);
+      effort = effortLevel;
+    },
+  });
+  await s.engine.checkReasoning('high', null);
+  await assert.rejects(s.engine.checkReasoning('low', 'claude-default'), { code: 'invalid_reasoning_effort' });
+  for (const [i, selected] of ['high', 'high', null].entries()) {
+    await s.engine.setReasoningEffort(selected);
+    s.engine.prompt(`prompt ${i}`);
+    await s.waitForTurns(i + 1);
+  }
+  assert.deepEqual(changes, ['high', null]);
+  assert.deepEqual(observed, ['high', 'high', null]);
+});
+
 test('Claude delivers rate limits during a turn and reads account usage independently of context', { timeout: 3000 }, async (t) => {
   let finishTurn;
   const release = new Promise((resolve) => { finishTurn = resolve; });
@@ -166,4 +193,111 @@ test('Claude sidecar retains its inherited model through a restart before the fi
       await sidecar.stop();
     }
   }
+});
+
+test('Claude projects streaming thinking, tool progress, and parallel task lifecycles', { timeout: 3000 }, async (t) => {
+  const event = (type, fields = {}) => ({ type: 'stream_event', event: { type, ...fields } });
+  const system = (subtype, fields) => ({ type: 'system', subtype, ...fields });
+  const s = fixture(t, undefined, (_model, turn) => turn === 1 ? [
+    event('message_start', { message: { id: 'response' } }),
+    event('content_block_start', { index: 0, content_block: { type: 'thinking', thinking: '' } }),
+    event('content_block_delta', { index: 0, delta: { type: 'thinking_delta', thinking: 'Partial' } }),
+    { type: 'assistant', message: { id: 'response', content: [{ type: 'thinking', thinking: 'Final reasoning' }] } },
+    event('content_block_stop', { index: 0 }),
+    event('content_block_start', { index: 1, content_block: { type: 'redacted_thinking', data: 'hidden' } }),
+    assistant('claude', [{ type: 'tool_use', id: 'read', name: 'Read', input: {} }]),
+    { type: 'tool_progress', tool_use_id: 'read', elapsed_time_seconds: 31 },
+    system('task_started', { task_id: 'a', run_id: '1', task_type: 'local_agent', description: 'Inspect files', is_backgrounded: true }),
+    system('task_started', { task_id: 'b', task_type: 'local_agent', description: 'Summarize files' }),
+    system('task_progress', { task_id: 'b', summary: 'Reviewing', usage: { tool_uses: 3 } }),
+    system('task_started', { task_id: 'hidden', task_type: 'local_agent', description: 'Internal', ambient: true }),
+    system('task_progress', { task_id: 'hidden', summary: 'Internal' }),
+    result(),
+  ] : [
+    system('task_notification', { task_id: 'a', run_id: '1', status: 'completed', summary: 'Reviewed' }),
+    system('task_notification', { task_id: 'b', status: 'failed', summary: 'Unavailable' }),
+    result(),
+  ]);
+  s.engine.prompt('first');
+  await s.waitForTurns(1);
+  const thinking = s.events.filter((e) => e.activity === 'thinking');
+  assert.deepEqual(thinking.map((e) => e.activity_id), [thinking[0].activity_id, thinking[0].activity_id]);
+  assert.equal(thinking[0].delta, 'Partial');
+  assert.deepEqual(thinking[1].sections, ['Final reasoning']);
+  assert.equal(s.events.find((e) => e.type === 'tool_update')?.progress, 'Elapsed: 31 s');
+  s.engine.prompt('second');
+  await s.waitForTurns(2);
+  const updates = s.events.filter((e) => e.type === 'activity_status');
+  assert.deepEqual(updates.map((e) => e.status), ['running', 'running', undefined, 'completed', 'failed']);
+  assert.equal(updates[1].activity_id, updates[2].activity_id);
+  assert.equal(updates[0].activity_id, updates[3].activity_id);
+  assert.match(updates[2].detail, /Reviewing.*3 tool calls/s);
+  assert.equal(JSON.stringify(s.events).includes('Internal'), false);
+  assert.equal(JSON.stringify(s.events).includes('hidden'), false);
+});
+
+test('Claude shows an accepted checklist and plan and leaves the list intact after a failed update', { timeout: 3000 }, async (t) => {
+  const call = (id, name, input = {}) => assistant('claude', [{ type: 'tool_use', id, name, input }]);
+  const response = (id, tool_use_result, is_error = false) => ({
+    type: 'user', message: { content: [{ type: 'tool_result', tool_use_id: id, is_error, content: '' }] },
+    tool_use_result,
+  });
+  const s = fixture(t, undefined, () => [
+    call('create', 'TaskCreate', { subject: 'Check tests', activeForm: 'Checking tests' }),
+    response('create', { task: { id: '1', subject: 'Check tests' } }),
+    call('start', 'TaskUpdate', { taskId: '1', status: 'in_progress' }),
+    response('start', { success: true, taskId: '1' }),
+    call('fail', 'TaskUpdate', { taskId: '1', status: 'completed' }),
+    response('fail', { success: false }),
+    call('finish', 'TaskUpdate', { taskId: '1', status: 'completed' }),
+    response('finish', { success: true, taskId: '1' }),
+    call('exit-plan', 'ExitPlanMode', { plan: 'Initial plan' }),
+    response('exit-plan', { plan: 'Reviewed plan' }),
+    call('delete', 'TaskUpdate', { taskId: '1', status: 'deleted' }),
+    response('delete', { success: true, taskId: '1' }),
+    call('legacy', 'TodoWrite', { todos: [{ content: 'Legacy item', status: 'pending' }] }),
+    response('legacy', {}),
+    result(),
+  ]);
+  s.engine.prompt('Make a checklist');
+  await s.waitForTurns(1);
+  assert.deepEqual(s.events.filter((e) => e.activity === 'checklist').map((e) => e.steps), [
+    [{ step: 'Check tests', status: 'pending' }],
+    [{ step: 'Checking tests', status: 'inProgress' }],
+    [{ step: 'Check tests', status: 'completed' }],
+    [],
+    [{ step: 'Legacy item', status: 'pending' }],
+  ]);
+  assert.deepEqual(s.events.filter((e) => e.activity === 'plan').map((e) => [e.activity_id, e.sections[0]]), [
+    ['exit-plan', 'Initial plan'], ['exit-plan', 'Reviewed plan'],
+  ]);
+});
+
+test('Claude surfaces compaction, retry, usage limit, and a failed turn with reported usage', { timeout: 3000 }, async (t) => {
+  const limit = { type: 'rate_limit_event', rate_limit_info: { status: 'rejected', resetsAt: 2_000_000_000 } };
+  const s = fixture(t, undefined, () => [
+    { type: 'system', subtype: 'status', status: 'compacting' },
+    { type: 'system', subtype: 'compact_boundary' },
+    { type: 'system', subtype: 'api_retry', attempt: 2, retry_delay_ms: 2300 },
+    limit, limit,
+    { type: 'system', subtype: 'local_command_output', content: '\x1b[32mUsage details\x1b[0m' },
+    { ...assistant('claude'), error: 'rate_limit' },
+    { ...result(true), duration_ms: 3100, total_cost_usd: 0.02, usage: { input_tokens: 2, output_tokens: 3 } },
+  ]);
+  s.engine.prompt('Test statuses');
+  await s.waitForTurns(1);
+  const compact = s.events.filter((e) => e.type === 'activity_status');
+  assert.deepEqual(compact.map((e) => [e.label, e.status]), [['Compacting context', 'running'], ['Context compacted', 'completed']]);
+  assert.equal(compact[0].activity_id, compact[1].activity_id);
+  const notices = s.events.filter((e) => e.type === 'session_notice');
+  assert.equal(notices.length, 4);
+  assert.match(notices[0].message, /Attempt 2.*2\.3 s/);
+  assert.match(notices[1].message, /usage limit reached.*Resets/);
+  assert.deepEqual(notices[2], { type: 'session_notice', message: 'Usage details', tone: 'info' });
+  assert.deepEqual(notices[3], { type: 'session_notice', message: 'Claude reported a rate limit.', tone: 'error' });
+  assert.deepEqual(s.events.find((e) => e.type === 'turn_end'), {
+    type: 'turn_end', interrupted: false, is_error: true,
+    usage: { input_tokens: 2, cache_read_input_tokens: 0, cache_creation_input_tokens: 0, output_tokens: 3 },
+    cost_usd: 0.02, cost_scope: 'session', duration_ms: 3100, model: 'claude-default',
+  });
 });

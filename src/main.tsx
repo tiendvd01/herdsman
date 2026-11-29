@@ -17,10 +17,7 @@ async function boot() {
     const { installDevMock } = await import('./lib/devMock');
     installDevMock();
   }
-  const route = new URLSearchParams(location.search);
-  const { default: App } = route.has('hc-output')
-    ? await import('./components/conversation/HcOutputWindow')
-    : await import('./App');
+  const { default: App } = await import('./App');
   // Spec 006: apply the saved zoom and text size before the first render, so the default size never flashes.
   const { useUiStore } = await import('./stores/useUiStore');
   const { applyZoom, applyCodeFontSize, applyContentStep } = await import('./lib/uiZoom');

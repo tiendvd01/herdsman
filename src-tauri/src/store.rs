@@ -17,6 +17,7 @@ const MIGRATIONS: &[&str] = &[
     include_str!("../migrations/0008_mcp_servers.sql"),
     include_str!("../migrations/0009_mcp_native_disabled.sql"),
     include_str!("../migrations/0010_worktree_postscript.sql"),
+    include_str!("../migrations/0011_codex_reasoning_effort.sql"),
 ];
 
 pub fn now_ms() -> i64 {
@@ -260,6 +261,7 @@ pub struct Session {
     pub status: String,
     pub permission_mode: String,
     pub model: Option<String>,
+    pub reasoning_effort: Option<String>,
     pub engine_session_id: Option<String>,
     pub last_seen_seq: i64,
     pub indexed_seq: i64,
@@ -271,7 +273,7 @@ pub struct Session {
     pub completion_seq: Option<u64>,
 }
 
-const S_COLS: &str = "id, workspace_id, engine, hc_terminal, title, status, permission_mode, model, engine_session_id, last_seen_seq, indexed_seq, pinned_tab, created_at, updated_at, ended_at";
+const S_COLS: &str = "id, workspace_id, engine, hc_terminal, title, status, permission_mode, model, engine_session_id, last_seen_seq, indexed_seq, pinned_tab, created_at, updated_at, ended_at, reasoning_effort";
 
 fn s_row(r: &Row) -> rusqlite::Result<Session> {
     Ok(Session {
@@ -290,6 +292,7 @@ fn s_row(r: &Row) -> rusqlite::Result<Session> {
         created_at: r.get(12)?,
         updated_at: r.get(13)?,
         ended_at: r.get(14)?,
+        reasoning_effort: r.get(15)?,
         completion_seq: None,
     })
 }
@@ -373,6 +376,25 @@ pub fn session_set_field(c: &Connection, id: &str, field: &str, value: Option<&s
 
 pub fn session_confirm_model(c: &Connection, id: &str, model: &str) -> AppResult<()> {
     confirm_session_preference(c, id, "model", model)
+}
+
+pub fn session_set_reasoning_effort(
+    c: &Connection,
+    id: &str,
+    effort: Option<&str>,
+    model: Option<&str>,
+    previous: Option<&str>,
+) -> AppResult<()> {
+    let updated = c.execute(
+        "UPDATE sessions SET reasoning_effort = ?2
+         WHERE id = ?1 AND engine IN ('codex', 'claude') AND model IS ?3 AND reasoning_effort IS ?4
+         AND status NOT IN ('working', 'blocked')",
+        params![id, effort, model, previous],
+    )?;
+    if updated == 0 {
+        return Err(AppError::new("reasoning_changed", "The session changed. Check the model and try again."));
+    }
+    Ok(())
 }
 
 pub fn session_confirm_permission_mode(c: &Connection, id: &str, mode: &str) -> AppResult<()> {
@@ -549,6 +571,34 @@ mod tests {
         let w = workspace_insert(c, &new_id(), &p.id, None, "project", &p.path, None, None).unwrap();
         let s = session_insert(c, &w.id, "echo", "ask", None).unwrap();
         (p, w, s)
+    }
+
+    #[test]
+    fn reasoning_survives_reopen_without_seeding_other_sessions() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("reasoning.sqlite");
+        let c = open(&path).unwrap();
+        let (_, workspace, _) = seed(&c);
+        let one = session_insert(&c, &workspace.id, "codex", "custom", None).unwrap();
+        let two = session_insert(&c, &workspace.id, "claude", "ask", None).unwrap();
+        c.execute_batch("ALTER TABLE sessions DROP COLUMN reasoning_effort").unwrap();
+        c.pragma_update(None, "user_version", MIGRATIONS.len() - 1).unwrap();
+        drop(c);
+
+        let c = open(&path).unwrap();
+        assert_eq!(session_get(&c, &one.id).unwrap().reasoning_effort, None);
+        session_set_reasoning_effort(&c, &one.id, Some("high"), None, None).unwrap();
+        session_set_reasoning_effort(&c, &two.id, Some("low"), None, None).unwrap();
+        assert!(session_set_reasoning_effort(&c, &one.id, None, None, None).is_err());
+        session_set_status(&c, &one.id, "blocked").unwrap();
+        assert!(session_set_reasoning_effort(&c, &one.id, None, None, Some("high")).is_err());
+        drop(c);
+
+        let c = open(&path).unwrap();
+        assert_eq!(session_get(&c, &one.id).unwrap().reasoning_effort.as_deref(), Some("high"));
+        assert_eq!(session_get(&c, &two.id).unwrap().reasoning_effort.as_deref(), Some("low"));
+        let new_conversation = new_conversation_insert(&c, &workspace.id, "codex", None, None).unwrap();
+        assert_eq!(new_conversation.reasoning_effort, None);
     }
 
     #[test]

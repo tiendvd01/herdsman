@@ -1,6 +1,6 @@
 // Spec 012: expand button in the composer — toggle, keeps text, Esc collapses before interrupt, send collapses.
 import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { Provider as TooltipProvider } from '@radix-ui/react-tooltip';
 import type { Session, SessionStatus } from '@/lib/types';
@@ -18,6 +18,7 @@ vi.mock('@/lib/api', () => ({
 vi.mock('@/components/conversation/MessageList', () => ({ COLUMN: '' }));
 vi.mock('@/components/composer/ModeSwitcher', () => ({ ModeSwitcher: () => null }));
 vi.mock('@/components/composer/ModelSwitcher', () => ({ ModelSwitcher: () => null }));
+vi.mock('@/components/composer/ReasoningSwitcher', () => ({ ReasoningSwitcher: () => null }));
 
 import { api } from '@/lib/api';
 import { useUiStore } from '@/stores/useUiStore';
@@ -50,13 +51,15 @@ const session: Session = {
 
 function renderComposer(status: SessionStatus = 'idle', disabled = false, engine: Session['engine'] = 'claude') {
   const qc = new QueryClient();
-  return render(
+  const view = (status: SessionStatus) => (
     <QueryClientProvider client={qc}>
       <TooltipProvider>
         <Composer session={{ ...session, engine }} status={status} mode="ask" disabled={disabled} />
       </TooltipProvider>
-    </QueryClientProvider>,
+    </QueryClientProvider>
   );
+  const result = render(view(status));
+  return { ...result, setStatus: (status: SessionStatus) => result.rerender(view(status)) };
 }
 
 const box = () => screen.getByLabelText('Message the agent') as HTMLTextAreaElement;
@@ -67,8 +70,40 @@ beforeEach(() => {
   vi.mocked(api.sessionCreate).mockReset();
   useUiStore.getState().selectSession(session.workspace_id, session.id);
   vi.mocked(api.sessionPrompt).mockReset().mockResolvedValue(undefined as never);
-  vi.mocked(api.sessionInterrupt).mockClear();
+  vi.mocked(api.sessionInterrupt).mockReset().mockResolvedValue(undefined as never);
   vi.mocked(api.sessionListCommands).mockReset().mockResolvedValue({ commands: [] });
+});
+
+it.each(['working', 'blocked'] as const)('replaces Send with Stop when %s and keeps the draft', async (status) => {
+  const view = renderComposer();
+  fireEvent.change(box(), { target: { value: 'Next message' } });
+  expect(screen.getByRole('button', { name: 'Send' })).toBeTruthy();
+  view.setStatus(status);
+  const stop = screen.getByRole('button', { name: 'Stop' });
+  expect(screen.queryByRole('button', { name: 'Send' })).toBeNull();
+  expect(screen.queryByText('Interrupt turn')).toBeNull();
+  await act(async () => { fireEvent.click(stop); });
+  expect(api.sessionInterrupt).toHaveBeenCalledExactlyOnceWith('s1');
+  expect(api.sessionPrompt).not.toHaveBeenCalled();
+  view.setStatus('idle');
+  expect(screen.getByRole('button', { name: 'Send' })).toBeTruthy();
+  expect(box().value).toBe('Next message');
+  fireEvent.change(box(), { target: { value: '' } });
+});
+
+it('allows another Stop request after the current request fails', async () => {
+  let reject!: (error: Error) => void;
+  vi.mocked(api.sessionInterrupt).mockImplementationOnce(() => new Promise((_, fail) => { reject = fail; }));
+  renderComposer('working');
+  const stop = screen.getByRole('button', { name: 'Stop' }) as HTMLButtonElement;
+  fireEvent.click(stop);
+  expect(stop.disabled).toBe(true);
+  fireEvent.click(stop);
+  expect(api.sessionInterrupt).toHaveBeenCalledTimes(1);
+  reject(new Error('Could not stop'));
+  await waitFor(() => expect(stop.disabled).toBe(false));
+  await act(async () => { fireEvent.click(stop); });
+  expect(api.sessionInterrupt).toHaveBeenCalledTimes(2);
 });
 
 describe('Composer expand', () => {
@@ -89,14 +124,14 @@ describe('Composer expand', () => {
     expect(box().value).toBe('line 1\nline 2');
   });
 
-  it('Esc collapses without interrupting a working agent', () => {
+  it('Esc collapses without interrupting a working agent', async () => {
     renderComposer('working');
     fireEvent.click(expandBtn());
-    fireEvent.keyDown(box(), { key: 'Escape' });
+    await act(async () => { fireEvent.keyDown(box(), { key: 'Escape' }); });
     expect(expandBtn()).toBeTruthy();
     expect(api.sessionInterrupt).not.toHaveBeenCalled();
 
-    fireEvent.keyDown(box(), { key: 'Escape' });
+    await act(async () => { fireEvent.keyDown(box(), { key: 'Escape' }); });
     expect(api.sessionInterrupt).toHaveBeenCalledWith('s1');
   });
 
@@ -148,13 +183,13 @@ describe('Composer expand', () => {
     expect(box().value).toBe('$speckit-plan ');
     fireEvent.change(box(), { target: { value: '$speckit-plan include milestones' } });
     fireEvent.keyDown(box(), { key: 'Enter' });
-    await waitFor(() => expect(api.sessionPrompt).toHaveBeenNthCalledWith(1, 's1', '$speckit-plan include milestones', []));
+    await waitFor(() => expect(api.sessionPrompt).toHaveBeenNthCalledWith(1, 's1', '$speckit-plan include milestones', [], expect.any(String)));
     await waitFor(() => expect(box().value).toBe(''));
 
     fireEvent.change(box(), { target: { value: '$speckit-plan' } });
     expect(screen.getByRole('option', { name: /\$speckit-plan/ })).toBeTruthy();
     fireEvent.keyDown(box(), { key: 'Enter' });
-    await waitFor(() => expect(api.sessionPrompt).toHaveBeenNthCalledWith(2, 's1', '$speckit-plan', []));
+    await waitFor(() => expect(api.sessionPrompt).toHaveBeenNthCalledWith(2, 's1', '$speckit-plan', [], expect.any(String)));
   });
 
   it('sending collapses the editor; a failed send keeps it expanded', async () => {

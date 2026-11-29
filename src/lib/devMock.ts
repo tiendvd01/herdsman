@@ -23,9 +23,12 @@ const WS: Workspace[] = [
 // s1 has no model set, like a fresh session on the engine default.
 const S = (id: string, ws: string, title: string, status: string, mode = 'ask', engineSessionId: string | null = null) => ({
   id, workspace_id: ws, engine: 'claude', hc_terminal: `t${id}`, title, status, permission_mode: mode, model: id === 's1' ? null : 'claude-opus-5-5',
+  reasoning_effort: null as string | null,
   engine_session_id: engineSessionId, last_seen_seq: 0, pinned_tab: true, created_at: now - 1e5, updated_at: now - 6e4, ended_at: null,
 });
-const SESSIONS = [S('s1', 'w1', 'Draw the login flow', 'blocked'), S('s2', 'w1', 'Write e2e tests', 'working', 'accept_edits'), S('s3', 'w2', 'Split the store', 'idle', 'bypass'), S('s4', 'w3', 'Rate limit', 'error')];
+const SESSIONS = [S('s1', 'w1', 'Draw the login flow', 'blocked'), S('s2', 'w1', 'Write e2e tests', 'working', 'accept_edits'), S('s3', 'w2', 'Split the store', 'idle', 'bypass'), S('s4', 'w3', 'Rate limit', 'error'),
+  { ...S('codex-reasoning', 'w2', 'Review store changes', 'idle'), engine: 'codex', model: 'codex-preview' },
+];
 
 const t = (seq: number, e: Record<string, unknown>) => ({ seq, ts: now, ...e });
 const LOGIN_PROMPT = 'Draw the OAuth login flow, with a comparison table and a chart of failed logins per day, then update the README.';
@@ -152,10 +155,27 @@ export function installDevMock() {
         case 'session_get':
           return SESSIONS.find((s) => s.id === a.id);
         case 'session_open':
-          setTimeout(() => emit('session:events', { session_id: a.id, events: [...(a.id === 's1' ? EVENTS : a.id === 'cli-review' ? [] : EVENTS.slice(0, 2)), ...(extraEvents[a.id] ?? [])] }), 50);
+          setTimeout(() => emit('session:events', { session_id: a.id, events: [...(a.id === 's1' ? EVENTS : ['cli-review', 'codex-reasoning'].includes(a.id) ? [] : EVENTS.slice(0, 2)), ...(extraEvents[a.id] ?? [])] }), 50);
           return null;
         case 'session_list_models':
+          if (a.id === 'codex-reasoning') return {
+            current: 'codex-preview', models: [{ value: 'codex-preview', display_name: 'Codex', description: '',
+              reasoning_efforts: [{ value: 'low' }, { value: 'medium' }, { value: 'high' }],
+            }],
+          };
           return { models: MODELS, current: sessionModel[a.id] ?? null, default_model: 'claude-opus-5-5' };
+        case 'session_set_reasoning_effort': {
+          const i = SESSIONS.findIndex((entry) => entry.id === a.id && entry.engine === 'codex');
+          if (i >= 0) SESSIONS[i] = { ...SESSIONS[i], reasoning_effort: a.effort ?? null };
+          return null;
+        }
+        case 'session_prompt': {
+          if (a.id !== 'codex-reasoning' || !a.submissionId) return false;
+          const ev = { seq: ++mockSeq, ts: Date.now(), type: 'user_message', text: a.text, source: 'app', submission_id: a.submissionId };
+          (extraEvents[a.id] ??= []).push(ev);
+          setTimeout(() => emit('session:events', { session_id: a.id, events: [ev] }), 50);
+          return true;
+        }
         case 'session_list_commands':
           return { commands: [
             { name: 'compact', description: 'Compact context', argument_hint: '', builtin: true },
@@ -197,6 +217,10 @@ export function installDevMock() {
           if (!workspace) throw new Error('Workspace unavailable.');
           const target = new URL(a.path, `file://${workspace.work_dir}/`).pathname;
           if (!target.startsWith(`${workspace.work_dir}/`)) {
+            if (a.allowExternal && a.path.startsWith('/') && decodeURIComponent(target) === EXTERNAL_DRAFT) {
+              if (cmd === 'session_file_exists') return true;
+              return { projectId: workspace.project_id, path: EXTERNAL_DRAFT, document: { text: '# External draft\n', writable: false } };
+            }
             if (cmd === 'session_file_exists') return false;
             throw new Error('The file is outside this workspace.');
           }
@@ -217,10 +241,6 @@ export function installDevMock() {
         case 'absolute_file_read':
           return { text: sampleFile(a.path), writable: false };
         case 'absolute_files_search': {
-            if (a.allowExternal && a.path.startsWith('/') && decodeURIComponent(target) === EXTERNAL_DRAFT) {
-              if (cmd === 'session_file_exists') return true;
-              return { projectId: workspace.project_id, path: EXTERNAL_DRAFT, document: { text: '# External draft\n', writable: false } };
-            }
           const folder = '/tmp/example';
           const path = `${folder}/notes.txt`;
           if (a.path === folder || a.path === `${folder}/` ||

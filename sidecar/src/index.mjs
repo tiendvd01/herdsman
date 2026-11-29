@@ -57,7 +57,7 @@ let server;
 function emit(type, fields = {}, { live = false } = {}) {
   const event = live ? { seq: null, ts: Date.now(), type, ...fields } : log.append(type, fields);
   server?.broadcast(event);
-  if (!live) printEvent(event);
+  if (!live) printEvent(event, args.engine);
   return event;
 }
 
@@ -172,25 +172,37 @@ const ctx = {
     if (pending.size === 0) setStatus(state, kind);
   },
 };
-const codexEvents = args.engine === 'codex' ? log.readFrom(0) : [];
+const recordedEvents = args.engine === 'codex' || (args.engine === 'claude' && resumeId) ? log.readFrom(0) : [];
+const codexEvents = args.engine === 'codex' ? recordedEvents : [];
 const engine = args.engine === 'codex'
   ? createCodexEngine({
       ...ctx,
       codexBinary: args['codex-binary'] || 'codex',
       recordedCodexItems: codexEvents.flatMap((event) => [event.codex_item_id, event.message_id].filter(Boolean)),
+      recordedCodexActivity: codexEvents.flatMap((event) => event.type === 'tool_result' ? [event.tool_use_id]
+        : event.type === 'activity_text' && event.complete ? [event.activity_id] : []),
       recordedCodexTurns: codexEvents.map((event) => event.codex_turn_id).filter(Boolean),
       codexHistoryImported: codexEvents.some((event) => event.type === 'codex_history_imported'),
       unusedCodexThread: codexEvents.some((event) => event.type === 'session_started' && !event.resumed)
         && !codexEvents.some((event) => event.type === 'user_message'),
     })
-  : args.engine === 'echo' ? createEchoEngine(ctx) : createClaudeEngine(ctx);
+  : args.engine === 'echo' ? createEchoEngine(ctx) : createClaudeEngine({
+      ...ctx,
+      recordedClaudeTodos: recordedEvents.findLast((event) => event.type === 'activity_text' && event.activity_id === 'claude-todos')?.checklist_items,
+    });
 
-function submitPrompt(text, images = [], source = 'app') {
+function submitPrompt(text, images = [], source = 'app', reasoning) {
   const stored = [];
+  const discardImages = () => {
+    for (const file of stored) {
+      try { fs.unlinkSync(file); } catch { /* The session directory may already be gone. */ }
+    }
+  };
+  let attachments;
   try {
     const dir = path.join(sessionDir, 'images');
     if (images.length) fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
-    const attachments = images.map(({ media_type, data_b64 }) => {
+    attachments = images.map(({ media_type, data_b64 }) => {
       const attachment_id = randomUUID().replaceAll('-', '');
       const file = path.join(dir, attachment_id);
       const fd = fs.openSync(file, 'wx', 0o600);
@@ -202,13 +214,31 @@ function submitPrompt(text, images = [], source = 'app') {
       }
       return { media_type, attachment_id };
     });
-    emit('user_message', { text, images: attachments, source });
   } catch {
-    for (const file of stored) {
-      try { fs.unlinkSync(file); } catch { /* The session directory may already be gone. */ }
-    }
+    discardImages();
     throw Object.assign(new Error('Could not save the message and its images'), { code: 'message_storage' });
   }
+  if (reasoning) {
+    const { id, effort } = reasoning;
+    if (!pending.size) setStatus('working');
+    engine.prompt(text, images, {
+      id, effort, model: currentModel,
+      accept: () => emit('user_message', { text, images: attachments, source, submission_id: id }),
+      reject: (message) => {
+        discardImages();
+        emit('prompt_submission', { submission_id: id, status: 'rejected', message });
+      },
+      unknown: (canStillStart) => {
+        if (!canStillStart) discardImages();
+        emit('prompt_submission', {
+          submission_id: id, status: 'unknown',
+          message: 'Could not confirm whether Codex started this turn. Check the conversation before retrying.',
+        });
+      },
+    });
+    return;
+  }
+  emit('user_message', { text, images: attachments, source });
   setStatus('working');
   engine.prompt(text, images);
 }
@@ -225,8 +255,35 @@ function shutdown(code = 0) {
   }, 200);
 }
 
+let claudePrompts = Promise.resolve();
+
 async function onCommand(cmd) {
   switch (cmd.cmd) {
+    case 'claude_prompt_with_effort': {
+      if (args.engine !== 'claude') throw Object.assign(new Error('This prompt command requires Claude.'), { code: 'unsupported' });
+      if (!cmd.text?.trim()) throw Object.assign(new Error('empty prompt'), { code: 'empty_prompt' });
+      const effort = cmd.reasoning_effort ?? null;
+      if (effort !== null && !['low', 'medium', 'high', 'xhigh', 'max'].includes(effort)) {
+        throw Object.assign(new Error('Invalid reasoning level'), { code: 'invalid_reasoning_effort' });
+      }
+      const prompt = claudePrompts.then(async () => {
+        await engine.setReasoningEffort(effort);
+        submitPrompt(cmd.text, cmd.images || []);
+      });
+      claudePrompts = prompt.catch(() => {});
+      return await prompt;
+    }
+    case 'prompt_with_reasoning':
+      if (args.engine !== 'codex') throw Object.assign(new Error('Reasoning levels require Codex'), { code: 'unsupported' });
+      if (!cmd.text?.trim()) throw Object.assign(new Error('empty prompt'), { code: 'empty_prompt' });
+      if (typeof cmd.submission_id !== 'string' || !/^[a-f0-9-]{36}$/.test(cmd.submission_id)) {
+        throw Object.assign(new Error('Invalid prompt submission ID'), { code: 'invalid_prompt' });
+      }
+      if (cmd.reasoning_effort != null && (typeof cmd.reasoning_effort !== 'string' || !cmd.reasoning_effort.trim())) {
+        throw Object.assign(new Error('Invalid reasoning level'), { code: 'invalid_reasoning_effort' });
+      }
+      submitPrompt(cmd.text, cmd.images || [], 'app', { id: cmd.submission_id, effort: cmd.reasoning_effort });
+      return;
     case 'prompt':
       if (!cmd.text?.trim()) throw Object.assign(new Error('empty prompt'), { code: 'empty_prompt' });
       submitPrompt(cmd.text, cmd.images || []);
@@ -255,10 +312,22 @@ async function onCommand(cmd) {
       if (typeof engine.listModels !== 'function') throw Object.assign(new Error('This engine cannot switch models'), { code: 'unsupported' });
       // The engine's "default" row is only an alias: report the model it resolves to and leave it out of the list.
       const all = await engine.listModels();
+      if (args.engine === 'codex' && currentModel && !all.some((entry) => entry.value === currentModel)) {
+        const current = (await engine.listModels(true)).find((entry) => entry.value === currentModel);
+        if (current) all.push(current);
+      }
       const def = all.find((m) => m.value === 'default');
       const models = all.filter((m) => m.value !== 'default');
       return { type: 'models', models, current: currentModel, default_model: def?.resolved_model ?? null };
     }
+    case 'check_reasoning':
+      if (!engine.checkReasoning) throw Object.assign(new Error('This engine does not support reasoning levels.'), { code: 'unsupported' });
+      if (status === 'working' || status === 'blocked') throw Object.assign(new Error('Wait for the current turn to finish.'), { code: 'reasoning_unavailable' });
+      if (currentModel !== cmd.model) throw Object.assign(new Error('The model changed. Try again.'), { code: 'reasoning_changed' });
+      await engine.checkReasoning(cmd.effort, currentModel);
+      if (currentModel !== cmd.model) throw Object.assign(new Error('The model changed. Try again.'), { code: 'reasoning_changed' });
+      if (status === 'working' || status === 'blocked') throw Object.assign(new Error('Wait for the current turn to finish.'), { code: 'reasoning_unavailable' });
+      return;
     case 'list_commands': {
       if (typeof engine.listCommands !== 'function') throw Object.assign(new Error('This engine has no slash commands'), { code: 'unsupported' });
       return { type: 'commands', commands: await engine.listCommands() };

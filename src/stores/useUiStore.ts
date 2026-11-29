@@ -50,7 +50,9 @@ interface UiState {
   githubAccount: string | null;
   statuses: Record<string, LiveStatus>;
   viewedCompletions: Record<string, string>;
-  // Transient dialogs (not persisted)
+  // Transient UI state (not persisted)
+  agentOutput: { sessionId: string; toolKey: string } | null;
+  showAgentOutput: (sessionId: string, toolKey: string) => void;
   cmdOpen: boolean;
   sessionLauncherOpen: boolean;
   setSessionLauncherOpen: (open: boolean) => void;
@@ -106,6 +108,10 @@ export const useUiStore = create<UiState>()(
       tempTabs: {},
       collapsed: {},
       rightTab: 'agents',
+      agentOutput: null,
+      showAgentOutput: (sessionId, toolKey) => set({
+        agentOutput: { sessionId, toolKey }, rightTab: 'agents', rightOpen: true,
+      }),
       gitTreeView: false,
       rightOpen: true,
       rightWidth: RIGHT.def,

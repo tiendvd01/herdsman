@@ -10,7 +10,7 @@ test('Claude Agent SDK trả lời một lượt', { skip: process.env.HERDSMAN_
     const c = await Client.connect(sc.sock);
     await c.hello();
     await c.subscribe(0);
-    c.send({ cmd: 'prompt', text: 'Chỉ trả lời đúng một chữ: OK' });
+    c.send({ cmd: 'claude_prompt_with_effort', reasoning_effort: 'low', text: 'Chỉ trả lời đúng một chữ: OK' });
     const end = await c.waitFor((e) => e.type === 'turn_end' || e.type === 'error', 110000);
     assert.equal(end.type, 'turn_end', JSON.stringify(c.events.filter((e) => e.type === 'error')));
     const status = await c.waitFor((e) => e.type === 'status' && e.seq > end.seq, 10000);

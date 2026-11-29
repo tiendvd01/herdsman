@@ -1,0 +1,99 @@
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { MessageList } from '@/components/conversation/MessageList';
+import type { AgentEvent } from '@/lib/types';
+import { useSessionStore } from '@/stores/useSessionStore';
+
+const jumpLabel = /^Jump to latest user message/;
+
+function userMessage(seq: number, text: string, images?: Extract<AgentEvent, { type: 'user_message' }>['images']): AgentEvent {
+  return { type: 'user_message', seq, ts: seq, text, source: 'app', images };
+}
+
+function replies(start: number, count: number): AgentEvent[] {
+  return Array.from({ length: count }, (_, index) => ({
+    type: 'assistant_message',
+    seq: start + index,
+    ts: start + index,
+    message_id: String(start + index),
+    blocks: [{ kind: 'text', text: 'Reply ' + index }],
+  }));
+}
+
+function scroll(container: HTMLElement, top: number) {
+  container.scrollTop = top;
+  fireEvent.scroll(container);
+}
+
+beforeEach(() => {
+  vi.spyOn(HTMLElement.prototype, 'offsetHeight', 'get').mockImplementation(function (this: HTMLElement) {
+    return this.hasAttribute('data-index') ? 120 : 360;
+  });
+  vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockReturnValue(360);
+  vi.spyOn(HTMLElement.prototype, 'scrollHeight', 'get').mockReturnValue(2400);
+  Object.defineProperty(HTMLDivElement.prototype, 'scrollTo', {
+    configurable: true,
+    value(this: HTMLDivElement, { top }: ScrollToOptions) {
+      this.scrollTop = top ?? 0;
+    },
+  });
+});
+
+afterEach(() => {
+  cleanup();
+  vi.restoreAllMocks();
+  Reflect.deleteProperty(HTMLDivElement.prototype, 'scrollTo');
+  useSessionStore.getState().release('codex');
+  useSessionStore.getState().release('claude');
+});
+
+it.each(['Codex', 'Claude'])('previews only the user message above the %s viewport and jumps back to it', async (agentName) => {
+  const sessionId = agentName.toLowerCase();
+  useSessionStore.getState().applyEvents(sessionId, [...replies(1, 2), userMessage(3, 'Review this change'), ...replies(4, 17)]);
+  const { container } = render(<MessageList sessionId={sessionId} working={false} agentName={agentName} />);
+  const viewport = container.querySelector<HTMLElement>('.overflow-y-auto')!;
+
+  scroll(viewport, 0);
+  expect(screen.queryByRole('button', { name: jumpLabel })).toBeNull();
+  scroll(viewport, 359);
+  expect(screen.queryByRole('button', { name: jumpLabel })).toBeNull();
+  scroll(viewport, 360);
+  expect(screen.getByRole('button', { name: jumpLabel }).textContent).toContain('Review this change');
+  scroll(viewport, 1560);
+  expect(screen.queryByText('Review this change', { selector: 'div' })).toBeNull();
+
+  fireEvent.click(screen.getByRole('button', { name: jumpLabel }));
+  expect(viewport.scrollTop).toBe(240);
+  fireEvent.scroll(viewport);
+  await waitFor(() => expect(screen.queryByRole('button', { name: jumpLabel })).toBeNull());
+  expect(screen.getByText('Review this change')).toBeTruthy();
+  expect(document.activeElement).toBe(viewport);
+});
+
+it('uses the latest item from the displayed session and handles image-only prompts', () => {
+  const { applyEvents } = useSessionStore.getState();
+  applyEvents('codex', [userMessage(1, 'Old prompt'), ...replies(2, 18)]);
+  applyEvents('claude', [userMessage(1, '', [{ media_type: 'image/png' }]), ...replies(2, 18)]);
+  const queryClient = new QueryClient();
+  const view = (sessionId: string) => (
+    <QueryClientProvider client={queryClient}>
+      <MessageList sessionId={sessionId} working={false} agentName={sessionId} />
+    </QueryClientProvider>
+  );
+  const { container, rerender } = render(view('codex'));
+  const viewport = container.querySelector<HTMLElement>('.overflow-y-auto')!;
+  scroll(viewport, 1080);
+  expect(screen.getByRole('button', { name: jumpLabel }).textContent).toContain('Old prompt');
+
+  act(() => applyEvents('codex', [userMessage(20, 'New prompt'), ...replies(21, 7)]));
+  expect(screen.queryByRole('button', { name: jumpLabel })).toBeNull();
+  expect(viewport.scrollTop).toBe(1080);
+  scroll(viewport, 2400);
+  expect(screen.getByRole('button', { name: jumpLabel }).textContent).toContain('New prompt');
+
+  rerender(view('claude'));
+  expect(screen.getByRole('button', { name: jumpLabel }).textContent).toContain('1 image');
+  act(() => useSessionStore.getState().reset('claude'));
+  expect(screen.queryByRole('button', { name: jumpLabel })).toBeNull();
+});

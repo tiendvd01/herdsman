@@ -244,8 +244,8 @@ export const api = {
     invoke<Session>('session_create', { workspaceId, engine, permissionMode, title }),
   sessionOpen: (id: string) => invoke<void>('session_open', { id }),
   sessionCloseView: (id: string) => invoke<void>('session_close_view', { id }),
-  sessionPrompt: (id: string, text: string, images?: { media_type: string; data_b64: string }[]) =>
-    invoke<void>('session_prompt', { id, text, images }),
+  sessionPrompt: (id: string, text: string, images?: { media_type: string; data_b64: string }[], submissionId?: string) =>
+    invoke<boolean>('session_prompt', { id, text, images, submissionId }),
   sessionImage: (id: string, attachmentId: string) =>
     invoke<string>('session_image', { id, attachmentId }),
   sessionInterrupt: (id: string) => invoke<void>('session_interrupt', { id }),
@@ -257,6 +257,8 @@ export const api = {
   sessionListCommands: (id: string) => invoke<{ commands: SlashCommandInfo[] }>('session_list_commands', { id }),
   accountUsage: (provider: UsageProvider) => invoke<AccountUsageSnapshot | null>('account_usage', { provider }),
   sessionSetModel: (id: string, model: string) => invoke<void>('session_set_model', { id, model }),
+  sessionSetReasoningEffort: (id: string, effort: string | null, model: string | null, previous: string | null) =>
+    invoke<void>('session_set_reasoning_effort', { id, effort, model, previous }),
   sessionResume: (id: string) => invoke<Session>('session_resume', { id }),
   sessionClose: (id: string) => invoke<void>('session_close', { id }),
   sessionKill: (id: string) => invoke<void>('session_kill', { id }),
@@ -278,8 +280,8 @@ export const api = {
   sessionRehome: (id: string) => invoke<{ workspace: Workspace; session: Session }>('session_rehome', { id }),
 
   hcOutputTarget: (sessionId: string, toolId: string) => invoke<string>('hc_output_target', { sessionId, toolId }),
-  hcOutputOpen: (sessionId: string, toolId: string, target: string) => invoke<void>('hc_output_open', { sessionId, toolId, target }),
-  hcOutputRead: () => invoke<{ terminal: { address: string; name?: string; state: string; exit_code?: number }; text: string; complete: boolean }>('hc_output_read'),
+  hcOutputRead: (sessionId: string, toolId: string, target: string) =>
+    invoke<{ terminal: { address: string; name?: string; state: string; exit_code?: number }; text: string; complete: boolean }>('hc_output_read', { sessionId, toolId, target }),
   terminalRead: (terminal: string, lines = 2000) => invoke<string>('terminal_read', { terminal, lines }),
   agentTree: (sessionId: string) => invoke<AgentNode | null>('agent_tree', { sessionId }),
   gitHistory: (workspaceId: string) => invoke<GitHistory | null>('git_history', { workspaceId }),

@@ -4,6 +4,7 @@ import { cn } from '@/lib/utils';
 
 export const DropdownMenu = M.Root;
 export const DropdownMenuTrigger = M.Trigger;
+export const DropdownMenuGroup = M.Group;
 
 export function DropdownMenuContent({ className, sideOffset = 4, align = 'start', ...props }: React.ComponentProps<typeof M.Content>) {
   return (

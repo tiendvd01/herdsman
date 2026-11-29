@@ -40,6 +40,13 @@ Khi chạy script tạo feature trực tiếp, truyền `--module <module>` vào
 - [081 · Mở tệp từ thẻ Read và Write](conversation/081-open-tool-files/spec.md)
 
 - [083 · Mở thêm tệp từ Rich Conversation](conversation/083-expand-file-links/spec.md)
+- [092 · Mở tệp ngoài project từ Rich Conversation](conversation/092-open-external-file-links/spec.md)
+- [093 · Chọn mức suy luận cho Codex](conversation/093-codex-reasoning-level/spec.md)
+- [094 · Hiển thị bảng Markdown dễ đọc trong hội thoại](conversation/094-fix-markdown-tables/spec.md)
+- [096 · Theo dõi hoạt động Codex trong hội thoại](conversation/096-codex-live-activity/spec.md)
+- [097 · Theo dõi hoạt động Claude trong hội thoại](conversation/097-claude-session-activity/spec.md)
+- [098 · Tin nhắn gần nhất ở đầu hội thoại](conversation/098-sticky-latest-message/spec.md)
+- [099 · Bộ đếm thời gian chạy và nút Stop](conversation/099-turn-timer-stop/spec.md)
 
 ## Lịch sử, tìm session và Command Palette
 

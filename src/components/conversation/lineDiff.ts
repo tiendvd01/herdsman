@@ -28,7 +28,7 @@ export function lineDiff(before: string, after: string): DiffLine[] {
 /** Diff dựng từ input của tool sửa file; null nếu tool không sửa file. */
 export function toolDiff(tool: string, input: Record<string, unknown>): { file: string; lines: DiffLine[]; targets?: { path: string; deleted: boolean }[] } | null {
   const file = String(input.file_path ?? input.path ?? '');
-  if (tool === 'Edit' && typeof input.unified_diff === 'string') {
+  if ((tool === 'Edit' || tool === 'Turn diff') && typeof input.unified_diff === 'string') {
     const rows = input.unified_diff.split('\n');
     const targets: { path: string; deleted: boolean }[] = [];
     let path: string | undefined;

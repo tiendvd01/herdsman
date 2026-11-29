@@ -16,35 +16,30 @@ import { toast } from '@/components/ui/toast';
 
 export const modelsKey = (sessionId: string) => ['models', sessionId] as const;
 
-export function ModelSwitcher({ session, disabled }: { session: Session; disabled?: boolean }) {
-  const qc = useQueryClient();
-  const [open, setOpen] = useState(false);
-  const [unsupported, setUnsupported] = useState<string | null>(null);
-  const reportedModel = useSessionStore((s) => s.sessions[session.id]?.model);
-  const model = reportedModel === undefined ? session.model : reportedModel;
-
-  const list = useQuery({
-    queryKey: modelsKey(session.id),
-    queryFn: async () => {
-      try {
-        return await api.sessionListModels(session.id);
-      } catch (e) {
-        if (errCode(e) === 'unsupported') {
-          setUnsupported(errMsg(e));
-          setOpen(false);
-        }
-        throw e;
-      }
-    },
-    // Fetched up front, not on open: with no model set, the label needs the engine default to name it.
-    enabled: !unsupported,
+export function useModelList(sessionId: string) {
+  return useQuery({
+    queryKey: modelsKey(sessionId),
+    queryFn: () => api.sessionListModels(sessionId),
     staleTime: Infinity,
     retry: (n, e) => errCode(e) !== 'unsupported' && n < 1,
   });
+}
+
+export function ModelSwitcher({ session, disabled }: { session: Session; disabled?: boolean }) {
+  const qc = useQueryClient();
+  const [open, setOpen] = useState(false);
+  const reportedModel = useSessionStore((s) => s.sessions[session.id]?.model);
+  const model = reportedModel === undefined ? session.model : reportedModel;
+
+  const list = useModelList(session.id);
+  const unsupported = list.isError && errCode(list.error) === 'unsupported' ? errMsg(list.error) : null;
 
   const change = useMutation({
     mutationFn: (value: string) => api.sessionSetModel(session.id, value),
-    onSuccess: () => qc.invalidateQueries({ queryKey: qk.sessions(session.workspace_id) }),
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: qk.sessions(session.workspace_id) });
+      if (session.engine === 'codex') void qc.invalidateQueries({ queryKey: modelsKey(session.id) });
+    },
     onError: (e) => toast(errMsg(e), 'error'),
   });
 
@@ -74,14 +69,15 @@ export function ModelSwitcher({ session, disabled }: { session: Session; disable
   const button = (
     <Button
       variant="ghost"
-      size="sm"
-      className="max-w-[180px] gap-1.5 font-normal"
+      size="xs"
+      className="min-w-16 max-w-[180px] justify-start gap-1 font-normal [&_svg]:size-[15px]"
       aria-label={`Model: ${label}`}
+      title={label}
       disabled={disabled || !!unsupported || change.isPending}
     >
       {change.isPending ? <Loader2 className="size-3.5 animate-spin" /> : null}
       <TruncatedText className="truncate">{label}</TruncatedText>
-      <ChevronDown className="size-3.5 shrink-0 text-muted-foreground" />
+      <ChevronDown aria-hidden="true" className="ml-auto text-muted-foreground" />
     </Button>
   );
 
@@ -89,7 +85,7 @@ export function ModelSwitcher({ session, disabled }: { session: Session; disable
     return (
       <Tooltip content={unsupported} side="top">
         {/* span: a disabled button gets no pointer events, so the tooltip needs a wrapper */}
-        <span tabIndex={0}>{button}</span>
+        <span tabIndex={0} className="flex min-w-16 max-w-[180px]">{button}</span>
       </Tooltip>
     );
   }
@@ -131,7 +127,7 @@ export function ModelSwitcher({ session, disabled }: { session: Session; disable
               {/* shrink-0: a two-line description must not squeeze the check column */}
               <Check className={isCurrent(o) ? 'mt-0.5 shrink-0' : 'mt-0.5 shrink-0 invisible'} />
               <div className="flex min-w-0 flex-col gap-0.5">
-                <span className="font-medium">{o.display_name}</span>
+                <span className="font-medium [overflow-wrap:anywhere]">{o.display_name}</span>
                 {o.description ? <span className="text-xs text-muted-foreground">{o.description}</span> : null}
               </div>
             </DropdownMenuItem>

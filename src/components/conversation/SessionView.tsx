@@ -59,15 +59,16 @@ export function SessionView({ session, ws }: { session: Session; ws: Workspace }
   }
 
   const isEmpty = view?.loaded && view.items.length === 0 && !view.streaming;
+  const working = !historyOnly && !view?.closed && !view?.error && (status === 'working' || status === 'blocked');
 
   return (
     <div className="flex min-h-0 flex-1 flex-col">
       {!view?.loaded && !view?.error ? (
         <div className="flex flex-1 items-center justify-center text-xs text-muted-foreground">{historyOnly ? 'Loading conversation…' : 'Connecting to agent…'}</div>
-      ) : isEmpty ? (
+      ) : isEmpty && !working ? (
         <EmptySession />
       ) : (
-        <MessageList sessionId={session.id} working={!historyOnly && status === 'working'} agentName={agentName} />
+        <MessageList sessionId={session.id} working={working} agentName={agentName} />
       )}
       {!historyOnly && (view?.error || needsResume) ? (
         <div className={`${COLUMN} pb-2`}>

@@ -2,24 +2,28 @@
 import { create } from 'zustand';
 import { immer } from 'zustand/middleware/immer';
 import { subscribeWithSelector } from 'zustand/middleware';
-import type { AccountUsageSnapshot, AgentEvent, ChatAttachment, LimitWindow, UsageLimits, UsageProvider, PermissionMode, SessionStatus, ShellUpdate } from '@/lib/types';
+import type { AccountUsageSnapshot, ActivityKind, ActivityStatus, ActivityStep, AgentEvent, ChatAttachment, LimitWindow, UsageLimits, UsageProvider, PermissionMode, SessionStatus, ShellUpdate } from '@/lib/types';
 import { modelLabel } from '@/lib/model';
 
 export type Item =
   | { kind: 'user'; key: string; text: string; images: ChatAttachment[]; source: string; ts: number }
   | { kind: 'assistant'; key: string; blocks: { kind: 'text' | 'thinking'; text: string }[]; ts: number }
+  | { kind: 'activity'; key: string; activity: ActivityKind; sections: string[]; steps?: ActivityStep[]; ts: number }
+  | { kind: 'activity_status'; key: string; label: string; status: ActivityStatus; detail?: string; background?: boolean; ts: number }
   | {
       kind: 'tool';
       key: string;
       tool_use_id: string;
       tool: string;
       input: Record<string, unknown>;
-      result?: { is_error: boolean; content: string };
+      result?: { is_error: boolean; content: string; status?: string };
+      progress?: string;
+      previewOutput?: boolean;
       shell?: ShellUpdate & { permission?: 'waiting' | 'denied' | 'cancelled' };
       steps: number;
       ts: number;
     }
-  | { kind: 'turn_end'; key: string; interrupted: boolean; tokens?: number; usage?: Extract<AgentEvent, { type: 'turn_end' }>['usage']; cost?: number | null; ts: number }
+  | { kind: 'turn_end'; key: string; interrupted: boolean; failed?: boolean; durationMs?: number; ts: number }
   | { kind: 'notice'; key: string; tone: 'info' | 'error'; text: string; ts: number };
 
 export interface PermissionReq {
@@ -34,13 +38,16 @@ export interface PermissionReq {
 export interface SessionView {
   items: Item[];
   toolIndex: Record<string, number>;
+  activityIndex?: Record<string, number>;
   streaming: { message_id: string | null; text: string } | null;
   pending: PermissionReq[];
   mode: PermissionMode | null;
   status: SessionStatus | null;
+  turnStartedAt: number | null;
   lastSeq: number;
   ctxPct: number | null;
   model: string | null | undefined;
+  submissions: Record<string, { status: 'accepted' | 'rejected' | 'unknown'; message?: string }>;
   loaded: boolean;
   closed: boolean;
   error: string | null;
@@ -53,9 +60,11 @@ const empty = (): SessionView => ({
   pending: [],
   mode: null,
   status: null,
+  turnStartedAt: null,
   lastSeq: 0,
   ctxPct: null,
   model: undefined,
+  submissions: {},
   loaded: false,
   closed: false,
   error: null,
@@ -92,10 +101,14 @@ export function applyEvent(v: SessionView, ev: AgentEvent) {
       v.mode = ev.permission_mode;
       if (ev.model) v.model = ev.model;
       if (ev.resumed) {
+        v.turnStartedAt = null;
         for (const item of v.items) {
           if (item.kind === 'tool' && item.shell?.status === 'running') {
             item.shell.status = 'unknown';
             item.shell.unavailable = true;
+          }
+          if (item.kind === 'activity_status' && (item.status === 'running' || item.status === 'pending')) {
+            item.status = 'unknown';
           }
         }
       }
@@ -114,6 +127,10 @@ export function applyEvent(v: SessionView, ev: AgentEvent) {
       break;
     case 'user_message':
       v.items.push({ kind: 'user', key, text: ev.text, images: ev.images ?? [], source: ev.source, ts: ev.ts });
+      if (ev.submission_id) v.submissions[ev.submission_id] = { status: 'accepted' };
+      break;
+    case 'prompt_submission':
+      v.submissions[ev.submission_id] = { status: ev.status, message: ev.message };
       break;
     case 'delta':
       if (ev.parent_tool_use_id) break;
@@ -134,6 +151,37 @@ export function applyEvent(v: SessionView, ev: AgentEvent) {
       else v.items.push({ kind: 'assistant', key: `${key}#${ev.message_id ?? ''}`, blocks: ev.blocks, ts: ev.ts });
       break;
     }
+    case 'activity_text': {
+      const id = `${ev.activity}:${ev.activity_id}`;
+      const sections = ev.sections?.some(Boolean);
+      if (!ev.delta && !sections && !ev.steps && v.activityIndex?.[id] == null) break;
+      const index = (v.activityIndex ??= {});
+      if (index[id] == null) {
+        index[id] = v.items.length;
+        v.items.push({ kind: 'activity', key, activity: ev.activity, sections: [], ts: ev.ts });
+      }
+      const item = v.items[index[id]];
+      if (item.kind !== 'activity') break;
+      if (sections || ev.activity === 'checklist') item.sections = [...(ev.sections ?? [])];
+      if (ev.section != null && ev.delta) item.sections[ev.section] = (item.sections[ev.section] ?? '') + ev.delta;
+      if (ev.steps) item.steps = ev.steps;
+      break;
+    }
+    case 'activity_status': {
+      const id = `status:${ev.activity_id}`;
+      const index = (v.activityIndex ??= {});
+      if (index[id] == null) {
+        index[id] = v.items.length;
+        v.items.push({ kind: 'activity_status', key, label: ev.label ?? 'Background task', status: ev.status ?? 'running', ts: ev.ts });
+      }
+      const item = v.items[index[id]];
+      if (item.kind !== 'activity_status') break;
+      if (ev.label) item.label = ev.label;
+      if (ev.status) item.status = ev.status;
+      if (ev.detail !== undefined) item.detail = ev.detail;
+      if (ev.background !== undefined) item.background = ev.background;
+      break;
+    }
     case 'tool_use': {
       if (ev.parent_tool_use_id) {
         const i = v.toolIndex[ev.parent_tool_use_id];
@@ -145,24 +193,37 @@ export function applyEvent(v: SessionView, ev: AgentEvent) {
       }
       if (v.toolIndex[ev.tool_use_id] != null) break;
       v.toolIndex[ev.tool_use_id] = v.items.length;
-      v.items.push({ kind: 'tool', key, tool_use_id: ev.tool_use_id, tool: ev.tool, input: ev.input, ...(ev.live_shell ? { shell: {} } : {}), steps: 0, ts: ev.ts });
+      v.items.push({ kind: 'tool', key, tool_use_id: ev.tool_use_id, tool: ev.tool, input: ev.input, ...(ev.live_shell ? { shell: {} } : {}), ...(ev.preview_output ? { previewOutput: true } : {}), steps: 0, ts: ev.ts });
+      break;
+    }
+    case 'tool_update': {
+      const it = v.items[v.toolIndex[ev.tool_use_id]];
+      if (it?.kind !== 'tool') break;
+      if (ev.input) it.input = ev.input;
+      if (ev.progress !== undefined) it.progress = ev.progress;
       break;
     }
     case 'shell_update': {
-      const { tool_use_id, status, output, truncated, unavailable, background } = ev;
+      const { tool_use_id, status, output, output_delta, truncated, unavailable, background, exit_code, duration_ms } = ev;
       const it = v.items[v.toolIndex[tool_use_id]];
       if (it?.kind !== 'tool' || !it.shell) break;
       if (status !== undefined) it.shell.status = status;
       if (output !== undefined) it.shell.output = output;
+      if (output_delta) it.shell.output = (it.shell.output ?? '') + output_delta;
       if (truncated !== undefined) it.shell.truncated = truncated;
       if (unavailable !== undefined) it.shell.unavailable = unavailable;
       if (background !== undefined) it.shell.background = background;
+      if (exit_code !== undefined) it.shell.exit_code = exit_code;
+      if (duration_ms !== undefined) it.shell.duration_ms = duration_ms;
       break;
     }
     case 'tool_result': {
       const i = v.toolIndex[ev.tool_use_id];
       const it = i != null ? v.items[i] : undefined;
-      if (it?.kind === 'tool') it.result = { is_error: ev.is_error, content: ev.content };
+      if (it?.kind === 'tool') {
+        it.result = { is_error: ev.is_error, content: ev.content, ...(ev.status && { status: ev.status }) };
+        if (ev.input) it.input = ev.input;
+      }
       break;
     }
     case 'permission_request': {
@@ -185,21 +246,40 @@ export function applyEvent(v: SessionView, ev: AgentEvent) {
       break;
     case 'status':
       v.status = ev.state;
+      v.turnStartedAt = ev.state === 'working' || ev.state === 'blocked'
+        ? v.turnStartedAt ?? ev.ts
+        : null;
       break;
     case 'usage_snapshot':
       if (ev.context_pct !== undefined) v.ctxPct = ev.context_pct;
       break;
-    case 'turn_end':
+    case 'turn_end': {
       v.streaming = null;
+      v.turnStartedAt = null;
+      const ts = ev.completed_at ?? ev.ts;
+      let durationMs = ev.duration_ms ?? undefined;
+      if (durationMs == null) {
+        for (let i = v.items.length - 1; i >= 0; i--) {
+          const previous = v.items[i];
+          if (previous.kind === 'turn_end') break;
+          if (previous.kind === 'user') {
+            if (previous.ts <= ts) durationMs = ts - previous.ts;
+            break;
+          }
+        }
+      }
       v.items.push({
         kind: 'turn_end',
         key,
         interrupted: ev.interrupted,
-        tokens: ev.usage ? ev.usage.input_tokens + ev.usage.output_tokens : undefined,
-        usage: ev.usage,
-        cost: ev.cost_usd,
-        ts: ev.ts,
+        failed: ev.is_error,
+        durationMs,
+        ts,
       });
+      break;
+    }
+    case 'session_notice':
+      v.items.push({ kind: 'notice', key, tone: ev.tone ?? 'info', text: ev.message, ts: ev.ts });
       break;
     case 'project_skills_warning':
       v.items.push({ kind: 'notice', key, tone: 'info', text: `Project skills skipped: ${ev.message}`, ts: ev.ts });

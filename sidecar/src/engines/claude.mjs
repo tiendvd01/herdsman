@@ -1,5 +1,6 @@
 // Engine Claude: Claude Agent SDK → AgentEvent chuẩn hoá (contracts/sidecar-socket.md).
 import { query } from '@anthropic-ai/claude-agent-sdk';
+import { claudeFailure, createClaudeActivity, trackClaudeTasks } from './claude-activity.mjs';
 import { trackClaudeShells } from './claude-shell.mjs';
 
 // Chế độ quyền của Herdsman → permissionMode của SDK (research R2).
@@ -43,6 +44,7 @@ function toolResultText(content) {
 /**
  * @param {{cwd: string, mode: string, model?: string, inheritedModel?: boolean, resumeId?: string,
  *   projectSkillsPlugin?: string,
+ *   recordedClaudeTodos?: object[],
  *   mcpServers?: Record<string, object>,
  *   mcpDenied?: string[],
  *   emit: (type: string, fields?: object, opts?: {live?: boolean}) => void,
@@ -53,9 +55,11 @@ function toolResultText(content) {
  *   onTurnState: (state: 'working'|'idle'|'error', kind?: 'turn_complete') => void}} ctx
  */
 export function createClaudeEngine(ctx, runQuery = query) {
+  const activity = createClaudeActivity(ctx.emit, ctx.recordedClaudeTodos);
   let input = null;
   let q = null;
   let running = false;
+  let appliedEffort = null;
   let resumeId = ctx.resumeId;
   let mode = ctx.mode;
   let model = ctx.model;
@@ -98,6 +102,7 @@ export function createClaudeEngine(ctx, runQuery = query) {
 
   function start() {
     input = new InputQueue();
+    appliedEffort = null;
     const options = {
       cwd: ctx.cwd,
       includePartialMessages: true,
@@ -123,11 +128,14 @@ export function createClaudeEngine(ctx, runQuery = query) {
     q = runQuery({ prompt: input, options });
     running = true;
     const shells = trackClaudeShells(q, ctx.emit);
-    pump(q, shells).catch((err) => {
+    const tasks = trackClaudeTasks(ctx.emit);
+    pump(q, shells, tasks).catch((err) => {
       ctx.emit('error', { code: 'engine', message: String(err?.message || err), recoverable: true });
       ctx.onTurnState('error');
     }).finally(() => {
       shells.close();
+      tasks.close();
+      activity.endTurn();
       if (initial?.prompt) {
         // A dead stream cannot receive prompts waiting for the first result.
         if (initial.queued.length) {
@@ -168,8 +176,9 @@ export function createClaudeEngine(ctx, runQuery = query) {
     } catch {}
   }
 
-  async function pump(stream, shells) {
+  async function pump(stream, shells, tasks) {
     let currentMessageId = null;
+    let assistantError;
     for await (const msg of stream) {
       switch (msg.type) {
         case 'system':
@@ -187,16 +196,25 @@ export function createClaudeEngine(ctx, runQuery = query) {
             commands = mapCommands(msg.commands);
           } else if (msg.subtype === 'task_started') {
             shells.start(msg);
+            tasks.update(msg);
           } else if (msg.subtype === 'task_updated') {
             shells.background(msg);
+            tasks.update(msg);
+          } else if (msg.subtype === 'task_progress') {
+            tasks.update(msg);
           } else if (msg.subtype === 'task_notification') {
             await shells.finish(msg);
+            tasks.update(msg);
+          } else {
+            activity.system(msg);
           }
           break;
         case 'stream_event': {
           const ev = msg.event;
+          activity.stream(msg);
           if (ev?.type === 'message_start') currentMessageId = ev.message?.id ?? null;
           if (ev?.type === 'content_block_start' && ev.content_block?.type === 'tool_use' && initial?.prompt) initial.hasOutput = true;
+          if (ev?.type === 'content_block_delta' && ev.delta?.type === 'thinking_delta' && ev.delta.thinking && initial?.prompt) initial.hasOutput = true;
           if (ev?.type === 'content_block_delta' && ev.delta?.type === 'text_delta') {
             if (initial?.prompt && ev.delta.text) initial.hasOutput = true;
             ctx.emit('delta', { message_id: currentMessageId, text: ev.delta.text, parent_tool_use_id: msg.parent_tool_use_id ?? null }, { live: true });
@@ -216,11 +234,18 @@ export function createClaudeEngine(ctx, runQuery = query) {
               ctx.onEngineSession(resumeId, model);
             }
           }
+          if (!msg.parent_tool_use_id && msg.error) assistantError = msg.error;
           if (initial?.prompt && msg.message?.content?.length) initial.hasOutput = true;
           const blocks = [];
           for (const b of msg.message?.content ?? []) {
             if (b.type === 'text' && b.text) blocks.push({ kind: 'text', text: b.text });
-            else if (b.type === 'thinking' && b.thinking) blocks.push({ kind: 'thinking', text: b.thinking });
+            else if (b.type === 'thinking' && b.thinking) {
+              if (msg.parent_tool_use_id) blocks.push({ kind: 'thinking', text: b.thinking });
+              else {
+                if (blocks.length) ctx.emit('assistant_message', { message_id: msg.message?.id ?? null, blocks: blocks.splice(0), parent_tool_use_id: null });
+                activity.thinking(b);
+              }
+            }
           }
           if (blocks.length) {
             ctx.emit('assistant_message', { message_id: msg.message?.id ?? null, blocks, parent_tool_use_id: msg.parent_tool_use_id ?? null });
@@ -228,6 +253,7 @@ export function createClaudeEngine(ctx, runQuery = query) {
           for (const b of msg.message?.content ?? []) {
             if (b.type === 'tool_use') {
               ctx.emit('tool_use', { tool_use_id: b.id, tool: b.name, input: b.input, ...(b.name === 'Bash' ? { live_shell: true } : {}), parent_tool_use_id: msg.parent_tool_use_id ?? null });
+              if (!msg.parent_tool_use_id) activity.tool(b);
             }
           }
           break;
@@ -238,13 +264,18 @@ export function createClaudeEngine(ctx, runQuery = query) {
             for (const b of content) {
               if (b.type === 'tool_result') {
                 ctx.emit('tool_result', { tool_use_id: b.tool_use_id, is_error: !!b.is_error, content: toolResultText(b.content) });
+                activity.result(b, msg.tool_use_result);
               }
             }
           }
           break;
         }
+        case 'tool_progress':
+          activity.progress(msg);
+          break;
         case 'rate_limit_event': {
           const i = msg.rate_limit_info;
+          activity.rateLimit(i);
           if ((i?.rateLimitType === 'five_hour' || i?.rateLimitType === 'seven_day') && Number.isFinite(i.utilization)) {
             const reset = new Date(i.resetsAt * 1000);
             const window = {
@@ -256,20 +287,24 @@ export function createClaudeEngine(ctx, runQuery = query) {
           break;
         }
         case 'result': {
+          activity.endTurn();
           if (initial?.prompt && msg.is_error && await retryInitialTurn(stream)) break;
           if (initial?.prompt) finishInitialTurn();
           const isError = !interrupted && !!msg.is_error;
+          if (isError) activity.notice(claudeFailure(msg, assistantError), 'error');
+          assistantError = undefined;
           const u = msg.usage || {};
           ctx.emit('turn_end', {
             interrupted,
             is_error: isError,
-            usage: {
+            usage: msg.usage ? {
               input_tokens: (u.input_tokens || 0) + (u.cache_read_input_tokens || 0) + (u.cache_creation_input_tokens || 0),
               cache_read_input_tokens: u.cache_read_input_tokens || 0,
               cache_creation_input_tokens: u.cache_creation_input_tokens || 0,
               output_tokens: u.output_tokens || 0,
-            },
+            } : null,
             cost_usd: msg.total_cost_usd ?? null,
+            ...(msg.total_cost_usd != null && { cost_scope: 'session' }),
             duration_ms: msg.duration_ms ?? null,
             model: lastTurnModel ?? model ?? undefined,
           });
@@ -335,6 +370,20 @@ export function createClaudeEngine(ctx, runQuery = query) {
       model = m;
       if (initial && !initial.prompt) finishInitialTurn();
     },
+    async setReasoningEffort(effort) {
+      if (effort === appliedEffort) return;
+      if (!running) start();
+      await q.applyFlagSettings({ effortLevel: effort });
+      appliedEffort = effort;
+    },
+    async checkReasoning(effort, selectedModel) {
+      const list = await this.listModels();
+      const option = list.find(({ value }) => value === (selectedModel ?? 'default')) ??
+        list.find(({ resolved_model }) => resolved_model === selectedModel);
+      if (!option?.reasoning_efforts?.some(({ value }) => value === effort)) {
+        throw Object.assign(new Error('Choose a reasoning level supported by the current model.'), { code: 'invalid_reasoning_effort' });
+      }
+    },
     /** Danh sách model của Claude Code. Chưa có query thì khởi động query rỗng (chưa gửi tin nào, không tốn token). */
     async listModels() {
       if (models) return models;
@@ -344,6 +393,7 @@ export function createClaudeEngine(ctx, runQuery = query) {
         value: m.value,
         display_name: m.displayName,
         description: m.description ?? '',
+        reasoning_efforts: (m.supportedEffortLevels ?? []).map((value) => ({ value })),
         ...(m.resolvedModel ? { resolved_model: m.resolvedModel } : {}),
       }));
       return models;

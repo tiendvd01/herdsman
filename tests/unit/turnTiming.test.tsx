@@ -1,0 +1,80 @@
+import { act, cleanup, render, screen } from '@testing-library/react';
+import { afterEach, expect, it, vi } from 'vitest';
+import { MessageList } from '@/components/conversation/MessageList';
+import { useSessionStore } from '@/stores/useSessionStore';
+
+vi.mock('@tanstack/react-virtual', () => ({
+  useVirtualizer: ({ count }: { count: number }) => ({
+    getTotalSize: () => count * 120,
+    getVirtualItems: () => Array.from({ length: count }, (_, index) => ({ key: index, index, start: index * 120 })),
+    scrollToIndex: () => {},
+  }),
+}));
+
+afterEach(() => {
+  cleanup();
+  vi.useRealTimers();
+  useSessionStore.getState().release('session');
+  useSessionStore.getState().release('other');
+});
+
+it.each(['Claude', 'Codex'])('shows and restores live elapsed time for %s', (agentName) => {
+  vi.useFakeTimers();
+  const ts = Date.now();
+  const store = useSessionStore.getState();
+  const start = { type: 'status', state: 'working', kind: null, seq: 1, ts } as const;
+  store.applyEvents('session', [start]);
+  const open = (id = 'session') => <MessageList sessionId={id} working agentName={agentName} />;
+  const view = render(open());
+  expect(screen.getByText('Working (0s)')).toBeTruthy();
+
+  act(() => vi.advanceTimersByTime(2000));
+  expect(screen.getByText('Working (2s)')).toBeTruthy();
+  act(() => store.applyEvents('session', [
+    { type: 'delta', message_id: 'message', text: 'Still here', seq: null, ts: Date.now() },
+    { ...start, state: 'blocked', kind: 'permission', seq: 2, ts: Date.now() },
+  ]));
+  expect(screen.getByText('Still here')).toBeTruthy();
+  act(() => vi.advanceTimersByTime(1000));
+  expect(screen.getByText('Working (3s)')).toBeTruthy();
+  act(() => store.applyEvents('session', [{ ...start, seq: 3, ts: Date.now() }]));
+
+  store.applyEvents('other', [{ ...start, ts: Date.now() }]);
+  view.rerender(open('other'));
+  expect(screen.getByText('Working (0s)')).toBeTruthy();
+  view.unmount();
+  store.release('session');
+  vi.advanceTimersByTime(60_000);
+  store.applyEvents('session', [start]);
+  render(open());
+  expect(screen.getByText('Working (1m 3s)')).toBeTruthy();
+
+  act(() => store.applyEvents('session', [
+    { type: 'turn_end', seq: 2, interrupted: true, ts: Date.now() },
+    { ...start, state: 'idle', seq: 3, ts: Date.now() },
+  ]));
+  expect(screen.queryByText(/^Working \(/)).toBeNull();
+  expect(screen.getByText(/stopped/)).toBeTruthy();
+  act(() => store.applyEvents('session', [{ ...start, seq: 4, ts: Date.now() }]));
+  expect(screen.getByText('Working (0s)')).toBeTruthy();
+});
+
+it.each([
+  { engine: 'Claude', duration_ms: 72000, label: 'done', elapsed: '1m 12s' },
+  { engine: 'Codex', duration_ms: 133000, label: 'stopped', elapsed: '2m 13s', interrupted: true },
+  { engine: 'Codex', label: 'failed', elapsed: '1m 5s', is_error: true },
+])('shows only elapsed and end time for $engine ($label)', ({ engine, duration_ms, label, elapsed, interrupted, is_error }) => {
+  const finished = new Date(2026, 10, 29, 13, 24);
+  useSessionStore.getState().applyEvents('session', [
+    { type: 'user_message', seq: 1, ts: finished.getTime() - 65000, text: 'Work', source: 'app' },
+    {
+      type: 'turn_end', seq: 2, ts: finished.getTime() + 60000, completed_at: finished.getTime(),
+      interrupted: !!interrupted, is_error, duration_ms, cost_usd: 0.1087,
+      usage: { input_tokens: 25283, cache_creation_input_tokens: 25273, output_tokens: 86 },
+    },
+  ]);
+  render(<MessageList sessionId="session" working={false} agentName={engine} />);
+  const timestamp = screen.getByText('1:24 PM', { selector: 'time' });
+  expect(timestamp.getAttribute('datetime')).toBe(finished.toISOString());
+  expect(timestamp.parentElement?.textContent).toBe(`Worked for ${elapsed} · ${label} 1:24 PM`);
+});

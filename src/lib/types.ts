@@ -36,6 +36,7 @@ export interface Session {
   status: SessionStatus;
   permission_mode: PermissionMode;
   model: string | null;
+  reasoning_effort?: string | null;
   engine_session_id: string | null;
   last_seen_seq: number;
   completion_seq?: number;
@@ -150,6 +151,7 @@ export interface ModelOption {
   display_name: string;
   description: string;
   resolved_model?: string;
+  reasoning_efforts?: { value: string; description?: string }[];
 }
 export interface ModelList {
   models: ModelOption[];
@@ -193,23 +195,37 @@ export interface ChatAttachment {
 }
 
 export interface ShellUpdate {
-  status?: 'running' | 'success' | 'failed' | 'interrupted' | 'unknown';
+  status?: 'running' | 'success' | 'failed' | 'declined' | 'interrupted' | 'unknown';
   output?: string;
+  exit_code?: number;
+  duration_ms?: number;
   truncated?: boolean;
   unavailable?: boolean;
   background?: boolean;
+}
+
+export type ActivityKind = 'thinking' | 'plan' | 'checklist';
+export type ActivityStatus = 'pending' | 'running' | 'completed' | 'failed' | 'stopped' | 'unknown';
+export interface ActivityStep {
+  step: string;
+  status: 'pending' | 'inProgress' | 'completed';
 }
 
 export type AgentEvent = Base &
   (
     | { type: 'session_started'; engine: string; model: string | null; cwd: string; permission_mode: PermissionMode; resumed: boolean }
     | { type: 'engine_session'; engine_session_id: string; model: string | null }
-    | { type: 'user_message'; text: string; images?: ChatAttachment[]; source: 'app' | 'hc_send' }
+    | { type: 'user_message'; text: string; images?: ChatAttachment[]; source: 'app' | 'hc_send'; submission_id?: string }
+    | { type: 'prompt_submission'; submission_id: string; status: 'rejected' | 'unknown'; message: string }
     | { type: 'delta'; message_id: string | null; text: string; parent_tool_use_id?: string | null }
     | { type: 'assistant_message'; message_id: string | null; blocks: { kind: 'text' | 'thinking'; text: string }[]; parent_tool_use_id?: string | null }
-    | { type: 'tool_use'; tool_use_id: string; tool: string; input: Record<string, unknown>; parent_tool_use_id?: string | null; live_shell?: boolean }
-    | ({ type: 'shell_update'; tool_use_id: string } & ShellUpdate)
-    | { type: 'tool_result'; tool_use_id: string; is_error: boolean; content: string }
+    | { type: 'activity_text'; activity_id: string; activity: ActivityKind; sections?: string[]; section?: number; delta?: string; steps?: ActivityStep[]; complete?: boolean }
+    | { type: 'activity_status'; activity_id: string; label?: string; status?: ActivityStatus; detail?: string; background?: boolean }
+    | { type: 'session_notice'; message: string; tone?: 'info' | 'error' }
+    | { type: 'tool_use'; tool_use_id: string; tool: string; input: Record<string, unknown>; parent_tool_use_id?: string | null; live_shell?: boolean; preview_output?: boolean }
+    | { type: 'tool_update'; tool_use_id: string; input?: Record<string, unknown>; progress?: string }
+    | ({ type: 'shell_update'; tool_use_id: string; output_delta?: string } & ShellUpdate)
+    | { type: 'tool_result'; tool_use_id: string; is_error: boolean; content: string; input?: Record<string, unknown>; status?: string }
     | { type: 'permission_request'; id: string; tool: string; input: Record<string, unknown>; cwd: string; tool_use_id?: string }
     | { type: 'permission_resolved'; id: string; decision: 'allow' | 'deny' | 'cancelled'; by: string }
     | { type: 'permission_mode_changed'; mode: PermissionMode }
@@ -217,7 +233,7 @@ export type AgentEvent = Base &
     | { type: 'model_changed'; model: string; previous: string | null }
     | { type: 'status'; state: SessionStatus; kind: string | null }
     | { type: 'usage_snapshot'; provider?: UsageProvider; context_pct?: number | null; limits: UsageLimits | null }
-    | { type: 'turn_end'; interrupted: boolean; is_error?: boolean; usage?: { input_tokens: number; output_tokens: number; cache_read_input_tokens?: number; cache_creation_input_tokens?: number } | null; cost_usd?: number | null; model?: string }
+    | { type: 'turn_end'; interrupted: boolean; is_error?: boolean; usage?: { input_tokens: number; output_tokens: number; cache_read_input_tokens?: number; cache_creation_input_tokens?: number } | null; cost_usd?: number | null; duration_ms?: number | null; completed_at?: number; cost_scope?: 'session'; model?: string }
     | { type: 'project_skills_warning'; message: string }
     | { type: 'error'; code: string; message: string; recoverable: boolean }
   );

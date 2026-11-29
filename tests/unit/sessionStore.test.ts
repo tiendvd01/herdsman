@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { applyEvent, type SessionView } from '@/stores/useSessionStore';
 import type { AgentEvent } from '@/lib/types';
 
-const view = (): SessionView => ({ items: [], toolIndex: {}, streaming: null, pending: [], mode: null, status: null, lastSeq: 0, ctxPct: null, model: null, loaded: false, closed: false, error: null });
+const view = (): SessionView => ({ items: [], toolIndex: {}, streaming: null, pending: [], mode: null, status: null, turnStartedAt: null, lastSeq: 0, ctxPct: null, model: null, submissions: {}, loaded: false, closed: false, error: null });
 const ev = (e: Record<string, unknown>) => ({ ts: 1, ...e }) as AgentEvent;
 
 describe('applyEvent', () => {
@@ -98,4 +98,58 @@ it('replays shell output by tool use ID without associating it with identical co
     undefined,
   ]);
   expect(v.items[2]).toMatchObject({ result: { content: 'legacy result' } });
+});
+
+it('replays reasoning, plan and shell deltas in place and uses final data', () => {
+  const v = view();
+  const events = [
+    { type: 'activity_text', activity: 'thinking', activity_id: 'think', section: 0, delta: 'Read' },
+    { type: 'tool_use', tool_use_id: 'hook', tool: 'Hook', input: { name: 'preToolUse' } },
+    { type: 'tool_result', tool_use_id: 'hook', content: '', is_error: false },
+    { type: 'tool_use', tool_use_id: 'bash', tool: 'Bash', input: { command: 'printf test' }, live_shell: true, preview_output: true },
+    { type: 'shell_update', tool_use_id: 'bash', status: 'running', output_delta: 'first\n' },
+    { type: 'activity_text', activity: 'thinking', activity_id: 'think', section: 1, delta: 'Check' },
+    { type: 'shell_update', tool_use_id: 'bash', output_delta: 'second\n' },
+    { type: 'activity_text', activity: 'checklist', activity_id: 'plan:turn', sections: [''], steps: [{ step: 'Run tests', status: 'inProgress' }] },
+    { type: 'activity_text', activity: 'thinking', activity_id: 'think', sections: ['Read files', 'Check tests'], complete: true },
+    { type: 'shell_update', tool_use_id: 'bash', status: 'failed', output: 'final\n', exit_code: 3, duration_ms: 55 },
+    { type: 'activity_text', activity: 'checklist', activity_id: 'plan:turn', sections: [''], steps: [{ step: 'Run tests', status: 'completed' }] },
+  ].map((event, index) => ev({ seq: index + 1, ...event }));
+  for (const event of events.slice(0, 8)) applyEvent(v, event);
+  expect(v.items).toMatchObject([
+    { kind: 'activity', activity: 'thinking', sections: ['Read', 'Check'] },
+    { kind: 'tool', tool: 'Hook', result: { is_error: false, content: '' } },
+    { kind: 'tool', shell: { status: 'running', output: 'first\nsecond\n' }, previewOutput: true },
+    { kind: 'activity', activity: 'checklist', steps: [{ step: 'Run tests', status: 'inProgress' }] },
+  ]);
+  for (const event of events.slice(8)) applyEvent(v, event);
+  applyEvent(v, events[6]);
+  expect(v.items).toMatchObject([
+    { kind: 'activity', sections: ['Read files', 'Check tests'] },
+    { kind: 'tool', tool: 'Hook', result: { is_error: false, content: '' } },
+    { kind: 'tool', shell: { status: 'failed', output: 'final\n', exit_code: 3, duration_ms: 55 } },
+    { kind: 'activity', steps: [{ step: 'Run tests', status: 'completed' }] },
+  ]);
+});
+
+it('restores Claude activity after reopening and applies later progress without appending duplicates', () => {
+  const recorded = [
+    { seq: 1, type: 'activity_text', activity: 'thinking', activity_id: 'think', delta: 'Partial', section: 0 },
+    { seq: 2, type: 'activity_status', activity_id: 'task-a', label: 'Review files', status: 'running' },
+    { seq: 3, type: 'activity_status', activity_id: 'task-b', label: 'Write summary', status: 'completed' },
+    { seq: 4, type: 'turn_end', interrupted: false, is_error: true, duration_ms: 1200, cost_scope: 'session' },
+    { seq: 5, type: 'session_notice', message: 'Context compacted.' },
+  ];
+  const beforeClose = view();
+  for (const event of recorded) applyEvent(beforeClose, ev(event));
+  const reopened = view();
+  for (const event of [...recorded, ...recorded]) applyEvent(reopened, ev(event));
+  expect(reopened.items).toEqual(beforeClose.items);
+  applyEvent(reopened, ev({ seq: 6, type: 'session_started', engine: 'claude', resumed: true, permission_mode: 'ask' }));
+  expect(reopened.items[1]).toMatchObject({ status: 'unknown' });
+  expect(reopened.items[2]).toMatchObject({ status: 'completed' });
+  expect(reopened.items[3]).toMatchObject({ failed: true, durationMs: 1200 });
+  applyEvent(reopened, ev({ seq: 7, type: 'activity_status', activity_id: 'task-a', status: 'completed', detail: 'Confirmed' }));
+  expect(reopened.items[1]).toMatchObject({ status: 'completed', detail: 'Confirmed' });
+  expect(reopened.items).toHaveLength(6);
 });

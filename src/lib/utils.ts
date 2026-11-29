@@ -19,6 +19,5 @@ export function timeAgo(ms: number | null | undefined): string {
 
 export function clockTime(ms: number | null | undefined): string {
   if (!ms) return '';
-  const d = new Date(ms);
-  return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+  return new Date(ms).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit', hour12: true });
 }

@@ -11,7 +11,7 @@ function short(value, max = 160) {
   return s.length > max ? s.slice(0, max) + '…' : s;
 }
 
-export function printEvent(ev) {
+export function printEvent(ev, engine) {
   const out = process.stdout;
   switch (ev.type) {
     case 'session_started':
@@ -24,6 +24,11 @@ export function printEvent(ev) {
       for (const b of ev.blocks) {
         if (b.kind === 'text') out.write(`\n${b.text}\n`);
         else if (b.kind === 'thinking') out.write(`${DIM}(thinking) ${short(b.text, 200)}${RESET}\n`);
+      }
+      break;
+    case 'activity_text':
+      if (engine === 'claude' && ev.activity === 'thinking' && ev.complete && ev.sections?.[0]) {
+        out.write(`${DIM}(thinking) ${short(ev.sections[0], 200)}${RESET}\n`);
       }
       break;
     case 'tool_use':
@@ -39,7 +44,7 @@ export function printEvent(ev) {
       out.write(`${DIM}  → ${ev.decision}${RESET}\n`);
       break;
     case 'turn_end':
-      out.write(`${DIM}── turn complete${ev.interrupted ? ' (interrupted)' : ''}${RESET}\n`);
+      out.write(`${DIM}── ${ev.interrupted ? 'turn interrupted' : ev.is_error ? 'turn failed' : 'turn complete'}${RESET}\n`);
       break;
     case 'error':
       out.write(`${RED}! ${ev.message}${RESET}\n`);

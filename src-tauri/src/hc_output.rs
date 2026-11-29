@@ -5,11 +5,10 @@ use crate::store;
 use serde::Serialize;
 use serde_json::Value;
 use std::sync::Arc;
-use tauri::{Manager, State, WebviewUrl, WebviewWindow, WebviewWindowBuilder};
+use tauri::State;
 use tokio::io::{AsyncBufReadExt, BufReader};
 
 type St<'a> = State<'a, Arc<AppState>>;
-const PREFIX: &str = "hc-output-";
 
 fn unavailable() -> AppError {
     AppError::new(
@@ -235,7 +234,7 @@ async fn resolve(st: &AppState, session_id: &str, tool_id: &str) -> AppResult<Te
         return Err(unavailable());
     }
     let hc = st.hc()?;
-    let terminal = match &invocation.target {
+    match &invocation.target {
         Some(Target::Existing(target)) => {
             if !invocation.running && invocation.end.is_none() {
                 return Err(unavailable());
@@ -258,34 +257,29 @@ async fn resolve(st: &AppState, session_id: &str, tool_id: &str) -> AppResult<Te
             }
             if let Some(address) = &invocation.launched_address {
                 let term = hc.get(address).await?;
-                match_terminal(&invocation, &term)
+                return match_terminal(&invocation, &term)
                     .then_some(term)
-                    .ok_or_else(unavailable)
-            } else if *background {
-                return Err(unavailable());
-            } else {
-                let candidates = hc.list(&[], true).await?;
-                let mut matches = candidates
-                    .into_iter()
-                    .filter(|t| match_terminal(&invocation, t));
-                let terminal = matches.next().ok_or_else(unavailable)?;
-                if matches.next().is_some() {
-                    return Err(unavailable());
-                }
-                Ok(terminal)
+                    .ok_or_else(unavailable);
             }
+            if *background {
+                return Err(unavailable());
+            }
+            let candidates = hc.list(&[], true).await?;
+            let mut matches = candidates
+                .into_iter()
+                .filter(|t| match_terminal(&invocation, t));
+            let terminal = matches.next().ok_or_else(unavailable)?;
+            if matches.next().is_some() {
+                return Err(unavailable());
+            }
+            Ok(terminal)
         }
         None => Err(unavailable()),
-    }?;
-    Ok(terminal)
+    }
 }
 
-fn window_label(term: &Terminal) -> String {
-    format!(
-        "{PREFIX}{}-{}",
-        term.address,
-        term.created_ms.unwrap_or_default()
-    )
+fn output_target(term: &Terminal) -> String {
+    format!("{}-{}", term.address, term.created_ms.unwrap_or_default())
 }
 
 #[tauri::command]
@@ -296,45 +290,7 @@ pub(crate) async fn hc_output_target(
 ) -> AppResult<String> {
     resolve(&st, &session_id, &tool_id)
         .await
-        .map(|term| window_label(&term))
-}
-
-#[tauri::command]
-pub(crate) async fn hc_output_open(
-    app: tauri::AppHandle,
-    st: St<'_>,
-    session_id: String,
-    tool_id: String,
-    target: String,
-) -> AppResult<()> {
-    let term = resolve(&st, &session_id, &tool_id).await?;
-    let label = window_label(&term);
-    if label != target {
-        return Err(unavailable());
-    }
-    static WINDOWS: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
-    let _opening = WINDOWS.lock().await;
-    if let Some(window) = app.get_webview_window(&label) {
-        window
-            .unminimize()
-            .and_then(|_| window.set_focus())
-            .map_err(window_error)?;
-        return Ok(());
-    }
-    let title = term.name.as_deref().unwrap_or(&term.address);
-    WebviewWindowBuilder::new(&app, &label, WebviewUrl::App("index.html?hc-output".into()))
-        .title(format!("{title} — Terminal Output"))
-        .inner_size(780.0, 460.0)
-        .min_inner_size(420.0, 240.0)
-        .decorations(true)
-        .resizable(true)
-        .build()
-        .map_err(window_error)?;
-    Ok(())
-}
-
-fn window_error(error: tauri::Error) -> AppError {
-    AppError::new("hc_output_window", error.to_string())
+        .map(|term| output_target(&term))
 }
 
 #[derive(Serialize)]
@@ -345,25 +301,24 @@ pub(crate) struct Output {
 }
 
 #[tauri::command]
-pub(crate) async fn hc_output_read(st: St<'_>, window: WebviewWindow) -> AppResult<Output> {
-    let (address, created) = window
-        .label()
-        .strip_prefix(PREFIX)
-        .and_then(|label| label.rsplit_once('-'))
-        .ok_or_else(unavailable)?;
-    let created = created.parse::<u64>().map_err(|_| unavailable())?;
-    if !local_target(address) {
+pub(crate) async fn hc_output_read(
+    st: St<'_>,
+    session_id: String,
+    tool_id: String,
+    target: String,
+) -> AppResult<Output> {
+    read(&st, &session_id, &tool_id, &target).await
+}
+
+async fn read(st: &AppState, session_id: &str, tool_id: &str, target: &str) -> AppResult<Output> {
+    let term = resolve(st, session_id, tool_id).await?;
+    if output_target(&term) != target {
         return Err(unavailable());
     }
     let hc = st.hc()?;
-    let check = |term: &Terminal| term.address == address && term.created_ms == Some(created);
-    let terminal = hc.get(address).await?;
-    if !check(&terminal) {
-        return Err(unavailable());
-    }
-    let (text, complete) = hc.read_output(address, 1500).await?;
-    let terminal = hc.get(address).await?;
-    if !check(&terminal) {
+    let (text, complete) = hc.read_output(&term.address, 1500).await?;
+    let terminal = hc.get(&term.address).await?;
+    if terminal.address != term.address || terminal.created_ms != term.created_ms {
         return Err(unavailable());
     }
     Ok(Output {
@@ -515,7 +470,9 @@ mod tests {
             .join("\n");
         std::fs::write(session_dir.join("events.ndjson"), log).unwrap();
         let resolved = resolve(&st, &session.id, "tool").await;
-        let output = hc.read_output(&child.address, 10).await;
+        let target = output_target(&child);
+        let output = read(&st, &session.id, "tool", &target).await;
+        let wrong_target = read(&st, &session.id, "tool", "t0-0").await;
         hc.rm(&child.address).await.unwrap();
         let _ = hc.rm(&parent.address).await;
         let replacement = hc
@@ -532,7 +489,7 @@ mod tests {
             }
             tokio::time::sleep(Duration::from_millis(40)).await;
         }
-        let after = resolve(&st, &session.id, "tool").await;
+        let after = read(&st, &session.id, "tool", &target).await;
         let replacement_child = replacement_child.expect("name was reused");
         assert_ne!(child.address, replacement_child.address);
         hc.rm(&replacement_child.address).await.unwrap();
@@ -545,7 +502,8 @@ mod tests {
         }
         let _ = hc.rm(&replacement.address).await;
         assert_eq!(resolved.unwrap().address, child.address);
-        assert!(output.unwrap().0.contains("hc-output-marker"));
+        assert!(output.unwrap().text.contains("hc-output-marker"));
+        assert!(wrong_target.is_err());
         assert!(after.is_err());
     }
 }

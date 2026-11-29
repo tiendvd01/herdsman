@@ -5,6 +5,44 @@ import os from 'node:os';
 import { test } from 'node:test';
 import { Client, startSidecar, tmpDataDir } from './helpers.mjs';
 import { probeCodex } from '../src/engines/codex.mjs';
+import { createCodexActivity } from '../src/engines/codex-activity.mjs';
+
+test('Codex hides fast quiet hooks and shows slow hooks, warnings, and failures', ({ mock }) => {
+  mock.timers.enable({ apis: ['setTimeout'] });
+  const events = [];
+  const activity = createCodexActivity((type, event) => events.push({ type, ...event }));
+  const start = (id) => activity.onNotification('hook/started', { run: { id, eventName: 'stop' } });
+  const complete = (id, status = 'completed', entries = []) =>
+    activity.onNotification('hook/completed', { run: { id, status, entries, eventName: 'stop' } });
+
+  start('quiet');
+  complete('quiet', 'completed', [{ kind: 'context', text: 'Model-only context' }]);
+  start('abandoned');
+  activity.finishTurn('completed');
+  mock.timers.tick(300);
+  assert.deepEqual(events, []);
+
+  start('slow');
+  mock.timers.tick(299);
+  assert.deepEqual(events, []);
+  mock.timers.tick(1);
+  assert.equal(events[0].tool_use_id, 'slow');
+  assert.equal(events[0].type, 'tool_use');
+  complete('slow');
+
+  start('warning');
+  complete('warning', 'completed', [{ kind: 'warning', text: 'Hook warning' }]);
+  start('failed');
+  complete('failed', 'failed');
+  mock.timers.tick(300);
+  assert.deepEqual(events.map(({ tool_use_id, type }) => [tool_use_id, type]), [
+    ['slow', 'tool_use'], ['slow', 'tool_result'],
+    ['warning', 'tool_use'], ['warning', 'tool_result'],
+    ['failed', 'tool_use'], ['failed', 'tool_result'],
+  ]);
+  assert.equal(events[3].content, 'Hook warning');
+  assert.equal(events[5].is_error, true);
+});
 
 const fixture = `
 import readline from 'node:readline';
@@ -15,11 +53,14 @@ const thread = {
   id: 'thread-from-cli', cwd, name: 'CLI conversation', preview: 'Old prompt', updatedAt: 1700000000,
   turns: [{ id: 'old-turn', items: [
     { type: 'userMessage', id: 'old-user', content: [{ type: 'text', text: 'Old prompt' }] },
+    { type: 'reasoning', id: 'old-reasoning', summary: ['Earlier reasoning'] },
+    { type: 'commandExecution', id: 'old-command', command: 'pwd', cwd, status: 'completed', aggregatedOutput: cwd, exitCode: 0 },
     { type: 'agentMessage', id: 'old-reply', text: 'Old reply' },
   ] }],
 };
 const outside = { id: 'other', cwd: '/', preview: 'Outside prompt', updatedAt: 1700000001, status: { type: 'active' }, turns: [] };
 let turn = 0;
+let reasoningEffort = 'medium';
 let extraRoots = [];
 const skillAt = (root, scope) => {
   try {
@@ -35,7 +76,7 @@ const skillsIn = (root, scope) => !fs.existsSync(root) ? [] : fs.readdirSync(roo
 const textId = (text, turn) => text === 'show permissions' ? 'permissions-' + process.pid + '-' + turn : 'item-' + turn;
 const send = (message) => console.log(JSON.stringify(message));
 const notify = (method, params) => send({ method, params: { threadId: thread.id, ...params } });
-const complete = (status) => notify('turn/completed', { turn: { id: String(turn), status } });
+const complete = (status, timing) => notify('turn/completed', { turn: { id: String(turn), status, ...timing } });
 readline.createInterface({ input: process.stdin }).on('line', (line) => {
   const msg = JSON.parse(line);
   if (fs.existsSync(path.join(cwd, 'record-probe'))) fs.appendFileSync(path.join(cwd, 'record-probe'), msg.method + '\\n');
@@ -58,6 +99,14 @@ readline.createInterface({ input: process.stdin }).on('line', (line) => {
       break;
     }
     case 'thread/read': result({ thread: msg.params.threadId === outside.id ? outside : thread }); break;
+    case 'model/list': {
+      const model = (name, efforts) => ({ model: name, displayName: name, supportedReasoningEfforts: efforts.map((effort) => ({
+        reasoningEffort: effort, description: effort + ' reasoning',
+      })) });
+      result(msg.params.cursor ? { data: [model('limited-model', [])] }
+        : { data: [model('test-model', ['medium', 'high'])], nextCursor: 'next-model' });
+      break;
+    }
     case 'skills/extraRoots/set': extraRoots = msg.params.extraRoots; result(); break;
     case 'skills/list': result({ data: [{ cwd: msg.params.cwds[0], skills: [
       ...extraRoots.flatMap((root) => skillAt(root, 'user')),
@@ -66,7 +115,7 @@ readline.createInterface({ input: process.stdin }).on('line', (line) => {
     case 'thread/start': result({ thread, model: 'test-model' }); break;
     case 'thread/resume':
       if (msg.params.threadId === 'unused-thread') send({ id: msg.id, error: { code: -32602, message: 'no rollout found' } });
-      else result({ thread, model: 'test-model' });
+      else result({ thread, model: msg.params.model ?? 'test-model', reasoningEffort });
       break;
     case 'thread/compact/start':
       result();
@@ -76,6 +125,12 @@ readline.createInterface({ input: process.stdin }).on('line', (line) => {
       complete('completed');
       break;
     case 'turn/start': {
+      const text = msg.params.input[0].text;
+      if (text === 'reject effort') {
+        send({ id: msg.id, error: { code: -32602, message: 'Reasoning level rejected' } });
+        break;
+      }
+      reasoningEffort = msg.params.effort ?? reasoningEffort;
       turn++;
       const hasSkill = msg.params.input.some((part) => part.type === 'skill');
       const itemId = hasSkill ? 'skill-' + process.pid + '-' + turn : textId(msg.params.input[0].text, turn);
@@ -85,7 +140,6 @@ readline.createInterface({ input: process.stdin }).on('line', (line) => {
       } } });
       notify('turn/started', { turn: { id: String(turn) } });
       notify('item/agentMessage/delta', { itemId, delta: 'Streaming reply' });
-      const text = msg.params.input[0].text;
       if (text === 'measure usage') {
         const first = { inputTokens: 450, cachedInputTokens: 300, outputTokens: 30, totalTokens: 480 };
         const last = { inputTokens: 700, cachedInputTokens: 500, outputTokens: 100, totalTokens: 800 };
@@ -99,7 +153,30 @@ readline.createInterface({ input: process.stdin }).on('line', (line) => {
           });
         }
       }
-      if (text === 'approve command' || text === '$claude-only approve') {
+      if (text === 'show activity') {
+        const current = (method, params) => notify(method, { turnId: String(turn), ...params });
+        const command = { id: 'automatic', type: 'commandExecution', command: 'printf test', cwd, status: 'inProgress' };
+        const run = { id: 'test-hook', eventName: 'preToolUse', sourcePath: '/test/hooks.json' };
+        current('hook/started', { run: { ...run, status: 'running' } });
+        current('hook/completed', { run: { ...run, status: 'completed', entries: [
+          { kind: 'warning', text: 'Hook warning' },
+          { kind: 'context', text: 'Model-only hook context' },
+        ] } });
+        current('item/reasoning/summaryTextDelta', { itemId: 'think', summaryIndex: 0, delta: 'Review' });
+        current('item/reasoning/summaryTextDelta', { itemId: 'think', summaryIndex: 1, delta: 'Check output' });
+        current('item/reasoning/textDelta', { itemId: 'think', contentIndex: 0, delta: 'Private reasoning' });
+        current('item/completed', { item: { id: 'think', type: 'reasoning', summary: ['Review files', 'Check output'], content: ['Private reasoning'] } });
+        current('item/plan/delta', { itemId: 'proposal', delta: 'Draft plan' });
+        current('item/completed', { item: { id: 'proposal', type: 'plan', text: 'Final proposed plan' } });
+        current('turn/plan/updated', { plan: [{ step: 'Run checks', status: 'inProgress' }] });
+        current('item/started', { item: command });
+        current('item/commandExecution/outputDelta', { itemId: command.id, delta: 'First line\\n' });
+        current('item/commandExecution/outputDelta', { itemId: command.id, delta: 'Foreign turn', turnId: 'stale' });
+        current('item/started', { item: { ...command, id: 'approved' } });
+        send({ id: 'activity-approval', method: 'item/commandExecution/requestApproval', params: {
+          threadId: thread.id, turnId: String(turn), itemId: 'approved',
+        } });
+      } else if (text === 'approve command' || text === '$claude-only approve') {
         send({ id: 'command', method: 'item/commandExecution/requestApproval', params: {
           threadId: thread.id, itemId, command: 'printf test', cwd,
         } });
@@ -107,17 +184,44 @@ readline.createInterface({ input: process.stdin }).on('line', (line) => {
         notify('item/started', { item: { type: 'fileChange', id: itemId, changes: [{ path: 'demo.md', diff: '-before\\n+after' }] } });
         send({ id: 'edit', method: 'item/fileChange/requestApproval', params: { threadId: thread.id, itemId } });
       } else if (text === 'show permissions' || hasSkill) {
-        notify('item/completed', { item: { type: 'agentMessage', id: itemId, text: JSON.stringify({ ...msg.params, serverPid: process.pid }) } });
+        notify('item/completed', { item: { type: 'agentMessage', id: itemId, text: JSON.stringify({ ...msg.params, reasoningEffort, serverPid: process.pid }) } });
         complete('completed');
-      } else if (text !== 'interrupt') {
+      } else if (text === 'interrupt') {
+        notify('item/started', { item: { type: 'commandExecution', id: 'interrupted', command: 'printf test', cwd, status: 'inProgress' } });
+        notify('item/commandExecution/outputDelta', { itemId: 'interrupted', delta: 'Partial output' });
+      } else {
         notify('item/completed', { item: { type: 'agentMessage', id: itemId, text: 'Final reply' } });
-        complete('completed');
+        complete('completed', text === 'measure usage' ? { durationMs: 133000, completedAt: 1700000123 } : undefined);
       }
       break;
     }
     case 'turn/interrupt': result(); complete('interrupted'); break;
     default:
-      if (msg.result?.decision) {
+      if (msg.id === 'activity-approval') {
+        const current = (method, params) => notify(method, { turnId: String(turn), ...params });
+        const command = { type: 'commandExecution', command: 'printf test', cwd };
+        current('item/commandExecution/outputDelta', { itemId: 'automatic', delta: 'Second line' });
+        current('item/completed', { item: { ...command, id: 'automatic', status: 'failed', exitCode: 3, durationMs: 55, aggregatedOutput: 'Final output' } });
+        current('item/commandExecution/outputDelta', { itemId: 'approved', delta: 'Approved output' });
+        current('item/completed', { item: { ...command, id: 'approved', status: msg.result.decision === 'accept' ? 'completed' : 'declined', exitCode: 0 } });
+        const patch = { type: 'fileChange', id: 'patch', status: 'inProgress', changes: [{ path: 'demo.md', diff: '-before\\n+after' }] };
+        current('item/started', { item: patch });
+        current('item/fileChange/patchUpdated', { itemId: patch.id, changes: [{ path: 'demo.md', diff: '-before\\n+new' }] });
+        current('item/completed', { item: { ...patch, status: 'completed', changes: [
+          { path: 'demo.md', diff: '-before\\n+final' },
+          { path: 'added.txt', kind: { type: 'add' }, diff: 'new line  \\n' },
+          { path: 'deleted.txt', kind: { type: 'delete' }, diff: '+old line\\n' },
+        ] } });
+        current('turn/diff/updated', { diff: '--- a/demo.md\\n+++ b/demo.md\\n-before\\n+final' });
+        const mcp = { type: 'mcpToolCall', id: 'remote', server: 'tools', tool: 'lookup', arguments: { name: 'demo' }, status: 'inProgress' };
+        current('item/started', { item: mcp });
+        current('item/mcpToolCall/progress', { itemId: mcp.id, message: 'Looking up demo' });
+        current('item/completed', { item: { ...mcp, status: 'completed', result: { content: [{ type: 'text', text: 'Found demo' }] } } });
+        current('item/completed', { item: { type: 'webSearch', id: 'web', query: 'example' } });
+        current('turn/plan/updated', { plan: [{ step: 'Run checks', status: 'completed' }] });
+        current('item/completed', { item: { type: 'agentMessage', id: 'activity-reply', text: 'Final reply' } });
+        complete('completed');
+      } else if (msg.result?.decision) {
         notify('item/completed', { item: { type: 'agentMessage', id: 'decision-' + turn, text: msg.result.decision } });
         complete('completed');
       }
@@ -294,6 +398,8 @@ test('Codex history, live turns, approval reconnect and interrupt use the existi
     client = await attach();
     await client.waitFor((e) => e.type === 'engine_session' && e.engine_session_id === 'thread-from-cli');
     assert.equal(client.events.filter((e) => e.type === 'user_message' && e.text === 'Old prompt').length, 1);
+    assert.ok(client.events.some((e) => e.type === 'activity_text' && e.activity_id === 'old-reasoning' && e.sections[0] === 'Earlier reasoning'));
+    assert.ok(client.events.some((e) => e.type === 'shell_update' && e.tool_use_id === 'old-command' && e.exit_code === 0));
 
     const usage = await client.waitFor((e) => e.type === 'usage_snapshot' && e.provider === 'codex');
     assert.deepEqual(usage.limits, {
@@ -324,8 +430,10 @@ test('Codex history, live turns, approval reconnect and interrupt use the existi
 
     client.send({ cmd: 'prompt', text: 'interrupt' });
     await client.waitFor((e) => e.type === 'delta' && e.message_id === 'item-3');
+    await client.waitFor((e) => e.type === 'shell_update' && e.tool_use_id === 'interrupted' && e.output_delta);
     client.send({ cmd: 'interrupt' });
     await client.waitFor((e) => e.type === 'turn_end' && e.interrupted);
+    assert.ok(client.events.some((e) => e.type === 'shell_update' && e.tool_use_id === 'interrupted' && e.status === 'interrupted'));
 
     let previousServerPid;
     for (const [mode, expectedPolicy, expectedReviewer, expectedSandbox] of [
@@ -352,11 +460,14 @@ test('Codex history, live turns, approval reconnect and interrupt use the existi
     assert.deepEqual(measured.usage, {
       input_tokens: 1150, cache_read_input_tokens: 800, output_tokens: 130,
     });
+    assert.equal(measured.duration_ms, 133000);
+    assert.equal(measured.completed_at, 1700000123000);
 
     client.send({ cmd: 'prompt', text: '/compact' });
     const compacted = await client.waitFor((e) => e.type === 'usage_snapshot' && e.seq > measured.seq
       && e.context_pct === null && e.limits === null);
-    await client.waitFor((e) => e.type === 'turn_end' && e.seq > compacted.seq && !e.is_error);
+    const compactTurn = await client.waitFor((e) => e.type === 'turn_end' && e.seq > compacted.seq && !e.is_error);
+    assert.ok(Number.isInteger(compactTurn.duration_ms) && compactTurn.duration_ms >= 0);
   } finally {
     client?.close();
     await first.stop();
@@ -371,6 +482,66 @@ test('Codex history, live turns, approval reconnect and interrupt use the existi
     client?.close();
     await reopened.stop();
   }
+});
+
+test('Codex streams and replays transcript activity before and after reconnecting', async (t) => {
+  const dataDir = tmpDataDir();
+  t.after(() => fs.rmSync(dataDir, { recursive: true, force: true }));
+  const binary = path.join(dataDir, 'codex-fixture');
+  fs.writeFileSync(binary, `#!/bin/sh\nexec "${process.execPath}" "${binary}.mjs" "$@"\n`, { mode: 0o700 });
+  fs.writeFileSync(binary + '.mjs', fixture);
+  const sidecar = await startSidecar({ dataDir, codexBinary: binary, engine: 'codex' });
+  t.after(() => sidecar.stop());
+  async function connect() {
+    const client = await Client.connect(sidecar.sock);
+    t.after(() => client.close());
+    await client.hello();
+    await client.subscribe(0);
+    return client;
+  }
+  const first = await connect();
+  first.send({ cmd: 'prompt', text: 'show activity' });
+  const permission = await first.waitFor((e) => e.type === 'permission_request');
+  assert.equal(permission.input.command, 'printf test');
+  assert.equal(permission.tool_use_id, 'approved');
+  assert.equal(first.events.some((e) => e.type === 'turn_end'), false);
+  assert.ok(first.events.some((e) => e.type === 'shell_update' && e.tool_use_id === 'automatic' && e.output_delta === 'First line\n'));
+  first.close();
+  await first.closed;
+
+  const second = await connect();
+  assert.ok(second.events.some((e) => e.type === 'permission_request' && e.id === permission.id));
+  assert.equal(second.events.filter((e) => e.type === 'tool_use' && e.tool === 'Bash').length, 2);
+  second.send({ cmd: 'permission_response', id: permission.id, decision: 'allow' });
+  await second.waitFor((e) => e.type === 'turn_end');
+  const replay = await connect();
+  const activity = (client) => client.events.filter((e) =>
+    ['activity_text', 'tool_use', 'shell_update', 'tool_update', 'tool_result'].includes(e.type));
+  assert.deepEqual(activity(replay), activity(second));
+  assert.deepEqual(replay.events.filter((e) => e.tool_use_id === 'test-hook').map((e) => e.tool ?? e.content),
+    ['Hook', 'Hook warning']);
+  assert.equal(JSON.stringify(activity(replay)).includes('Private reasoning'), false);
+  assert.equal(JSON.stringify(activity(replay)).includes('Foreign turn'), false);
+  const updates = (type, id) => replay.events.filter((e) => e.type === type && e.tool_use_id === id);
+  const thinking = replay.events.filter((e) => e.type === 'activity_text' && e.activity_id === 'think');
+  assert.deepEqual(thinking.map((e) => e.delta ?? e.sections), ['Review', 'Check output', ['Review files', 'Check output']]);
+  assert.equal(replay.events.findLast((e) => e.activity_id === 'proposal').sections[0], 'Final proposed plan');
+  assert.equal(replay.events.findLast((e) => e.activity === 'checklist').steps[0].status, 'completed');
+  assert.deepEqual(updates('shell_update', 'automatic').map((e) => e.output_delta ?? e.status),
+    ['running', 'First line\n', 'Second line', 'failed']);
+  assert.equal(updates('shell_update', 'automatic').at(-1).exit_code, 3);
+  assert.equal(updates('tool_result', 'automatic')[0].content, 'Final output');
+  assert.equal(updates('shell_update', 'approved').at(-1).status, 'success');
+  assert.match(updates('tool_update', 'patch')[0].input.unified_diff, /\+new/);
+  const finalPatch = updates('tool_result', 'patch')[0].input.unified_diff;
+  assert.match(finalPatch, /\+final/);
+  assert.ok(finalPatch.includes('--- /dev/null\n+++ b/added.txt\n+new line  \n'));
+  assert.ok(finalPatch.includes('--- a/deleted.txt\n+++ /dev/null\n-+old line\n'));
+  assert.equal(updates('tool_use', 'diff:1')[0].tool, 'Turn diff');
+  assert.equal(updates('tool_result', 'diff:1')[0].is_error, false);
+  assert.equal(updates('tool_update', 'remote')[0].progress, 'Looking up demo');
+  assert.match(updates('tool_result', 'remote')[0].content, /Found demo/);
+  assert.equal(updates('tool_use', 'web')[0].input.query, 'example');
 });
 
 test('Codex can reopen a local session whose first thread was never saved', async (t) => {
@@ -398,4 +569,69 @@ test('Codex can reopen a local session whose first thread was never saved', asyn
     client?.close();
     await sidecar.stop();
   }
+});
+
+test('Codex applies the selected effort, resets to workspace defaults, and rejects before logging a draft', async (t) => {
+  const dataDir = fs.realpathSync(tmpDataDir());
+  t.after(() => fs.rmSync(dataDir, { recursive: true, force: true }));
+  const binary = path.join(dataDir, 'codex-fixture');
+  fs.writeFileSync(binary, `#!/bin/sh\nexec "${process.execPath}" "${binary}.mjs" "$@"\n`, { mode: 0o700 });
+  fs.writeFileSync(binary + '.mjs', fixture);
+  const sidecar = await startSidecar({ dataDir, sid: 'reasoning', codexBinary: binary, engine: 'codex' });
+  t.after(() => sidecar.stop());
+  const client = await Client.connect(sidecar.sock);
+  t.after(() => client.close());
+  await client.hello();
+  await client.subscribe(0);
+  await client.waitFor((e) => e.type === 'engine_session');
+
+  let req = 0;
+  async function command(cmd, args = {}) {
+    const id = ++req;
+    client.send({ cmd, ...args, req: id });
+    return client.waitFor((e) => e.req === id);
+  }
+  const models = await command('list_models');
+  assert.deepEqual(models.models.map((row) => row.reasoning_efforts.map((option) => option.value)), [['medium', 'high'], []]);
+  assert.equal((await command('check_reasoning', { effort: 'high', model: 'test-model' })).type, 'ack');
+
+  async function submit(effort, text, images = []) {
+    const id = `00000000-0000-4000-8000-${String(req).padStart(12, '0')}`;
+    assert.equal((await command('prompt_with_reasoning', {
+      text, images, submission_id: id, reasoning_effort: effort,
+    })).type, 'ack');
+    return client.waitFor((e) => e.submission_id === id);
+  }
+
+  const image = { media_type: 'image/png', data_b64: 'YWJj' };
+  const rejected = await submit('high', 'reject effort', [image]);
+  assert.equal(rejected.status, 'rejected');
+  assert.equal(client.events.some((e) => e.type === 'user_message' && e.text === 'reject effort'), false);
+  assert.deepEqual(fs.readdirSync(path.join(dataDir, 'sessions/reasoning/images')), []);
+
+  async function sent(effort) {
+    const user = await submit(effort, 'show permissions');
+    assert.equal(user.type, 'user_message');
+    const reply = await client.waitFor((e) => e.type === 'assistant_message' && e.seq > user.seq);
+    await client.waitFor((e) => e.type === 'turn_end' && e.seq > reply.seq);
+    return JSON.parse(reply.blocks[0].text);
+  }
+
+  const high = await sent('high');
+  const repeat = await sent('high');
+  const reset = await sent(null);
+  assert.equal(high.effort, 'high');
+  assert.equal(high.summary, 'auto');
+  assert.equal(high.clientUserMessageId.length, 36);
+  assert.equal(repeat.serverPid, high.serverPid);
+  assert.equal(reset.reasoningEffort, 'medium');
+  assert.equal(reset.effort, undefined);
+  assert.equal(reset.threadId, high.threadId);
+  assert.notEqual(reset.serverPid, high.serverPid);
+  assert.equal(reset.sandboxPolicy?.type, high.sandboxPolicy?.type);
+
+  await command('set_model', { model: 'limited-model' });
+  const unsupported = await submit('high', 'should not start');
+  assert.equal(unsupported.status, 'rejected');
+  assert.match(unsupported.message, /does not support/);
 });

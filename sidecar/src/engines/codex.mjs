@@ -3,6 +3,7 @@ import { createInterface } from 'node:readline';
 import { realpathSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
 import { listCodexWorkspaceSkills } from './codex-skills.mjs';
+import { codexFileChangeInput, createCodexActivity } from './codex-activity.mjs';
 
 export function connectCodex(binary, cwd, onEvent = () => {}, onExit = () => {}) {
   const child = spawn(binary, ['app-server', '--listen', 'stdio://'], {
@@ -17,7 +18,7 @@ export function connectCodex(binary, cwd, onEvent = () => {}, onExit = () => {})
     ended = true;
     for (const { reject, timer } of requests.values()) {
       clearTimeout(timer);
-      reject(new Error('Codex App Server disconnected. Check your Codex installation.'));
+      reject(Object.assign(new Error('Codex App Server disconnected. Check your Codex installation.'), { disconnected: true }));
     }
     requests.clear();
     onExit();
@@ -36,7 +37,7 @@ export function connectCodex(binary, cwd, onEvent = () => {}, onExit = () => {})
       const { resolve, reject, method, timer } = requests.get(message.id);
       requests.delete(message.id);
       clearTimeout(timer);
-      if (message.error) reject(new Error(`Codex rejected ${method}. Check sign-in, workspace and thread availability.`));
+      if (message.error) reject(Object.assign(new Error(`Codex rejected ${method}. Check sign-in, workspace and thread availability.`), { rejected: true }));
       else resolve(message.result);
     } else if (message.method) {
       const respond = (result) => write({ id: message.id, result });
@@ -48,13 +49,14 @@ export function connectCodex(binary, cwd, onEvent = () => {}, onExit = () => {})
   });
 
   const rpc = {
+    get available() { return !ended; },
     request(method, params) {
-      if (ended) return Promise.reject(new Error('Codex App Server is unavailable.'));
+      if (ended) return Promise.reject(Object.assign(new Error('Codex App Server is unavailable.'), { unavailable: true }));
       return new Promise((resolve, reject) => {
         const id = ++nextId;
         const timer = setTimeout(() => {
           requests.delete(id);
-          reject(new Error(`Codex timed out during ${method}.`));
+          reject(Object.assign(new Error(`Codex timed out during ${method}.`), { timedOut: true }));
         }, 15000);
         requests.set(id, { method, resolve, reject, timer });
         write({ id, method, params });
@@ -171,25 +173,31 @@ export function createCodexEngine(ctx) {
   let model = ctx.model;
   let threadId = ctx.resumeId;
   let turnId;
+  let turnStartedAt;
+  let acceptPrompt;
   let mode = ctx.mode;
   let active;
   let queue = Promise.resolve();
   let stopped = false;
-  const changes = new Map();
-  const tools = new Set();
+  const activity = createCodexActivity(ctx.emit, ctx.recordedCodexActivity);
   const approvals = new Map();
   const knownSkillNames = new Set();
   const recordedItems = new Set(ctx.recordedCodexItems);
   const recordedTurns = new Set(ctx.recordedCodexTurns);
   let rpc;
   let hasPermissionOverride = false;
+  let hasReasoningOverride = false;
+  let resolvedModel;
   function connect() {
     const connection = connectCodex(ctx.codexBinary, ctx.cwd, (...args) => {
       if (rpc === connection) return onEvent(...args);
     }, () => {
       if (rpc !== connection) return;
       for (const controller of approvals.values()) controller.abort();
-      if (!stopped) fail(new Error('Codex disconnected. Resume the session to reconnect.'));
+      if (!stopped) {
+        activity.finishTurn('unknown');
+        fail(new Error('Codex disconnected. Resume the session to reconnect.'));
+      }
       active?.();
     });
     return connection;
@@ -221,12 +229,19 @@ export function createCodexEngine(ctx) {
     }
   }
 
-  function fail(error) {
+  function turnTiming(turn) {
+    return {
+      duration_ms: turn?.durationMs ?? (turnStartedAt == null ? undefined : Math.round(performance.now() - turnStartedAt)),
+      completed_at: Number.isFinite(turn?.completedAt) ? turn.completedAt * 1000 : undefined,
+    };
+  }
+
+  function fail(error, timing = turnTiming()) {
     ctx.emit('assistant_message', {
       message_id: `codex-error-${Date.now()}`,
       blocks: [{ kind: 'text', text: error.message }],
     });
-    ctx.emit('turn_end', { interrupted: false, is_error: true, usage: null, model });
+    ctx.emit('turn_end', { interrupted: false, is_error: true, usage: null, model, ...timing });
     ctx.onTurnState('error');
   }
 
@@ -246,19 +261,21 @@ export function createCodexEngine(ctx) {
       const command = method === 'item/commandExecution/requestApproval';
       const file = method === 'item/fileChange/requestApproval';
       if (!command && !file) { unsupported(); return; }
-      const diff = changes.get(params.itemId);
-      const input = command && typeof params.command === 'string' && params.command.trim() &&
+      const item = activity.getItem(params.itemId);
+      const diff = item?.changes;
+      const commandText = params.command ?? item?.command;
+      const input = command && typeof commandText === 'string' && commandText.trim() &&
         !params.networkApprovalContext && (!params.kind || params.kind === 'command')
-        ? { command: params.command, cwd: params.cwd }
-        : file && diff?.length && diff.every((change) => change.path && change.diff)
-          ? { file_path: diff.map((change) => change.path).join(', '), unified_diff: diff.map((change) => `--- ${change.path}\n${change.diff}`).join('\n') }
+        ? { command: commandText, cwd: params.cwd ?? item?.cwd }
+        : file && diff?.length && diff.every((change) => change.path && typeof change.diff === 'string')
+          ? codexFileChangeInput(diff)
           : null;
-      if (!input || params.threadId !== threadId) { respond({ decision: 'decline' }); return; }
-      const tool = command ? 'Bash' : 'Edit';
-      if (!tools.has(params.itemId)) {
-        ctx.emit('tool_use', { tool_use_id: params.itemId, tool, input });
-        tools.add(params.itemId);
+      if (!input || !active || params.threadId !== threadId || (turnId && params.turnId && params.turnId !== turnId)) {
+        respond({ decision: 'decline' });
+        return;
       }
+      const tool = command ? 'Bash' : 'Edit';
+      if (command) activity.start({ type: 'commandExecution', id: params.itemId, ...input, status: 'inProgress' });
       const controller = new AbortController();
       approvals.set(id, controller);
       try {
@@ -282,8 +299,14 @@ export function createCodexEngine(ctx) {
     if (method === 'serverRequest/resolved') approvals.get(params.requestId)?.abort();
     if (!active) return;
     const { item, turn } = params;
-    if (method === 'turn/started') turnId = turn.id;
-    if (method === 'thread/tokenUsage/updated' && (!turnId || params.turnId === turnId)) {
+    if (method === 'turn/started') {
+      if (turnId && turn.id !== turnId) return;
+      turnId = turn.id;
+      turnStartedAt ??= performance.now();
+      acceptPrompt?.();
+    }
+    if (turnId && (params.turnId ?? turn?.id) && (params.turnId ?? turn?.id) !== turnId) return;
+    if (method === 'thread/tokenUsage/updated') {
       const { last, total, modelContextWindow } = params.tokenUsage ?? {};
       if (last && total) {
         // A resumed thread can report cumulative usage from before this connection.
@@ -298,23 +321,22 @@ export function createCodexEngine(ctx) {
     if (method === 'item/agentMessage/delta') {
       ctx.emit('delta', { message_id: params.itemId, text: params.delta }, { live: true });
     }
-    if (method === 'item/started' && item.type === 'fileChange') changes.set(item.id, item.changes);
+    activity.onNotification(method, params);
     if (method === 'item/completed') {
       if (item.type === 'userMessage') recordedItems.add(item.id);
       else if (item.type === 'contextCompaction') publishContext(null);
       else recordMessage(item);
-      if (tools.delete(item.id)) {
-        ctx.emit('tool_result', { tool_use_id: item.id, is_error: item.status !== 'completed', content: item.aggregatedOutput || item.status });
-      }
-      changes.delete(item.id);
     }
     if (method === 'turn/completed') {
+      acceptPrompt?.();
       for (const controller of approvals.values()) controller.abort();
       const interrupted = turn.status === 'interrupted';
       const errored = turn.status === 'failed';
-      if (errored) fail(new Error('The Codex turn failed. Check Codex sign-in and configuration, then try again.'));
+      activity.finishTurn(interrupted ? 'interrupted' : errored ? 'failed' : 'completed');
+      const timing = turnTiming(turn);
+      if (errored) fail(new Error(turn.error?.message ?? 'The Codex turn failed. Check Codex sign-in and configuration, then try again.'), timing);
       else {
-        ctx.emit('turn_end', { interrupted, is_error: false, usage: activeUsage ?? null, model, codex_turn_id: turn.id });
+        ctx.emit('turn_end', { interrupted, is_error: false, usage: activeUsage ?? null, model, codex_turn_id: turn.id, ...timing });
         ctx.onTurnState('idle', interrupted ? undefined : 'turn_complete');
       }
       recordedTurns.add(turn.id);
@@ -341,14 +363,19 @@ export function createCodexEngine(ctx) {
       const thread = await readThread(rpc, ctx.cwd, threadId, true);
       for (const turn of thread.turns) {
         if (recordedTurns.has(turn.id)) continue;
-        for (const item of turn.items) recordMessage(item);
+        for (const item of turn.items) {
+          recordMessage(item);
+          activity.complete(item);
+        }
         ctx.emit('codex_history_turn', { codex_turn_id: turn.id });
       }
     }
     let result;
+    let resumed = false;
     if (threadId) {
       try {
         result = await rpc.request('thread/resume', { ...settings, threadId, excludeTurns: true });
+        resumed = true;
       } catch (error) {
         // Codex may have allocated an ID without saving a rollout before the first prompt.
         if (!ctx.unusedCodexThread) throw error;
@@ -357,6 +384,9 @@ export function createCodexEngine(ctx) {
     result ??= await rpc.request('thread/start', settings);
     if (!sameDirectory(result.thread.cwd, ctx.cwd)) throw new Error('This Codex thread belongs to a different workspace folder.');
     threadId = result.thread.id;
+    resolvedModel = result.model;
+    // A resume without an explicit model may restore the thread's saved effort.
+    hasReasoningOverride = resumed && !settings.model;
     model = result.model;
     if (!ctx.codexHistoryImported) ctx.emit('codex_history_imported');
     ctx.onEngineSession(threadId, model);
@@ -388,6 +418,34 @@ export function createCodexEngine(ctx) {
     if (knownSkillNames.has(name)) throw new Error(`Skill "${name}" is no longer available in this workspace. Its definition may have been moved or become unreadable.`);
   }
 
+  async function listModels(includeHidden = false) {
+    const connection = rpc;
+    await connection.ready;
+    const models = [];
+    let cursor;
+    do {
+      const page = await connection.request('model/list', { cursor, ...(includeHidden ? { includeHidden: true } : {}) });
+      models.push(...page.data.map((row) => ({
+        value: row.model,
+        display_name: row.displayName,
+        description: row.description,
+        ...(Array.isArray(row.supportedReasoningEfforts) ? {
+          reasoning_efforts: row.supportedReasoningEfforts.map(({ reasoningEffort, description }) => ({ value: reasoningEffort, description })),
+        } : {}),
+      })));
+      cursor = page.nextCursor;
+    } while (cursor);
+    return models;
+  }
+
+  async function checkReasoning(effort, selectedModel) {
+    const options = (await listModels(true)).find((option) => option.value === selectedModel)?.reasoning_efforts;
+    if (!options) throw new Error('Could not verify the reasoning level. Retry or select Default.');
+    if (!options.some((option) => option.value === effort)) {
+      throw new Error('This model does not support the selected reasoning level. Choose another level or Default.');
+    }
+  }
+
   return {
     async readUsage() {
       await accountReady;
@@ -400,15 +458,36 @@ export function createCodexEngine(ctx) {
         ...[...skills.values()].map(({ name, description }) => ({ name, description, argument_hint: '', builtin: false })),
       ];
     },
-    prompt(text, images) {
+    prompt(text, images, submission) {
       queue = queue.then(async () => {
-        try { await initialized; } catch { ctx.onTurnState('error'); return; }
-        if (stopped) return;
+        try { await initialized; } catch {
+          submission?.reject('Could not connect to Codex. Resume the session and try again.');
+          ctx.onTurnState('error');
+          return;
+        }
+        if (stopped) {
+          submission?.reject('The Codex session stopped before the turn began.');
+          return;
+        }
         ctx.onTurnState('working');
         usageBaseline = previousTotal;
         activeUsage = undefined;
+        let accepted = false;
+        let dispatched = false;
+        const effort = submission?.effort ?? undefined;
+        acceptPrompt = submission && (() => {
+          if (accepted || !dispatched) return;
+          accepted = true;
+          submission.accept();
+        });
         const completed = new Promise((resolve) => {
-          active = () => { active = undefined; turnId = undefined; resolve(); };
+          active = () => {
+            active = undefined;
+            acceptPrompt = undefined;
+            turnId = undefined;
+            turnStartedAt = undefined;
+            resolve();
+          };
         });
         try {
           if (text.trim() === '/compact' && !images.length) {
@@ -419,23 +498,24 @@ export function createCodexEngine(ctx) {
           const input = [{ type: 'text', text, text_elements: [] }, ...images.map((image) => ({
             type: 'image', url: `data:${image.media_type};base64,${image.data_b64}`,
           }))];
+          const turnModel = submission ? (submission.model ?? resolvedModel) : model;
+          if (effort) await checkReasoning(effort, turnModel);
           const { sandbox, ...approval } = permissions(mode);
-          if (!sandbox && hasPermissionOverride) {
-            // Turn overrides persist on the live thread. Reopen it with a fresh
-            // App Server so Codex resolves permissions from its configuration.
+          if ((!sandbox && hasPermissionOverride) || (submission && !effort && hasReasoningOverride)) {
+            // A fresh connection with an explicit model restores workspace defaults on the same thread.
             const replacement = connect();
             try {
               await verifyAccount(replacement, ctx.codexBinary);
-              const { thread } = await replacement.request('thread/resume', { cwd: ctx.cwd, threadId, model, excludeTurns: true });
-              if (!sameDirectory(thread.cwd, ctx.cwd)) throw new Error('This Codex thread belongs to a different workspace folder.');
+              const { thread } = await replacement.request('thread/resume', { cwd: ctx.cwd, threadId, model: turnModel, excludeTurns: true });
+              if (thread.id !== threadId || !sameDirectory(thread.cwd, ctx.cwd)) throw new Error('Could not resume the current Codex thread.');
               if (stopped) {
-                replacement.close();
-                return;
+                throw new Error('The Codex session stopped before the turn began.');
               }
               const previous = rpc;
               rpc = replacement;
               previous.close();
               hasPermissionOverride = false;
+              hasReasoningOverride = false;
               previousTotal = undefined;
               usageBaseline = undefined;
             } catch (error) {
@@ -445,7 +525,7 @@ export function createCodexEngine(ctx) {
           }
           const skill = await requestedSkill(text);
           if (skill) input.push(skill);
-          if (stopped) return;
+          if (stopped) throw new Error('The Codex session stopped before the turn began.');
           const sandboxPolicy = sandbox === 'danger-full-access' ? { type: 'dangerFullAccess' }
             : sandbox === 'read-only' ? { type: 'readOnly', networkAccess: false }
             : sandbox === 'workspace-write' ? {
@@ -453,11 +533,37 @@ export function createCodexEngine(ctx) {
               excludeTmpdirEnvVar: false, excludeSlashTmp: false,
             } : undefined;
           hasPermissionOverride ||= Boolean(sandbox);
-          await rpc.request('turn/start', { threadId, input, model, ...approval, sandboxPolicy });
+          hasReasoningOverride ||= Boolean(effort);
+          dispatched = true;
+          await rpc.request('turn/start', {
+            threadId, input, model: turnModel, effort, summary: 'auto',
+            clientUserMessageId: submission?.id, ...approval, sandboxPolicy,
+          });
+          if (!accepted && submission) {
+            accepted = true;
+            submission.accept();
+          }
           await completed;
         } catch (error) {
+          if (submission && dispatched && error.timedOut && !stopped) {
+            if (!accepted) submission.unknown(true);
+            await completed;
+            return;
+          }
+          const timing = turnTiming();
           active?.();
-          if (!stopped) fail(error);
+          activity.finishTurn('unknown');
+          if (!submission || accepted) {
+            if (!stopped && !error.disconnected) fail(error, timing);
+          } else if (!dispatched || error.rejected || error.unavailable) {
+            const message = dispatched && effort
+              ? 'Codex rejected the turn. Try another reasoning level or select Default.'
+              : error.message;
+            submission.reject(message);
+            if (!stopped && rpc.available) ctx.onTurnState('idle');
+          } else {
+            submission.unknown(false);
+          }
         }
       });
     },
@@ -468,11 +574,8 @@ export function createCodexEngine(ctx) {
       mode = next;
     },
     async setModel(next) { model = next; },
-    async listModels() {
-      await rpc.ready;
-      const { data } = await rpc.request('model/list', {});
-      return data.map((row) => ({ value: row.model, display_name: row.displayName, description: row.description }));
-    },
+    listModels,
+    checkReasoning,
     shutdown() { stopped = true; rpc.close(); },
   };
 }

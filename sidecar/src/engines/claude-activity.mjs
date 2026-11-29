@@ -1,0 +1,267 @@
+import { randomUUID } from 'node:crypto';
+import { stripVTControlCharacters } from 'node:util';
+
+const checklistId = 'claude-todos';
+const todoTools = new Set(['TodoWrite', 'TaskCreate', 'TaskUpdate', 'TaskList', 'TaskGet', 'ExitPlanMode']);
+const todoStatus = { pending: 'pending', in_progress: 'inProgress', completed: 'completed' };
+const taskStatus = { pending: 'pending', running: 'running', completed: 'completed', failed: 'failed', stopped: 'stopped', killed: 'stopped' };
+const text = (value) => typeof value === 'string' && value.trim() ? value : undefined;
+const seconds = (ms) => Math.round(ms / 100) / 10;
+const active = (status) => status === 'running' || status === 'pending';
+const terminal = (status) => status === 'completed' || status === 'failed' || status === 'stopped';
+
+function taskDetail(msg) {
+  const { usage, summary, last_tool_name: lastTool } = msg;
+  return [
+    text(summary),
+    text(lastTool) && `Latest tool: ${lastTool}`,
+    Number.isFinite(usage?.duration_ms) && `${seconds(usage.duration_ms)} s`,
+    Number.isFinite(usage?.tool_uses) && `${usage.tool_uses} tool calls`,
+    Number.isFinite(usage?.total_tokens) && `${usage.total_tokens.toLocaleString('en-US')} tokens`,
+  ].filter(Boolean).join(' · ');
+}
+
+export function createClaudeActivity(emit, recordedTodos = []) {
+  const todos = new Map(recordedTodos.map(({ id, ...item }) => [id, item]));
+  const pending = new Map();
+  const subagentRetries = new Set();
+  let thinking = null;
+  let compactId;
+  let lastLimit;
+
+  function saveTodos() {
+    const checklist_items = Array.from(todos, ([id, item]) => ({ id, ...item }));
+    emit('activity_text', {
+      activity_id: checklistId,
+      activity: 'checklist',
+      checklist_items,
+      steps: checklist_items.map(({ subject, activeForm, status }) => ({
+        step: status === 'in_progress' ? activeForm || subject : subject,
+        status: todoStatus[status],
+      })),
+    });
+  }
+
+  function setTodo(id, next, previous = todos.get(id)) {
+    const subject = text(next.subject ?? next.content) ?? previous?.subject;
+    const status = Object.hasOwn(todoStatus, next.status) ? next.status : previous?.status ?? 'pending';
+    if (subject) todos.set(id, { subject, status, activeForm: text(next.activeForm ?? next.active_form) ?? previous?.activeForm });
+  }
+
+  function notice(message, tone = 'info') {
+    emit('session_notice', { message: stripVTControlCharacters(message), tone });
+  }
+
+  return {
+    notice,
+    stream(msg) {
+      if (msg.parent_tool_use_id) return;
+      const ev = msg.event;
+      if (ev?.type === 'content_block_start' && ev.content_block?.type === 'thinking') {
+        thinking = { id: randomUUID(), index: ev.index };
+      } else if (ev?.type === 'message_start' || ev?.type === 'message_stop' ||
+          (ev?.type === 'content_block_stop' && ev.index === thinking?.index)) {
+        thinking = null;
+      }
+      if (!thinking || ev.index !== thinking.index) return;
+      const delta = ev.type === 'content_block_start' ? ev.content_block?.thinking
+        : ev.type === 'content_block_delta' && ev.delta?.type === 'thinking_delta' ? ev.delta.thinking : undefined;
+      if (typeof delta === 'string' && delta) {
+        emit('activity_text', { activity_id: thinking.id, activity: 'thinking', section: 0, delta });
+      }
+    },
+    thinking(block) {
+      emit('activity_text', { activity_id: thinking?.id ?? randomUUID(), activity: 'thinking', sections: [block.thinking], complete: true });
+      thinking = null;
+    },
+    tool(block) {
+      if (!todoTools.has(block.name)) return;
+      pending.set(block.id, block);
+      if (block.name === 'ExitPlanMode' && text(block.input?.plan)) {
+        emit('activity_text', { activity_id: block.id, activity: 'plan', sections: [block.input.plan], complete: true });
+      }
+    },
+    result(block, output) {
+      if (subagentRetries.delete(block.tool_use_id)) {
+        emit('tool_update', { tool_use_id: block.tool_use_id, progress: '' });
+      }
+      const call = pending.get(block.tool_use_id);
+      if (!call) return;
+      pending.delete(block.tool_use_id);
+      if (block.is_error || output?.error || output?.success === false) return;
+      const input = call.input ?? {};
+      switch (call.name) {
+        case 'ExitPlanMode':
+          if (text(output?.plan) && output.plan !== input.plan) {
+            emit('activity_text', { activity_id: call.id, activity: 'plan', sections: [output.plan], complete: true });
+          }
+          return;
+        case 'TodoWrite':
+          if (!Array.isArray(input.todos)) return;
+          todos.clear();
+          for (const [id, item] of input.todos.entries()) if (item) setTodo(`todo-${id}`, item);
+          break;
+        case 'TaskCreate': {
+          const id = output?.task?.id;
+          if (typeof id !== 'string') return;
+          setTodo(id, { ...input, ...output.task, status: 'pending' });
+          break;
+        }
+        case 'TaskUpdate': {
+          const id = output?.taskId ?? input.taskId ?? input.task_id ?? input.id;
+          if (!todos.has(id)) return;
+          if (input.status === 'deleted') todos.delete(id);
+          else setTodo(id, { ...input, status: output?.statusChange?.to ?? input.status });
+          break;
+        }
+        case 'TaskList': {
+          if (!Array.isArray(output?.tasks)) return;
+          const previous = new Map(todos);
+          todos.clear();
+          for (const item of output.tasks) if (typeof item?.id === 'string') setTodo(item.id, item, previous.get(item.id));
+          break;
+        }
+        case 'TaskGet':
+          if (typeof output?.task?.id !== 'string') return;
+          setTodo(output.task.id, output.task);
+          break;
+      }
+      saveTodos();
+    },
+    progress(msg) {
+      if (!msg.tool_use_id || !Number.isFinite(msg.elapsed_time_seconds)) return;
+      const elapsed = `Elapsed: ${Math.round(msg.elapsed_time_seconds)} s`;
+      const id = msg.parent_tool_use_id;
+      const retry = msg.subagent_retry;
+      if (id && retry) {
+        const reason = assistantReason[retry.error_category] ?? 'Subagent request interrupted.';
+        const attempt = Number.isFinite(retry.attempt) ? ` Attempt ${retry.attempt}.` : '';
+        const delay = Number.isFinite(retry.retry_delay_ms) ? ` Retrying in ${seconds(retry.retry_delay_ms)} s.` : '';
+        subagentRetries.add(id);
+        emit('tool_update', { tool_use_id: id, progress: `${reason}${attempt}${delay}` });
+      } else if (id && !msg.heartbeat && subagentRetries.delete(id)) {
+        emit('tool_update', { tool_use_id: id, progress: '' });
+      } else if (!id || !subagentRetries.has(id)) {
+        emit('tool_update', { tool_use_id: msg.tool_use_id, progress: elapsed });
+      }
+    },
+    rateLimit(info) {
+      if (info?.status !== 'rejected' && info?.status !== 'allowed_warning') {
+        lastLimit = undefined;
+        return;
+      }
+      const key = `${info.status}:${info.rateLimitType}:${info.resetsAt}`;
+      if (key === lastLimit) return;
+      lastLimit = key;
+      const reset = new Date(info.resetsAt * 1000);
+      const next = Number.isFinite(reset.getTime()) ? ` Resets ${reset.toLocaleString('en-US')}.` : '';
+      notice(`${info.status === 'rejected' ? 'Claude usage limit reached.' : 'Approaching the Claude usage limit.'}${next}`);
+    },
+    system(msg) {
+      if (msg.subtype === 'status' && msg.status === 'compacting' && !compactId) {
+        compactId = randomUUID();
+        emit('activity_status', { activity_id: compactId, label: 'Compacting context', status: 'running' });
+      }
+      if (msg.subtype === 'compact_boundary' || (msg.subtype === 'status' && msg.compact_result === 'failed')) {
+        const failed = msg.compact_result === 'failed';
+        emit('activity_status', {
+          activity_id: compactId ?? randomUUID(),
+          label: failed ? 'Context compaction failed' : 'Context compacted',
+          status: failed ? 'failed' : 'completed',
+        });
+        compactId = undefined;
+      }
+      if (msg.subtype === 'api_retry') {
+        const attempt = Number.isFinite(msg.attempt) ? ` Attempt ${msg.attempt}.` : '';
+        const delay = Number.isFinite(msg.retry_delay_ms) ? ` Retrying in ${seconds(msg.retry_delay_ms)} s.` : '';
+        notice(`Claude request interrupted.${attempt}${delay}`);
+      }
+      if (msg.subtype === 'local_command_output' || msg.subtype === 'informational' || msg.subtype === 'notification') {
+        const message = text(msg.content ?? msg.text);
+        if (!message) return;
+        if (msg.subtype === 'informational' && msg.tool_use_id) {
+          emit('tool_update', { tool_use_id: msg.tool_use_id, progress: stripVTControlCharacters(message) });
+        } else {
+          notice(message, msg.prevent_continuation ? 'error' : 'info');
+        }
+      }
+    },
+    endTurn() {
+      pending.clear();
+      for (const tool_use_id of subagentRetries) emit('tool_update', { tool_use_id, progress: '' });
+      subagentRetries.clear();
+      thinking = null;
+      if (!compactId) return;
+      emit('activity_status', { activity_id: compactId, status: 'unknown' });
+      compactId = undefined;
+    },
+  };
+}
+
+export function trackClaudeTasks(emit) {
+  const tasks = new Map();
+
+  function update(msg) {
+    if (!msg.task_id) return;
+    let task = tasks.get(msg.task_id);
+    if (msg.run_id && task?.run && msg.run_id < task.run) return;
+    if (!task || (msg.run_id && task.run && msg.run_id !== task.run)) {
+      if (task && !task.hidden && active(task.status)) {
+        emit('activity_status', { activity_id: task.id, status: 'unknown' });
+      }
+      task = { run: msg.run_id, id: `claude-task:${msg.task_id}:${msg.run_id ?? ''}` };
+      tasks.set(msg.task_id, task);
+    }
+    if (msg.ambient || msg.skip_transcript || msg.task_type === 'local_bash') task.hidden = true;
+    if (task.hidden) return;
+    const patch = msg.patch ?? {};
+    const starting = msg.subtype === 'task_started';
+    const finished = msg.subtype === 'task_notification';
+    const status = taskStatus[finished ? msg.status : patch.status] ?? (starting && !task.status ? 'running' : undefined);
+    const label = text(patch.description ?? msg.description) ?? (starting && msg.task_type === 'local_agent' ? 'Subagent' : undefined);
+    const detail = taskDetail(msg) || text(patch.error);
+    const background = patch.is_backgrounded ?? msg.is_backgrounded;
+    if (terminal(task.status) && !finished && !terminal(status)) return;
+    if (!status && !label && !detail && background === undefined) return;
+    task.status = status ?? task.status ?? 'running';
+    emit('activity_status', {
+      activity_id: task.id, label, status, background,
+      ...(detail && { detail }),
+    });
+  }
+
+  return {
+    update,
+    close() {
+      for (const task of tasks.values()) {
+        if (!task.hidden && active(task.status)) {
+          emit('activity_status', { activity_id: task.id, status: 'unknown' });
+        }
+      }
+    },
+  };
+}
+
+const resultReason = {
+  error_max_turns: 'Claude reached the turn limit.',
+  error_max_budget_usd: 'Claude reached the budget limit.',
+  error_max_structured_output_retries: 'Claude could not produce the requested structured response.',
+};
+const assistantReason = {
+  authentication_failed: 'Claude could not authenticate.',
+  billing_error: 'Claude reported a billing error.',
+  rate_limit: 'Claude reported a rate limit.',
+  overloaded: 'Claude is overloaded.',
+  server_error: 'Claude reported a server error.',
+  max_output_tokens: 'Claude reached the output token limit.',
+  model_not_found: 'The requested Claude model is unavailable.',
+  invalid_request: 'Claude rejected the request.',
+};
+
+export function claudeFailure(result, assistantError) {
+  const startupReason = result.startup_failure_reason;
+  if (typeof startupReason === 'string' && /^[a-z_]{1,80}$/.test(startupReason)) {
+    return `Claude could not start: ${startupReason.replaceAll('_', ' ')}.`;
+  }
+  return resultReason[result.subtype] ?? assistantReason[assistantError] ?? 'Claude could not complete this turn.';
+}

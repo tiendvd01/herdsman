@@ -14,6 +14,7 @@ type ToolItem = Extract<Item, { kind: 'tool' }>;
 const ICON: Record<string, typeof Wrench> = {
   Bash: SquareTerminal,
   Edit: Pencil,
+  'Turn diff': Pencil,
   MultiEdit: Pencil,
   Write: Pencil,
   Read: FileText,
@@ -32,6 +33,8 @@ export function toolSummary(tool: string, input: Record<string, unknown>, pathLa
   switch (tool) {
     case 'Bash':
       return s('command');
+    case 'Turn diff':
+      return '';
     case 'Read':
     case 'Edit':
     case 'MultiEdit':
@@ -47,6 +50,8 @@ export function toolSummary(tool: string, input: Record<string, unknown>, pathLa
     case 'Task':
     case 'Agent':
       return s('description') || s('prompt');
+    case 'ExitPlanMode':
+      return 'Plan review';
     default:
       return (Object.values(input).find((v) => typeof v === 'string') as string) ?? '';
   }
@@ -56,37 +61,44 @@ const SHELL_LABELS = {
   running: 'Running',
   success: 'Succeeded',
   failed: 'Failed',
+  declined: 'Denied',
   interrupted: 'Interrupted',
   unknown: 'Status unknown',
 };
 
-export function ToolCard({ item, disconnected = false, action, openFile, sessionId }: {
+export function ToolCard({ item, disconnected = false, action, openFile, sessionId, hideOutput = false }: {
   item: ToolItem;
   disconnected?: boolean;
   action?: ReactNode;
   openFile?: OpenFile;
   sessionId?: string;
+  hideOutput?: boolean;
 }) {
   const pathLabel = usePathLabel();
   const diff = useMemo(() => toolDiff(item.tool, item.input), [item.tool, item.input]);
-  const [open, setOpen] = useState(!!diff);
+  const [open, setOpen] = useState(!!diff && item.tool !== 'Turn diff');
   const Icon = ICON[item.tool] ?? Wrench;
   const shell = item.shell;
   const shellStatus = disconnected && shell?.status === 'running' ? 'unknown' : shell?.status;
   const permission = shell?.permission;
-  const label = shellStatus ? SHELL_LABELS[shellStatus]
+  const endedStatus = shellStatus && shellStatus !== 'running' && shellStatus !== 'unknown';
+  const label = endedStatus
+    ? (shellStatus === 'failed' && shell?.exit_code != null ? `Exited (${shell.exit_code})` : SHELL_LABELS[shellStatus])
     : permission === 'waiting' ? 'Awaiting approval'
     : permission === 'denied' ? 'Denied'
     : permission === 'cancelled' ? 'Cancelled'
-    : item.result ? (item.result.is_error ? 'Failed' : 'Succeeded')
+    : shellStatus ? SHELL_LABELS[shellStatus]
+    : item.result ? (item.result.status ?? (item.result.is_error ? 'Failed' : 'Succeeded'))
     : disconnected ? 'Status unknown' : 'Pending';
-  const pending = shell ? shellStatus === 'running' : !item.result;
+  const pending = shell ? shellStatus === 'running' && !permission : !item.result && !disconnected;
   const error = shellStatus ? shellStatus === 'failed' : item.result?.is_error;
-  const finalOutput = shell && !shell.background && !pending ? item.result?.content : undefined;
-  const liveOutput = shell?.output && !finalOutput?.includes(shell.output.trimEnd()) ? shell.output : undefined;
+  const finalOutput = shell && !shell.background && shellStatus !== 'running'
+    ? (item.result?.content || (item.previewOutput ? shell.output : undefined)) : undefined;
+  const liveOutput = item.previewOutput && finalOutput ? undefined
+    : shell?.output && !finalOutput?.includes(shell.output.trimEnd()) ? shell.output : undefined;
   const ended = !!finalOutput || (!pending && !!item.result) ||
     shellStatus === 'success' || shellStatus === 'failed' || shellStatus === 'interrupted';
-  const emptyOutput = permission === 'denied' || permission === 'cancelled' ? 'Command did not run.'
+  const emptyOutput = label === 'Denied' || label === 'Cancelled' ? 'Command did not run.'
     : ended ? '(no output)'
     : shellStatus === 'unknown' ? 'No output recorded.' : 'Waiting for output…';
   const summary = toolSummary(item.tool, item.input, pathLabel);
@@ -98,6 +110,8 @@ export function ToolCard({ item, disconnected = false, action, openFile, session
     ? () => openFile(path)
     : undefined;
   const output = item.result?.content ?? '';
+  const preview = !open && !hideOutput && item.previewOutput
+    ? ((finalOutput ?? shell?.output)?.split('\n', 3).join('\n').trimEnd() ?? '') : '';
   const resultText = output.length > 8000 ? output.slice(0, 8000) + (item.tool === 'Bash' ? '\n… (output truncated)' : '\n…') : output || '(no output)';
   const linkedOutput = (text: string) => sessionId && openFile
     ? <ToolOutputLinks text={text} tool={item.tool} sessionId={sessionId} open={openFile} />
@@ -145,13 +159,17 @@ export function ToolCard({ item, disconnected = false, action, openFile, session
             className={cn('size-1.5 shrink-0 rounded-full', pending ? 'bg-st-working hs-pulse' : error ? 'bg-st-error' : shell && label !== 'Succeeded' ? 'bg-muted-foreground' : 'bg-st-done')}
             role={shell ? undefined : "img"}
             aria-hidden={shell ? true : undefined}
-            aria-label={shell ? undefined : pending ? 'running' : error ? 'error' : 'done'}
+            aria-label={shell ? undefined : item.result?.status ?? (pending ? 'running' : error ? 'error' : disconnected && !item.result ? 'Status unknown' : 'done')}
           />
-          {shell ? <span className="shrink-0 text-xs text-muted-foreground">{label}</span> : null}
+          {shell || item.result?.status ? <span className="shrink-0 text-xs text-muted-foreground">{label}</span> : null}
           <ChevronDown className={cn('size-3.5 shrink-0 text-muted-foreground transition-transform duration-150', open && 'rotate-180')} />
         </button>
         {action}
       </div>
+      {preview ? (
+        <pre className="m-0 line-clamp-3 whitespace-pre-wrap break-all px-3 pb-2 font-mono text-xs text-muted-foreground">{preview}</pre>
+      ) : null}
+      {item.progress && (!item.result || open) ? <p className="break-words px-3 pb-2 text-xs text-muted-foreground">{item.progress}</p> : null}
       {open ? (
         <div className="border-t border-border">
           {diff ? (
@@ -179,10 +197,19 @@ export function ToolCard({ item, disconnected = false, action, openFile, session
               {command || JSON.stringify(item.input, null, 2)}
             </pre>
           )}
-          {shell ? (
+          {item.previewOutput && (typeof item.input.cwd === 'string' || shell?.duration_ms != null || shell?.exit_code != null) ? (
+            <div className="flex flex-wrap gap-x-3 break-all px-3 py-2 font-mono text-xs text-muted-foreground">
+              {typeof item.input.cwd === 'string' ? <span>{pathLabel(item.input.cwd)}</span> : null}
+              {shell?.exit_code != null ? <span>Exit code {shell.exit_code}</span> : null}
+              {shell?.duration_ms != null ? <span>{shell.duration_ms} ms</span> : null}
+            </div>
+          ) : null}
+          {hideOutput ? null : shell ? (
             <div className="border-t border-border">
               {shell.unavailable && !finalOutput ? <p className="px-3 pt-2 text-xs text-muted-foreground">Live output unavailable.</p> : null}
-              {liveOutput && shell.truncated ? <p className="px-3 pt-2 text-xs text-muted-foreground">Earlier output omitted.</p> : null}
+              {shell.truncated && (liveOutput || (item.previewOutput && finalOutput)) ? (
+                <p className="px-3 pt-2 text-xs text-muted-foreground">{item.previewOutput ? 'Additional output omitted.' : 'Earlier output omitted.'}</p>
+              ) : null}
               {liveOutput ? <pre tabIndex={0} aria-label="Live shell output" className="m-0 max-h-64 overflow-auto whitespace-pre-wrap break-words px-3 py-2 font-mono text-content-code">{liveOutput}</pre> : null}
               {finalOutput || !liveOutput ? (
                 <pre
@@ -194,7 +221,7 @@ export function ToolCard({ item, disconnected = false, action, openFile, session
                 </pre>
               ) : null}
             </div>
-          ) : item.result ? (
+          ) : item.result && (!diff || item.result.content) ? (
             <pre
               className={cn(
                 'm-0 max-h-64 overflow-auto border-t border-border px-3 py-2 font-mono text-content-code whitespace-pre-wrap',
