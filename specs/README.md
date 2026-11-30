@@ -47,6 +47,7 @@ Khi chạy script tạo feature trực tiếp, truyền `--module <module>` vào
 - [097 · Theo dõi hoạt động Claude trong hội thoại](conversation/097-claude-session-activity/spec.md)
 - [098 · Tin nhắn gần nhất ở đầu hội thoại](conversation/098-sticky-latest-message/spec.md)
 - [099 · Bộ đếm thời gian chạy và nút Stop](conversation/099-turn-timer-stop/spec.md)
+- [101 · Hàng chờ tin nhắn trong hội thoại](conversation/101-queue-chat-messages/spec.md)
 
 ## Lịch sử, tìm session và Command Palette
 
@@ -80,6 +81,7 @@ Khi chạy script tạo feature trực tiếp, truyền `--module <module>` vào
 - [085 · Đồng bộ bố cục Pull Requests](files-git/085-align-pull-request-layout/spec.md)
 
 - [086 · Mở chi tiết PR từ thông báo](files-git/086-open-notification-pr/spec.md)
+- [104 · Hiển thị cây file của worktree](files-git/104-show-worktree-file-tree/spec.md)
 
 ## Giao diện, khả năng tiếp cận và phím tắt
 
@@ -91,6 +93,8 @@ Khi chạy script tạo feature trực tiếp, truyền `--module <module>` vào
 - [061 · Theme Git-Ignored Text](appearance-shortcuts/061-theme-git-ignored-text/spec.md)
 - [065 · Sidebar danh sách project cho Pull Requests và Skills](appearance-shortcuts/065-add-project-sidebar/spec.md)
 - [080 · Rút gọn đường dẫn thư mục cá nhân](appearance-shortcuts/080-shorten-home-paths/spec.md)
+- [102 · Áp dụng Glasscn trên toàn Herdsman](appearance-shortcuts/102-adopt-glasscn/spec.md)
+- [103 · Độ trong suốt và độ mờ cửa sổ](appearance-shortcuts/103-window-transparency-blur/spec.md)
 
 ## Terminal và cửa sổ output
 

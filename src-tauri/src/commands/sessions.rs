@@ -164,6 +164,33 @@ pub async fn session_prompt(
     Ok(tracked)
 }
 
+#[derive(Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum PromptQueueAction {
+    Enqueue { message_id: String, text: String, images: Vec<ImageInput> },
+    Cancel { message_id: String },
+    Resume,
+}
+
+#[tauri::command]
+pub async fn session_prompt_queue(st: St<'_>, id: String, action: PromptQueueAction) -> AppResult<()> {
+    let command = match action {
+        PromptQueueAction::Enqueue { message_id, text, images } => {
+            let session = store::session_get(&st.db.lock(), &id)?;
+            let images: Vec<Value> = images.into_iter()
+                .map(|image| json!({"media_type": image.media_type, "data_b64": image.data_b64}))
+                .collect();
+            json!({
+                "cmd": "queue_prompt", "id": message_id, "text": text,
+                "images": images, "reasoning_effort": session.reasoning_effort,
+            })
+        }
+        PromptQueueAction::Cancel { message_id } => json!({"cmd": "cancel_queued_prompt", "id": message_id}),
+        PromptQueueAction::Resume => json!({"cmd": "resume_prompt_queue"}),
+    };
+    agent::command(&st, &id, command).await.map(|_| ())
+}
+
 #[tauri::command]
 pub async fn session_image(st: St<'_>, id: String, attachment_id: String) -> AppResult<String> {
     read_session_image(&st, &id, &attachment_id).await
@@ -268,20 +295,7 @@ pub async fn account_usage(st: St<'_>, provider: String) -> AppResult<Value> {
     if !matches!(provider.as_str(), "claude" | "codex") {
         return Err(AppError::new("bad_engine", provider));
     }
-    let mut sessions = store::session_all(&st.db.lock())?;
-    sessions.retain(|s| s.engine == provider && s.hc_terminal.is_some());
-    sessions.sort_unstable_by_key(|s| std::cmp::Reverse(s.updated_at));
-    for session in sessions {
-        if !st.sock_path(&session.id).exists() {
-            continue;
-        }
-        match agent::command_if_running(&st, &session.id, json!({"cmd": "account_usage"})).await {
-            Ok(response) => return Ok(response.get("usage").cloned().unwrap_or(Value::Null)),
-            Err(error) if error.code == "timeout" => return Err(error),
-            Err(_) => continue,
-        }
-    }
-    Ok(Value::Null)
+    agent::account_usage(&st, &provider).await
 }
 
 /// specs/005 FR-004/FR-007: đổi model; chỉ ghi DB sau khi agent ack.

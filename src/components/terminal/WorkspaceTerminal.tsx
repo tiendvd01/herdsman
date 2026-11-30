@@ -1,10 +1,12 @@
 import { useEffect, useRef, useState } from 'react';
-import { Terminal } from '@xterm/xterm';
+import { Terminal, type ITheme } from '@xterm/xterm';
 import { FitAddon } from '@xterm/addon-fit';
 import '@xterm/xterm/css/xterm.css';
 import { api, errMsg } from '@/lib/api';
 import { fontOption, fontStack, isFontAvailable } from '@/lib/fonts';
+import { useThemeColors } from '@/lib/theme';
 import { CODE_FONT_SIZE } from '@/lib/uiZoom';
+import { withAlpha } from '@/theme/color';
 import { useUiStore } from '@/stores/useUiStore';
 import { Button } from '@/components/ui/button';
 
@@ -17,6 +19,7 @@ export default function WorkspaceTerminal({ workspaceId, address, live }: {
 }) {
   const container = useRef<HTMLDivElement>(null);
   const renderer = useRef<{ terminal: Terminal; fit: FitAddon }>();
+  const theme = useThemeColors();
   const codeFont = useUiStore((s) => s.codeFont);
   const codeFontSize = useUiStore((s) => s.codeFontSize);
   const contentStep = useUiStore((s) => s.contentStep);
@@ -38,17 +41,13 @@ export default function WorkspaceTerminal({ workspaceId, address, live }: {
     let disposed = false;
     const id = crypto.randomUUID();
     const encoder = new TextEncoder();
-    const theme = () => {
-      const style = getComputedStyle(element);
-      return { background: style.backgroundColor, foreground: style.color, cursor: style.color };
-    };
     const style = getComputedStyle(element);
     const terminal = new Terminal({
       fontFamily: style.fontFamily,
       fontSize: Number.parseFloat(style.fontSize),
       scrollback: 1000,
       cursorBlink: true,
-      theme: theme(),
+      macOptionClickForcesSelection: true,
     });
     const fit = new FitAddon();
     try {
@@ -78,8 +77,6 @@ export default function WorkspaceTerminal({ workspaceId, address, live }: {
     });
     const observer = new ResizeObserver(() => fit.fit());
     observer.observe(element);
-    const themeObserver = new MutationObserver(() => { terminal.options.theme = theme(); });
-    themeObserver.observe(document.documentElement, { attributes: true });
 
     const onOutput = (buffer: ArrayBuffer) => {
       if (disposed) return;
@@ -103,7 +100,6 @@ export default function WorkspaceTerminal({ workspaceId, address, live }: {
       disposed = true;
       renderer.current = undefined;
       observer.disconnect();
-      themeObserver.disconnect();
       input.dispose();
       binary.dispose();
       resize.dispose();
@@ -111,6 +107,40 @@ export default function WorkspaceTerminal({ workspaceId, address, live }: {
       void attachment.then(() => api.workspaceTerminalDetach(id)).catch(() => {});
     };
   }, [workspaceId, address, attempt]);
+
+  useEffect(() => {
+    const view = renderer.current;
+    if (!view) return;
+    const { colors, ansi } = theme;
+    const [
+      black, red, green, yellow, blue, magenta, cyan, white,
+      brightBlack, brightRed, brightGreen, brightYellow, brightBlue, brightMagenta, brightCyan, brightWhite,
+    ] = ansi ?? [];
+    const terminalTheme: ITheme = {
+      background: colors.background,
+      foreground: colors.foreground,
+      cursor: colors.foreground,
+      cursorAccent: colors.background,
+      selectionBackground: withAlpha(colors.foreground, 0.15),
+      black: black ?? colors.background,
+      red: red ?? colors.error,
+      green: green ?? colors.done,
+      yellow: yellow ?? colors.blocked,
+      blue: blue ?? colors.working,
+      magenta: magenta ?? colors.git_graph_purple,
+      cyan: cyan ?? colors.git_graph_blue,
+      white: white ?? colors.foreground,
+      brightBlack: brightBlack ?? colors.muted_foreground,
+      brightRed: brightRed ?? colors.git_graph_red,
+      brightGreen: brightGreen ?? colors.git_graph_green,
+      brightYellow: brightYellow ?? colors.git_graph_orange,
+      brightBlue: brightBlue ?? colors.git_graph_blue,
+      brightMagenta: brightMagenta ?? colors.git_graph_purple,
+      brightCyan: brightCyan ?? colors.working,
+      brightWhite: brightWhite ?? colors.foreground,
+    };
+    view.terminal.options.theme = terminalTheme;
+  }, [theme, workspaceId, address, attempt]);
 
   useEffect(() => {
     if (!localFamily || typeof FontFace === 'undefined' || isFontAvailable(localFamily)) return;
@@ -144,10 +174,10 @@ export default function WorkspaceTerminal({ workspaceId, address, live }: {
   }, [fontFamily, fontSize]);
 
   return (
-    <div className="relative flex min-h-0 flex-1 flex-col bg-background text-foreground">
+    <div className="relative flex min-h-0 flex-1 flex-col bg-background window-pane text-foreground">
       <div className="flex min-h-0 flex-1 flex-col p-2">
         <div ref={container} aria-label="Terminal" style={{ fontFamily, fontSize }}
-          className="min-h-0 flex-1 overflow-hidden bg-background font-mono" />
+          className="min-h-0 flex-1 overflow-hidden bg-background window-pane font-mono" />
       </div>
       {!live || error ? (
         <div role="status" className="flex shrink-0 items-center gap-2 border-t border-border px-3 py-2 text-sm">

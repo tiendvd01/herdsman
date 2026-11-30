@@ -42,10 +42,10 @@ afterEach(() => {
 
 function renderFiles(home?: string) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } });
-  const panel = (current = project) => (
+  const panel = (current = project, workspaceId?: string) => (
     <QueryClientProvider client={client}>
       <HomeDirectory.Provider value={home}>
-        <TooltipProvider><FileTree key={current.id} project={current} /></TooltipProvider>
+        <TooltipProvider><FileTree key={workspaceId ?? current.id} project={current} workspaceId={workspaceId} /></TooltipProvider>
       </HomeDirectory.Provider>
     </QueryClientProvider>
   );
@@ -55,6 +55,7 @@ function renderFiles(home?: string) {
       view.rerender(null);
       view.rerender(panel());
     },
+    switchWorkspace: (workspaceId?: string) => view.rerender(panel(project, workspaceId)),
     switchProject: () => view.rerender(panel({ ...project, id: 'other' })),
     input: screen.getByRole<HTMLInputElement>('textbox', { name: 'Search files' }),
   };
@@ -185,4 +186,55 @@ it('expands a home-relative path to a hidden directory before searching and open
   await waitFor(() => expect(api.absoluteFileRead).toHaveBeenCalledWith(path));
   expect(api.absoluteFilesSearch).toHaveBeenCalledWith(path);
   expect(api.projectFilesSearch).not.toHaveBeenCalled();
+});
+
+it('switches worktree trees and searches without leaking late results and saves to the opened checkout', async () => {
+  let finishSearch!: (files: ProjectFileEntry[]) => void;
+  vi.mocked(api.projectFiles).mockImplementation(async (_, path, workspaceId) => {
+    if (workspaceId === 'missing') throw new Error('Worktree folder is unavailable.');
+    if (path === 'src') return [file('src/shared.txt')];
+    return [{ path: 'src', name: 'src', directory: true }, file(`${workspaceId ?? 'project'}.txt`)];
+  });
+  vi.mocked(api.projectFilesChanged).mockImplementation(async (_, workspaceId) => workspaceId === 'one'
+    ? [{ path: 'src/shared.txt', status: 'M' }]
+    : []);
+  vi.mocked(api.projectFilesSearch).mockImplementation(async (_, _query, workspaceId) => workspaceId === 'one'
+    ? new Promise((resolve) => { finishSearch = resolve; })
+    : [file('src/shared.txt')]);
+  vi.mocked(api.projectFileRead).mockImplementation(async (_, _path, workspaceId) => ({
+    text: workspaceId ?? 'project',
+    writable: true,
+  }));
+
+  const { switchWorkspace } = renderFiles();
+  await screen.findByRole('treeitem', { name: 'project.txt' });
+  switchWorkspace('one');
+  await screen.findByRole('treeitem', { name: 'one.txt' });
+  fireEvent.click(screen.getByRole('treeitem', { name: 'src' }));
+  fireEvent.click(await screen.findByRole('treeitem', { name: /^shared.txt, Git status:/ }));
+  expect(api.projectFiles).toHaveBeenCalledWith(project.id, 'src', 'one');
+
+  const search = () => fireEvent.change(screen.getByRole('textbox', { name: 'Search files' }), {
+    target: { value: 'shared' },
+  });
+  search();
+  await waitFor(() => expect(api.projectFilesSearch).toHaveBeenCalledWith(project.id, 'shared', 'one'));
+  switchWorkspace('two');
+  await screen.findByRole('treeitem', { name: 'two.txt' });
+  expect(screen.queryByRole('treeitem', { name: 'one.txt' })).toBeNull();
+  search();
+  fireEvent.click(await screen.findByRole('treeitem', { name: 'src/shared.txt' }));
+  await act(async () => finishSearch([file('late.txt')]));
+  expect(screen.queryByRole('treeitem', { name: 'late.txt' })).toBeNull();
+
+  const store = useFileStore.getState();
+  expect(store.tabs.map(({ document }) => document?.text)).toEqual(['one', 'two']);
+  store.edit(store.tabs[0].id, 'edited');
+  await store.save(store.tabs[0].id);
+  expect(api.projectFileSave).toHaveBeenCalledWith(project.id, 'src/shared.txt', 'one', 'edited', 'one');
+
+  switchWorkspace('missing');
+  expect((await screen.findByRole('alert')).textContent).toContain('Worktree folder is unavailable.');
+  switchWorkspace();
+  await screen.findByRole('treeitem', { name: 'project.txt' });
 });

@@ -24,7 +24,7 @@ export function SelectTrigger({ className, children, ...props }: React.Component
 export function SelectContent({ className, children, ...props }: React.ComponentProps<typeof S.Content>) {
   return (
     <S.Portal>
-      <S.Content position="popper" sideOffset={6} collisionPadding={8} className={cn('z-[60] flex min-w-[min(var(--popup-anchor-width),var(--popup-width))] max-h-(--popup-height) max-w-(--popup-width) flex-col rounded-lg border border-border bg-surface p-1 shadow-overlay', className)} {...props}>
+      <S.Content position="popper" sideOffset={6} collisionPadding={8} className={cn('z-[60] flex min-w-[min(var(--popup-anchor-width),var(--popup-width))] max-h-(--popup-height) max-w-(--popup-width) flex-col rounded-lg border border-border glass-overlay p-1', className)} {...props}>
         <S.Viewport className="min-h-0">{children}</S.Viewport>
       </S.Content>
     </S.Portal>

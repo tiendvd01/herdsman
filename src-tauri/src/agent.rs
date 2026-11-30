@@ -58,6 +58,25 @@ pub async fn codex_probe(st: &AppState, cwd: &str, probe_args: &[&str]) -> AppRe
     Ok(serde_json::from_slice(&output.stdout)?)
 }
 
+pub async fn account_usage(st: &AppState, provider: &str) -> AppResult<Value> {
+    let node = st.node.as_ref().ok_or_else(|| AppError::new("node_missing", "Node.js is unavailable."))?;
+    let mut cmd = tokio::process::Command::new(node);
+    cmd.arg(st.sidecar.with_file_name("account-usage.mjs"))
+        .arg(provider)
+        .current_dir(&st.data_dir)
+        .kill_on_drop(true);
+    if provider == "codex" {
+        cmd.arg(codex_binary()?);
+    }
+    let output = tokio::time::timeout(Duration::from_secs(35), cmd.output())
+        .await
+        .map_err(|_| AppError::new("timeout", "Account usage request timed out."))??;
+    if !output.status.success() {
+        return Err(AppError::new("usage_unavailable", "Could not read account usage."));
+    }
+    Ok(serde_json::from_slice(&output.stdout)?)
+}
+
 pub async fn spawn_sidecar(st: &AppState, s: &Session, ws: &Workspace) -> AppResult<Terminal> {
     let mut warnings = Vec::new();
     if s.engine == "claude" {
@@ -163,11 +182,6 @@ async fn connect(st: &AppState, sid: &str, attempts: u32) -> AppResult<UnixStrea
 /// Gửi một lệnh tới sidecar (kết nối riêng, chờ phản hồi có cùng `req`).
 pub async fn command(st: &AppState, sid: &str, cmd: Value) -> AppResult<Value> {
     send_command(connect(st, sid, 25).await?, cmd).await
-}
-
-pub async fn command_if_running(st: &AppState, sid: &str, cmd: Value) -> AppResult<Value> {
-    store::session_get(&st.db.lock(), sid)?;
-    send_command(UnixStream::connect(st.sock_path(sid)).await?, cmd).await
 }
 
 async fn send_command(stream: UnixStream, mut cmd: Value) -> AppResult<Value> {

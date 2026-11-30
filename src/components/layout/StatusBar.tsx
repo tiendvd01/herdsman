@@ -67,7 +67,7 @@ export function StatusBar({ workspaceId, projectId, updateVersion, restarting, o
     : 'hc not installed';
 
   return (
-    <footer aria-label="App status" className="shrink-0 border-t border-border bg-surface text-xs text-muted-foreground">
+    <footer aria-label="App status" className="shrink-0 border-t border-border glass-chrome text-xs text-muted-foreground">
       <div className="flex h-8 items-center justify-between gap-3 px-3">
         <div className="flex items-center gap-2">
           <span aria-live="polite" className="inline-flex items-center gap-2">

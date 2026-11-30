@@ -22,7 +22,8 @@ interface Row extends ProjectFileEntry {
   parent: string;
 }
 
-export function FileTree({ project }: { project: Project }) {
+export function FileTree({ project, workspaceId }: { project: Project; workspaceId?: string }) {
+  const scope = workspaceId ? [workspaceId] as const : [] as const;
   const [expanded, setExpanded] = useState<string[]>([]);
   const [focused, setFocused] = useState('');
   const [searchFocused, setSearchFocused] = useState('');
@@ -43,18 +44,18 @@ export function FileTree({ project }: { project: Project }) {
     return () => window.clearTimeout(timer);
   }, [query]);
   const search = useQuery({
-    queryKey: ['projectFilesSearch', project.id, searchQuery],
+    queryKey: ['projectFilesSearch', project.id, workspaceId, searchQuery],
     queryFn: () => searchQuery.startsWith('/')
       ? api.absoluteFilesSearch(searchQuery)
-      : api.projectFilesSearch(project.id, searchQuery),
+      : api.projectFilesSearch(project.id, searchQuery, ...scope),
     enabled: searchReady,
     retry: false,
   });
   const active = useFileStore((state) => state.active[project.id]);
-  const activePath = useFileStore((state) => state.tabs.find((file) => file.id === active)?.path);
+  const activePath = useFileStore((state) => state.tabs.find((file) => file.id === active && file.workspaceId === workspaceId)?.path);
   const { data: changes } = useQuery({
-    queryKey: qk.projectFilesChanged(project.id),
-    queryFn: () => api.projectFilesChanged(project.id),
+    queryKey: [...qk.projectFilesChanged(project.id), ...scope],
+    queryFn: () => api.projectFilesChanged(project.id, ...scope),
     refetchInterval: 5000,
   });
   const statuses = useMemo(() => new Map(changes?.map(({ path, status }) => [path, status])), [changes]);
@@ -62,8 +63,8 @@ export function FileTree({ project }: { project: Project }) {
   const paths = ['', ...expanded];
   const queries = useQueries({
     queries: paths.map((path) => ({
-      queryKey: ['projectFiles', project.id, path],
-      queryFn: () => api.projectFiles(project.id, path),
+      queryKey: ['projectFiles', project.id, workspaceId, path],
+      queryFn: () => api.projectFiles(project.id, path, ...scope),
       refetchOnMount: 'always' as const,
       retry: false,
     })),
@@ -108,7 +109,8 @@ export function FileTree({ project }: { project: Project }) {
       toggle(row);
       return;
     }
-    void useFileStore.getState().open(project, tabPath(row.path), row.name);
+    const fileScope = row.path.startsWith('/') ? [] as const : scope;
+    void useFileStore.getState().open(project, tabPath(row.path), row.name, ...fileScope);
   }
 
   function onKeyDown(event: KeyboardEvent<HTMLDivElement>) {

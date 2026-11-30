@@ -7,10 +7,10 @@ import { useQuery } from '@tanstack/react-query';
 import { useFileClose } from '@/components/files/FileCloseDialog';
 import { isDirty, useFileStore } from '@/stores/useFileStore';
 import { toast } from '@/components/ui/toast';
-import { errMsg } from '@/lib/api';
+import { api, errMsg } from '@/lib/api';
 import { Sidebar } from './Sidebar';
 import { WorkspaceView } from './WorkspaceView';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, type CSSProperties } from 'react';
 import { RightPanel } from '@/components/panels/RightPanel';
 import lightIconUrl from '@/assets/herdsman_lightmode.png';
 import darkIconUrl from '@/assets/herdsman_darkmode.png';
@@ -31,6 +31,36 @@ import { useUiStore } from '@/stores/useUiStore';
 
 export function AppShell() {
   useZoomEffect();
+  const windowTransparency = useUiStore((s) => s.windowTransparency);
+  const backgroundBlur = useUiStore((s) => s.backgroundBlur);
+  const transparency = IS_MAC && isTauri() ? windowTransparency : 0;
+  const translucent = transparency > 0;
+  const blur = translucent ? backgroundBlur : 0;
+  const [reduceTransparency, setReduceTransparency] = useState(true);
+  const effectiveTransparency = reduceTransparency ? 0 : transparency;
+  const appliedBlur = useRef(false);
+
+  useEffect(() => {
+    if (!IS_MAC || !isTauri()) return;
+    let active = true;
+    const subscription = listen<boolean>('reduce-transparency-changed', ({ payload }) => {
+      if (active) setReduceTransparency(payload);
+    });
+    return () => {
+      active = false;
+      void subscription.then((unlisten) => unlisten()).catch(() => {});
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!translucent && !appliedBlur.current) return;
+    let active = true;
+    appliedBlur.current = blur > 0;
+    void api.setWindowBackgroundBlur(blur).then((reduced) => {
+      if (active) setReduceTransparency(reduced);
+    }).catch((error) => console.error('Could not apply window background blur', error));
+    return () => { active = false; };
+  }, [blur, reduceTransparency, translucent]);
   const fileClose = useFileClose();
   const installingUpdate = useRef(false);
   const [restarting, setRestarting] = useState(false);
@@ -121,7 +151,11 @@ export function AppShell() {
     };
   }, []);
   return (
-    <div className="flex h-full min-h-0 flex-col bg-background text-foreground">
+    <div
+      className="flex h-full min-h-0 flex-col app-backdrop text-foreground"
+      data-translucent-window={effectiveTransparency > 0 || undefined}
+      style={{ '--window-background-opacity': `${100 - effectiveTransparency}%` } as CSSProperties}
+    >
       <div className="relative flex min-h-0 flex-1">
         <div className={cn('pointer-events-none absolute left-0 top-0 z-10 flex h-11 items-center', IS_MAC ? TRAFFIC_LIGHTS_PAD : 'pl-2')}>
           <img src={appearance === 'dark' ? darkIconUrl : lightIconUrl} alt="Herdsman" className="size-6 rounded-sm" />
@@ -140,7 +174,7 @@ export function AppShell() {
           />
         )}
         <main tabIndex={-1} className="flex min-h-0 min-w-0 flex-1 flex-col outline-none">
-          <div data-tauri-drag-region className="h-11 shrink-0 border-b border-border bg-surface" />
+          <div data-tauri-drag-region className="h-11 shrink-0 border-b border-border glass-chrome" />
           <div hidden={!projectsVisible} className={!projectsVisible ? undefined : 'flex min-h-0 flex-1 flex-col'}>
             <WorkspaceView visible={projectsVisible} />
           </div>

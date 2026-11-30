@@ -8,6 +8,7 @@ export interface ResolvedTheme {
   name: string;
   appearance: 'light' | 'dark';
   source: 'builtin' | 'custom';
+  ansi?: string[];
   /** Every role key → stored value (`#rrggbb`, or `#rrggbbaa` for scrim). */
   colors: Record<string, string>;
 }
@@ -31,7 +32,7 @@ export function resolveTheme(t: ParsedTheme): ResolvedTheme {
     return (out[key] = role.derive(base, c));
   };
   for (const r of ROLES) c(r.key);
-  return { id: t.id, name: t.name, appearance: t.appearance, source: t.source, colors: out };
+  return { id: t.id, name: t.name, appearance: t.appearance, source: t.source, ansi: t.ansi, colors: out };
 }
 
 /** CSS custom properties for a resolved theme: `--var → css value`. */

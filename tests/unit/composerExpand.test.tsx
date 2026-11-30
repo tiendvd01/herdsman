@@ -9,6 +9,7 @@ vi.mock('@/lib/api', () => ({
   api: {
     sessionCreate: vi.fn(),
     sessionPrompt: vi.fn(async () => undefined),
+    sessionPromptQueue: vi.fn(async () => undefined),
     sessionInterrupt: vi.fn(async () => undefined),
     sessionListCommands: vi.fn(async () => ({ commands: [] })),
   },
@@ -21,6 +22,7 @@ vi.mock('@/components/composer/ModelSwitcher', () => ({ ModelSwitcher: () => nul
 vi.mock('@/components/composer/ReasoningSwitcher', () => ({ ReasoningSwitcher: () => null }));
 
 import { api } from '@/lib/api';
+import { useSessionStore } from '@/stores/useSessionStore';
 import { useUiStore } from '@/stores/useUiStore';
 import { Composer } from '@/components/composer/Composer';
 
@@ -67,6 +69,8 @@ const expandBtn = () => screen.getByRole('button', { name: 'Expand editor' });
 const collapseBtn = () => screen.getByRole('button', { name: 'Collapse editor' });
 
 beforeEach(() => {
+  useSessionStore.getState().release(session.id);
+  vi.mocked(api.sessionPromptQueue).mockClear();
   vi.mocked(api.sessionCreate).mockReset();
   useUiStore.getState().selectSession(session.workspace_id, session.id);
   vi.mocked(api.sessionPrompt).mockReset().mockResolvedValue(undefined as never);
@@ -89,6 +93,28 @@ it.each(['working', 'blocked'] as const)('replaces Send with Stop when %s and ke
   expect(screen.getByRole('button', { name: 'Send' })).toBeTruthy();
   expect(box().value).toBe('Next message');
   fireEvent.change(box(), { target: { value: '' } });
+});
+
+it('queues a follow-up without interrupting and exposes remove and resume actions', async () => {
+  const view = renderComposer('working');
+  fireEvent.change(box(), { target: { value: 'Follow up' } });
+  expect(screen.queryByRole('button', { name: /^Queue$/ })).toBeNull();
+  await act(async () => { fireEvent.keyDown(box(), { key: 'Enter' }); });
+  expect(api.sessionPromptQueue).toHaveBeenCalledWith('s1', {
+    kind: 'enqueue', message_id: expect.any(String), text: 'Follow up', images: [],
+  });
+  expect(box().value).toBe('');
+  expect(api.sessionInterrupt).not.toHaveBeenCalled();
+  const entries = [{ id: 'follow-up', text: 'Follow up', attachments: [], state: 'waiting' as const }];
+  act(() => useSessionStore.getState().applyEvents('s1', [
+    { type: 'prompt_queue', seq: 1, ts: 1, entries, reason: 'Stopped by you.' },
+  ]));
+  view.setStatus('idle');
+  expect(screen.getByText('Follow up')).toBeTruthy();
+  await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Remove queued message 1' })); });
+  await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Resume queue' })); });
+  expect(api.sessionPromptQueue).toHaveBeenCalledWith('s1', { kind: 'cancel', message_id: 'follow-up' });
+  expect(api.sessionPromptQueue).toHaveBeenCalledWith('s1', { kind: 'resume' });
 });
 
 it('allows another Stop request after the current request fails', async () => {

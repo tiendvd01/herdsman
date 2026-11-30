@@ -4,7 +4,7 @@ import path from 'node:path';
 import os from 'node:os';
 import { test } from 'node:test';
 import { Client, startSidecar, tmpDataDir } from './helpers.mjs';
-import { probeCodex } from '../src/engines/codex.mjs';
+import { probeCodex, probeCodexUsage } from '../src/engines/codex.mjs';
 import { createCodexActivity } from '../src/engines/codex-activity.mjs';
 
 test('Codex hides fast quiet hooks and shows slow hooks, warnings, and failures', ({ mock }) => {
@@ -140,13 +140,14 @@ readline.createInterface({ input: process.stdin }).on('line', (line) => {
       } } });
       notify('turn/started', { turn: { id: String(turn) } });
       notify('item/agentMessage/delta', { itemId, delta: 'Streaming reply' });
-      if (text === 'measure usage') {
+      if (text === 'measure usage' || text === 'hold usage') {
         const first = { inputTokens: 450, cachedInputTokens: 300, outputTokens: 30, totalTokens: 480 };
         const last = { inputTokens: 700, cachedInputTokens: 500, outputTokens: 100, totalTokens: 800 };
-        const prior = { inputTokens: 1200, cachedInputTokens: 900, outputTokens: 200, totalTokens: 1400 };
+        const historical = { inputTokens: 1200, cachedInputTokens: 900, outputTokens: 200, totalTokens: 1400 };
         const sum = (...calls) => Object.fromEntries(Object.keys(first).map((key) => [
           key, calls.reduce((total, call) => total + call[key], 0),
         ]));
+        const prior = text === 'hold usage' ? sum(historical, first, last) : historical;
         for (const [latest, total] of [[first, sum(prior, first)], [last, sum(prior, first, last)]]) {
           notify('thread/tokenUsage/updated', {
             turnId: String(turn), tokenUsage: { last: latest, total, modelContextWindow: 1000 },
@@ -186,7 +187,7 @@ readline.createInterface({ input: process.stdin }).on('line', (line) => {
       } else if (text === 'show permissions' || hasSkill) {
         notify('item/completed', { item: { type: 'agentMessage', id: itemId, text: JSON.stringify({ ...msg.params, reasoningEffort, serverPid: process.pid }) } });
         complete('completed');
-      } else if (text === 'interrupt') {
+      } else if (text === 'interrupt' || text === 'hold usage') {
         notify('item/started', { item: { type: 'commandExecution', id: 'interrupted', command: 'printf test', cwd, status: 'inProgress' } });
         notify('item/commandExecution/outputDelta', { itemId: 'interrupted', delta: 'Partial output' });
       } else {
@@ -382,6 +383,11 @@ test('Codex history, live turns, approval reconnect and interrupt use the existi
   t.after(() => fs.rmSync(dataDir, { recursive: true, force: true }));
   assert.deepEqual(await probeCodex(binary, os.tmpdir(), 'list'), [{ id: 'thread-from-cli', name: 'CLI conversation' }]);
 
+  const usage = await probeCodexUsage(binary, os.tmpdir());
+  assert.deepEqual(usage.limits, {
+    five_hour: { pct: 41, resets_at: new Date(1900000000 * 1000).toISOString() },
+    seven_day: { pct: 6, resets_at: null },
+  });
   const dir = path.join(dataDir, 'sessions', 's1');
   fs.mkdirSync(dir, { recursive: true });
   fs.writeFileSync(path.join(dir, 'meta.json'), JSON.stringify({ engine_session_id: 'thread-from-cli' }));
@@ -401,17 +407,7 @@ test('Codex history, live turns, approval reconnect and interrupt use the existi
     assert.ok(client.events.some((e) => e.type === 'activity_text' && e.activity_id === 'old-reasoning' && e.sections[0] === 'Earlier reasoning'));
     assert.ok(client.events.some((e) => e.type === 'shell_update' && e.tool_use_id === 'old-command' && e.exit_code === 0));
 
-    const usage = await client.waitFor((e) => e.type === 'usage_snapshot' && e.provider === 'codex');
-    assert.deepEqual(usage.limits, {
-      five_hour: { pct: 41, resets_at: new Date(1900000000 * 1000).toISOString() },
-      seven_day: { pct: 6, resets_at: null },
-    });
     client.send({ cmd: 'prompt', text: 'approve command' });
-    const updated = await client.waitFor((e) => e.type === 'usage_snapshot' && e.limits?.five_hour?.pct === 43);
-    assert.equal(updated.context_pct, undefined);
-    client.send({ cmd: 'account_usage', req: 42 });
-    const refreshed = await client.waitFor((e) => e.type === 'account_usage' && e.req === 42);
-    assert.equal(refreshed.usage.limits.seven_day.pct, 7);
     await client.waitFor((e) => e.type === 'delta' && e.text === 'Streaming reply');
     const request = await client.waitFor((e) => e.type === 'permission_request');
     assert.equal(request.input.command, 'printf test');
@@ -457,6 +453,9 @@ test('Codex history, live turns, approval reconnect and interrupt use the existi
     client.send({ cmd: 'prompt', text: 'measure usage' });
     const snapshot = await client.waitFor((e) => e.type === 'usage_snapshot' && e.context_pct === 80);
     const measured = await client.waitFor((e) => e.type === 'turn_end' && e.seq > snapshot.seq);
+    assert.deepEqual(client.events.filter((e) => e.type === 'turn_usage').map((e) => [e.seq, e.output_tokens]), [
+      [null, 30], [null, 130],
+    ]);
     assert.deepEqual(measured.usage, {
       input_tokens: 1150, cache_read_input_tokens: 800, output_tokens: 130,
     });
@@ -468,6 +467,15 @@ test('Codex history, live turns, approval reconnect and interrupt use the existi
       && e.context_pct === null && e.limits === null);
     const compactTurn = await client.waitFor((e) => e.type === 'turn_end' && e.seq > compacted.seq && !e.is_error);
     assert.ok(Number.isInteger(compactTurn.duration_ms) && compactTurn.duration_ms >= 0);
+
+    client.close();
+    client = await attach();
+    assert.equal(client.events.some((e) => e.type === 'turn_usage'), false);
+    client.send({ cmd: 'prompt', text: 'hold usage' });
+    await client.waitFor((e) => e.type === 'turn_usage' && e.output_tokens === 130);
+    client.close();
+    client = await attach();
+    assert.deepEqual(client.events.filter((e) => e.type === 'turn_usage').map((e) => [e.seq, e.output_tokens]), [[null, 130]]);
   } finally {
     client?.close();
     await first.stop();
@@ -634,4 +642,45 @@ test('Codex applies the selected effort, resets to workspace defaults, and rejec
   const unsupported = await submit('high', 'should not start');
   assert.equal(unsupported.status, 'rejected');
   assert.match(unsupported.message, /does not support/);
+});
+
+test('Codex queue waits for approval, preserves attachments and pauses on rejection', async (t) => {
+  const dataDir = fs.realpathSync(tmpDataDir());
+  t.after(() => fs.rmSync(dataDir, { recursive: true, force: true }));
+  const binary = path.join(dataDir, 'codex-fixture');
+  fs.writeFileSync(binary, '#!/bin/sh\nexec "' + process.execPath + '" "' + binary + '.mjs" "$@"\n', { mode: 0o700 });
+  fs.writeFileSync(binary + '.mjs', fixture);
+  const sidecar = await startSidecar({ dataDir, codexBinary: binary, engine: 'codex' });
+  const client = await Client.connect(sidecar.sock);
+  try {
+    await client.hello();
+    await client.subscribe(0);
+    client.send({ cmd: 'prompt', text: 'approve command' });
+    const permission = await client.waitFor((e) => e.type === 'permission_request');
+    const rejected = '00000000-0000-4000-8000-000000000101';
+    const next = '00000000-0000-4000-8000-000000000102';
+    client.send({ cmd: 'queue_prompt', id: rejected, text: 'reject effort', reasoning_effort: 'high', req: 101 });
+    client.send({
+      cmd: 'queue_prompt', id: next, text: 'show permissions', reasoning_effort: 'high', req: 102,
+      images: [{ media_type: 'image/png', data_b64: 'YWJj' }],
+    });
+    assert.equal((await client.waitFor((e) => e.req === 102)).type, 'ack');
+    assert.equal(client.events.filter((e) => e.type === 'user_message').length, 1);
+    client.send({ cmd: 'permission_response', id: permission.id, decision: 'allow' });
+    const paused = await client.waitFor((e) => e.type === 'prompt_queue' && e.reason && e.entries[0]?.id === rejected);
+    assert.equal(paused.entries[0].state, 'waiting');
+    assert.equal(client.events.filter((e) => e.type === 'user_message').length, 1);
+    client.send({ cmd: 'cancel_queued_prompt', id: rejected, req: 103 });
+    assert.equal((await client.waitFor((e) => e.req === 103)).type, 'ack');
+    client.send({ cmd: 'resume_prompt_queue', req: 104 });
+    assert.equal((await client.waitFor((e) => e.req === 104)).type, 'ack');
+    const user = await client.waitFor((e) => e.type === 'user_message' && e.submission_id === next);
+    const reply = await client.waitFor((e) => e.type === 'assistant_message' && e.seq > user.seq);
+    const params = JSON.parse(reply.blocks[0].text);
+    assert.equal(params.effort, 'high');
+    assert.equal(params.input[1].url, 'data:image/png;base64,YWJj');
+  } finally {
+    client.close();
+    await sidecar.stop();
+  }
 });

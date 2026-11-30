@@ -10,7 +10,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent } from 'react';
 import { Bot, ChevronDown, ChevronRight, FolderTree, GitBranch, History, Maximize2, Minimize2, RefreshCw, ScrollText } from 'lucide-react';
 import { api, errMsg } from '@/lib/api';
-import { qk, useProjects, useSessions } from '@/lib/queries';
+import { qk, useProjects, useSessions, useWorkspaces } from '@/lib/queries';
 import type { AgentNode, ChangedFile, SessionStatus } from '@/lib/types';
 import { cn } from '@/lib/utils';
 import { useUiStore, type RightTab } from '@/stores/useUiStore';
@@ -45,10 +45,13 @@ export function RightPanel() {
   const workspaceId = useUiStore((s) => s.workspaceId);
   const { data: projects = [] } = useProjects();
   const project = projects.find((item) => item.id === projectId);
+  const workspaces = useWorkspaces(open && tab === 'project-files' && workspaceId ? projectId : null, true);
+  const workspace = workspaces.data?.find((item) => item.id === workspaceId);
+  const worktreeId = workspace?.dir_kind === 'worktree' ? workspace.id : undefined;
   const sessionId = useUiStore((s) => (s.workspaceId ? s.sessionByWorkspace[s.workspaceId] : undefined));
   if (!open || width === 0) return null;
   return (
-    <aside style={{ width }} className="relative flex h-full shrink-0 flex-col bg-background after:pointer-events-none after:absolute after:top-11 after:bottom-0 after:left-0 after:border-l after:border-border" aria-label="Side panel">
+    <aside style={{ width }} className="relative flex h-full shrink-0 flex-col glass-chrome after:pointer-events-none after:absolute after:top-11 after:bottom-0 after:left-0 after:border-l after:border-border" aria-label="Side panel">
       <ResizeHandle
         side="right"
         label="Resize side panel"
@@ -58,10 +61,10 @@ export function RightPanel() {
         onChange={(px) => useUiStore.getState().setRightWidth(px)}
         onReset={() => useUiStore.getState().setRightWidth(RIGHT.def)}
       />
-      <div data-tauri-drag-region className="h-11 shrink-0 border-b border-border bg-surface" />
+      <div data-tauri-drag-region className="h-11 shrink-0 border-b border-border" />
       <Tabs value={tab} onValueChange={(value) => useUiStore.getState().setRightTab(value as RightTab)}
         activationMode="manual" className="flex min-h-0 flex-1 flex-col">
-        <div className="flex h-11 shrink-0 items-center justify-between gap-2 border-b border-border bg-surface px-3">
+        <div className="flex h-11 shrink-0 items-center justify-between gap-2 border-b border-border px-3">
           <TabsList aria-label="Side panel content" className="h-auto gap-1">
             {TABS.map(({ id, label, Icon }) => (
               <Tooltip key={id} content={label}>
@@ -99,7 +102,19 @@ export function RightPanel() {
                     </h2>
                   </div>
                   <div className="flex min-h-0 flex-1 flex-col px-2 py-2">
-                    <FileTree key={project.id} project={project} />
+                    {workspaceId && !workspace ? (
+                      workspaces.isPending ? (
+                        <p role="status" className="flex items-center gap-2 px-3 py-2 text-xs text-muted-foreground">
+                          <Spinner label="Loading" />Loading files…
+                        </p>
+                      ) : (
+                        <Alert variant="destructive">
+                          <AlertDescription>{workspaces.error ? errMsg(workspaces.error) : 'The workspace folder is unavailable.'}</AlertDescription>
+                        </Alert>
+                      )
+                    ) : (
+                      <FileTree key={worktreeId ?? project.id} project={project} workspaceId={worktreeId} />
+                    )}
                   </div>
                 </>
               ) : (

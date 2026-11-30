@@ -2,15 +2,20 @@
 // Bỏ qua khi HERDSMAN_SKIP_SMOKE=1 (CI không có tài khoản Claude).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
 import { Client, startSidecar, tmpDataDir } from './helpers.mjs';
 
-test('Claude Agent SDK trả lời một lượt', { skip: process.env.HERDSMAN_SKIP_SMOKE === '1', timeout: 120000 }, async () => {
+test('Claude Agent SDK trả lời từng lượt và gửi tiếp tin đang chờ', { skip: process.env.HERDSMAN_SKIP_SMOKE === '1', timeout: 120000 }, async () => {
   const sc = await startSidecar({ dataDir: tmpDataDir(), engine: 'claude' });
   try {
     const c = await Client.connect(sc.sock);
     await c.hello();
     await c.subscribe(0);
     c.send({ cmd: 'claude_prompt_with_effort', reasoning_effort: 'low', text: 'Chỉ trả lời đúng một chữ: OK' });
+    await c.waitFor((e) => e.type === 'user_message');
+    const queued = randomUUID();
+    c.send({ cmd: 'queue_prompt', id: queued, text: 'Chỉ trả lời chữ SECOND', reasoning_effort: 'low', req: 101 });
+    assert.equal((await c.waitFor((e) => e.req === 101)).type, 'ack');
     const end = await c.waitFor((e) => e.type === 'turn_end' || e.type === 'error', 110000);
     assert.equal(end.type, 'turn_end', JSON.stringify(c.events.filter((e) => e.type === 'error')));
     const status = await c.waitFor((e) => e.type === 'status' && e.seq > end.seq, 10000);
@@ -21,6 +26,10 @@ test('Claude Agent SDK trả lời một lượt', { skip: process.env.HERDSMAN_
     assert.match(msg.blocks.map((b) => b.text).join(''), /OK/i);
     assert.ok(c.events.some((e) => e.type === 'engine_session' && e.engine_session_id), 'có id session engine');
     assert.ok(c.events.some((e) => e.type === 'delta'), 'có stream delta');
+    const followUp = await c.waitFor((e) => e.type === 'user_message' && e.submission_id === queued, 15000);
+    assert.ok(followUp.seq > end.seq);
+    const secondEnd = await c.waitFor((e) => e.type === 'turn_end' && e.seq > followUp.seq, 30000);
+    assert.equal(secondEnd.is_error, false);
     c.close();
   } finally {
     await sc.stop();

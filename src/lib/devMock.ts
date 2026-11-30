@@ -41,7 +41,7 @@ const EVENTS = [
   t(6, { type: 'tool_use', tool_use_id: 'u2', tool: 'Edit', input: { file_path: 'README.md', old_string: '## Sign-in\nTokens are stored in localStorage.', new_string: '## Sign-in\nTokens are stored in an httpOnly cookie.\nAutomatic refresh and PKCE.' } }),
   t(7, { type: 'permission_request', id: 'perm_7', tool: 'Edit', input: { file_path: 'README.md', old_string: '## Sign-in\nTokens are stored in localStorage.', new_string: '## Sign-in\nTokens are stored in an httpOnly cookie.\nAutomatic refresh and PKCE.' }, cwd: WS[0].work_dir }),
   t(8, { type: 'status', state: 'blocked', kind: 'permission' }),
-  t(9, { type: 'usage_snapshot', context_pct: 42.3, limits: { five_hour: { pct: 83, resets_at: new Date(now + 2 * 3600e3 + 600e3).toISOString() }, seven_day: { pct: 12, resets_at: new Date(now + 3 * 86400e3).toISOString() } } }),
+  t(9, { type: 'usage_snapshot', context_pct: 42.3, limits: null }),
 ];
 
 const MODELS = [
@@ -70,6 +70,8 @@ export function installDevMock() {
     (cmd, args) => {
       const a = (args ?? {}) as Record<string, string>;
       switch (cmd) {
+        case 'account_usage':
+          return a.provider === 'claude' ? { ts: Date.now(), limits: { five_hour: { pct: 83, resets_at: new Date(now + 2 * 3600e3 + 600e3).toISOString() }, seven_day: { pct: 12, resets_at: new Date(now + 3 * 86400e3).toISOString() } } } : null;
         case 'font_families':
           return ['Andale Mono', 'Arial', 'Avenir Next', 'Courier New', 'DejaVu Sans Mono', 'Georgia', 'Helvetica Neue', 'Inter', 'JetBrains Mono', 'Menlo', 'Monaco', 'SF Mono', 'SF Pro', 'Times New Roman', 'Verdana'];
         case 'theme_files':
@@ -209,7 +211,7 @@ export function installDevMock() {
           return query ? SAMPLE_FILES.filter(({ directory, path }) => !directory && path.toLowerCase().includes(query)) : [];
         }
         case 'project_file_read':
-          return { text: fileContents.get(JSON.stringify([a.projectId, a.path])) ?? sampleFile(a.path), writable: true };
+          return { text: fileContents.get(JSON.stringify(a.workspaceId ? [a.projectId, a.path, a.workspaceId] : [a.projectId, a.path])) ?? sampleFile(a.path), writable: true };
         case 'session_file_exists':
         case 'session_file_read': {
           const session = SESSIONS.find(({ id }) => id === a.sessionId);
@@ -252,7 +254,7 @@ export function installDevMock() {
         case 'codex_threads':
           return [];
         case 'project_file_save': {
-          const key = JSON.stringify([a.projectId, a.path]);
+          const key = JSON.stringify(a.workspaceId ? [a.projectId, a.path, a.workspaceId] : [a.projectId, a.path]);
           if ((fileContents.get(key) ?? sampleFile(a.path)) !== a.baseline) {
             throw new Error('This file changed on disk.');
           }
@@ -260,7 +262,7 @@ export function installDevMock() {
           return null;
         }
         case 'project_files_changed':
-          return a.projectId === P.id
+          return a.projectId === P.id && !a.workspaceId
             ? [{ status: 'M', path: 'README.md' }, { status: '??', path: 'src/workspace.ts' }]
             : [];
         case 'git_history':

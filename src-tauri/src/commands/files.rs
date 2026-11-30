@@ -11,6 +11,17 @@ pub struct ChangedFile {
     path: String,
 }
 
+fn file_root(db: &rusqlite::Connection, project_id: &str, workspace_id: Option<&str>) -> AppResult<String> {
+    let Some(workspace_id) = workspace_id else {
+        return Ok(store::project_get(db, project_id)?.path);
+    };
+    let workspace = store::workspace_get(db, workspace_id)?;
+    if workspace.project_id != project_id || workspace.worktree_removed {
+        return Err(AppError::new("workspace_unavailable", "The workspace folder is unavailable."));
+    }
+    Ok(workspace.work_dir)
+}
+
 #[tauri::command]
 pub async fn files_changed(st: St<'_>, workspace_id: String) -> AppResult<Vec<ChangedFile>> {
     let ws = store::workspace_get(&st.db.lock(), &workspace_id)?;
@@ -40,9 +51,9 @@ pub async fn git_commit_file_diff(st: St<'_>, workspace_id: String, commit: Stri
 }
 
 #[tauri::command]
-pub async fn project_files_changed(st: St<'_>, project_id: String) -> AppResult<Vec<ChangedFile>> {
-    let project = store::project_get(&st.db.lock(), &project_id)?;
-    Ok(git::project_changed_files(Path::new(&project.path)).await?.into_iter()
+pub async fn project_files_changed(st: St<'_>, project_id: String, workspace_id: Option<String>) -> AppResult<Vec<ChangedFile>> {
+    let root = file_root(&st.db.lock(), &project_id, workspace_id.as_deref())?;
+    Ok(git::project_changed_files(Path::new(&root)).await?.into_iter()
         .map(|(status, path)| ChangedFile { status, path }).collect())
 }
 
@@ -53,9 +64,9 @@ pub async fn file_diff(st: St<'_>, workspace_id: String, path: String) -> AppRes
 }
 
 #[tauri::command]
-pub async fn project_files_list(st: St<'_>, project_id: String, path: String) -> AppResult<Vec<crate::project_files::Entry>> {
-    let project = store::project_get(&st.db.lock(), &project_id)?;
-    tokio::task::spawn_blocking(move || crate::project_files::list(Path::new(&project.path), &path))
+pub async fn project_files_list(st: St<'_>, project_id: String, workspace_id: Option<String>, path: String) -> AppResult<Vec<crate::project_files::Entry>> {
+    let root = file_root(&st.db.lock(), &project_id, workspace_id.as_deref())?;
+    tokio::task::spawn_blocking(move || crate::project_files::list(Path::new(&root), &path))
         .await.map_err(|error| AppError::new("file_task", error.to_string()))?
 }
 
@@ -63,18 +74,19 @@ pub async fn project_files_list(st: St<'_>, project_id: String, path: String) ->
 pub async fn project_files_search(
     st: St<'_>,
     project_id: String,
+    workspace_id: Option<String>,
     query: String,
 ) -> AppResult<Vec<crate::project_files::Entry>> {
-    let project = store::project_get(&st.db.lock(), &project_id)?;
-    tokio::task::spawn_blocking(move || crate::project_files::search(Path::new(&project.path), &query))
+    let root = file_root(&st.db.lock(), &project_id, workspace_id.as_deref())?;
+    tokio::task::spawn_blocking(move || crate::project_files::search(Path::new(&root), &query))
         .await
         .map_err(|error| AppError::new("file_task", error.to_string()))?
 }
 
 #[tauri::command]
-pub async fn project_file_read(st: St<'_>, project_id: String, path: String) -> AppResult<crate::project_files::Document> {
-    let project = store::project_get(&st.db.lock(), &project_id)?;
-    tokio::task::spawn_blocking(move || crate::project_files::read(Path::new(&project.path), &path))
+pub async fn project_file_read(st: St<'_>, project_id: String, workspace_id: Option<String>, path: String) -> AppResult<crate::project_files::Document> {
+    let root = file_root(&st.db.lock(), &project_id, workspace_id.as_deref())?;
+    tokio::task::spawn_blocking(move || crate::project_files::read(Path::new(&root), &path))
         .await.map_err(|error| AppError::new("file_task", error.to_string()))?
 }
 
@@ -83,17 +95,10 @@ pub async fn editor_lsp_open(
     st: St<'_>, lsp: State<'_, crate::editor_lsp::EditorLsp>, session: String,
     project_id: String, workspace_id: Option<String>, path: String, text: String,
 ) -> AppResult<()> {
-    let root = {
-        let db = st.db.lock();
-        if Path::new(&path).is_absolute() {
-            let workspace = workspace_id.as_deref().map(|id| store::workspace_get(&db, id)).transpose()?
-                .filter(|workspace| workspace.project_id == project_id)
-                .ok_or_else(|| AppError::new("editor_lsp", "Type hover is unavailable outside this workspace."))?;
-            workspace.work_dir
-        } else {
-            store::project_get(&db, &project_id)?.path
-        }
-    };
+    if Path::new(&path).is_absolute() && workspace_id.is_none() {
+        return Err(AppError::new("editor_lsp", "Type hover is unavailable outside this workspace."));
+    }
+    let root = file_root(&st.db.lock(), &project_id, workspace_id.as_deref())?;
     let (root, file) = tokio::task::spawn_blocking(move || -> AppResult<_> {
         let root = Path::new(&root).canonicalize()?;
         let file = if Path::new(&path).is_absolute() {
@@ -195,9 +200,9 @@ pub async fn absolute_file_read(path: String) -> AppResult<crate::project_files:
 }
 
 #[tauri::command]
-pub async fn project_file_save(st: St<'_>, project_id: String, path: String, baseline: String, text: String) -> AppResult<()> {
-    let project = store::project_get(&st.db.lock(), &project_id)?;
-    tokio::task::spawn_blocking(move || crate::project_files::save(Path::new(&project.path), &path, &baseline, &text))
+pub async fn project_file_save(st: St<'_>, project_id: String, workspace_id: Option<String>, path: String, baseline: String, text: String) -> AppResult<()> {
+    let root = file_root(&st.db.lock(), &project_id, workspace_id.as_deref())?;
+    tokio::task::spawn_blocking(move || crate::project_files::save(Path::new(&root), &path, &baseline, &text))
         .await.map_err(|error| AppError::new("file_task", error.to_string()))?
 }
 
@@ -206,6 +211,7 @@ pub async fn project_markdown_download(
     window: tauri::WebviewWindow,
     st: St<'_>,
     project_id: String,
+    workspace_id: Option<String>,
     path: String,
     text: String,
 ) -> AppResult<()> {
@@ -214,8 +220,8 @@ pub async fn project_markdown_download(
     let source = if Path::new(&path).is_absolute() {
         Path::new(&path).to_path_buf()
     } else {
-        let project = store::project_get(&st.db.lock(), &project_id)?;
-        Path::new(&project.path).join(&path)
+        let root = file_root(&st.db.lock(), &project_id, workspace_id.as_deref())?;
+        Path::new(&root).join(&path)
     };
     let name = source
         .file_name()
@@ -245,4 +251,49 @@ pub async fn project_markdown_download(
     })
     .await
     .map_err(|error| AppError::new("file_task", error.to_string()))?
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn worktree_file_operations_keep_the_project_copy_untouched() {
+        let db = store::open_memory().unwrap();
+        let folders = tempfile::tempdir().unwrap();
+        let checkout = |name: &str| {
+            let folder = folders.path().join(name);
+            std::fs::create_dir(&folder).unwrap();
+            std::fs::write(folder.join("shared.txt"), name).unwrap();
+            std::fs::write(folder.join(format!("{name}.txt")), name).unwrap();
+            folder
+        };
+        let main = checkout("main");
+        let worktree = checkout("worktree");
+        let other = checkout("other");
+        let project = store::project_add(&db, "Project", main.to_str().unwrap()).unwrap();
+        let other_project = store::project_add(&db, "Other", other.to_str().unwrap()).unwrap();
+        store::workspace_insert(
+            &db, "feature", &project.id, None, "worktree", worktree.to_str().unwrap(), None, None,
+        ).unwrap();
+
+        assert_eq!(Path::new(&file_root(&db, &project.id, None).unwrap()), main);
+        assert!(file_root(&db, &other_project.id, Some("feature")).is_err());
+        let root = file_root(&db, &project.id, Some("feature")).unwrap();
+        let root = Path::new(&root);
+        let entries = crate::project_files::list(root, "").unwrap();
+        let entries = serde_json::to_value(entries).unwrap();
+        let entries = entries.as_array().unwrap();
+        assert!(entries.iter().any(|entry| entry["path"] == "worktree.txt"));
+        assert!(!entries.iter().any(|entry| entry["path"] == "main.txt"));
+        let document = crate::project_files::read(root, "shared.txt").unwrap();
+        assert!(document.writable);
+        assert_eq!(document.text, "worktree");
+        crate::project_files::save(root, "shared.txt", &document.text, "edited").unwrap();
+        assert_eq!(std::fs::read_to_string(worktree.join("shared.txt")).unwrap(), "edited");
+        assert_eq!(std::fs::read_to_string(main.join("shared.txt")).unwrap(), "main");
+
+        store::workspace_set_archived(&db, "feature", true, Some(true)).unwrap();
+        assert!(file_root(&db, &project.id, Some("feature")).is_err());
+    }
 }

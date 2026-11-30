@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
-import { createClaudeEngine } from '../src/engines/claude.mjs';
+import { createClaudeEngine, probeClaudeUsage } from '../src/engines/claude.mjs';
 import { Client, startSidecar, tmpDataDir } from './helpers.mjs';
 
 const result = (is_error = false) => ({ type: 'result', subtype: is_error ? 'error_during_execution' : 'success', is_error });
@@ -103,32 +103,40 @@ test('Claude validates model effort levels and applies or clears the override be
   assert.deepEqual(observed, ['high', 'high', null]);
 });
 
-test('Claude delivers rate limits during a turn and reads account usage independently of context', { timeout: 3000 }, async (t) => {
-  let finishTurn;
-  const release = new Promise((resolve) => { finishTurn = resolve; });
-  t.after(finishTurn);
-  const s = fixture(t, undefined, async function* () {
-    yield { type: 'rate_limit_event', rate_limit_info: { rateLimitType: 'five_hour', utilization: 0.42 } };
-    await release;
-    yield result();
-  }, {
-    getContextUsage: () => new Promise(() => {}),
-    async usage_EXPERIMENTAL_MAY_CHANGE_DO_NOT_RELY_ON_THIS_API_YET() {
-      return { rate_limits_available: true, rate_limits: { seven_day: { utilization: 7 } } };
-    },
+test('Claude accumulates cumulative output usage once per top-level message and resets at turn end', { timeout: 3000 }, async (t) => {
+  const stream = (event, parent_tool_use_id = null) => ({ type: 'stream_event', event, parent_tool_use_id });
+  const start = (id, output_tokens) => stream({ type: 'message_start', message: { id, usage: { output_tokens } } });
+  const delta = (output_tokens, parent) => stream({ type: 'message_delta', usage: { output_tokens } }, parent);
+  const final = (id, output_tokens) => ({
+    type: 'assistant', message: { id, usage: { output_tokens }, content: [] },
   });
-  s.engine.prompt('long turn');
-  const refreshed = await s.engine.readUsage();
-  await new Promise(setImmediate);
-  assert.deepEqual(refreshed.limits, { seven_day: { pct: 7, resets_at: null } });
-  assert.deepEqual(s.events.find((e) => e.type === 'usage_snapshot'), {
-    type: 'usage_snapshot', limits: { five_hour: { pct: 42, resets_at: null } },
-  });
-  assert.equal(s.events.some((e) => e.type === 'turn_end'), false);
-  finishTurn();
+  const s = fixture(t, undefined, (_model, turn) => turn === 1
+    ? [start('one', 2), delta(10), final('one', 10), delta(100, 'subagent'), final('two', 20), result()]
+    : [start('three', 3), delta(7), result()]);
+  s.engine.prompt('first');
   await s.waitForTurns(1);
-  await new Promise(setImmediate);
-  assert.deepEqual(s.events.filter((e) => e.type === 'usage_snapshot').at(-1).limits, refreshed.limits);
+  s.engine.prompt('second');
+  await s.waitForTurns(2);
+  assert.deepEqual(s.events.filter((e) => e.type === 'turn_usage').map((e) => e.output_tokens), [2, 10, 30, 3, 7]);
+});
+
+test('Claude probes account limits without submitting or persisting a conversation', async () => {
+  let closedPrompt;
+  const snapshot = await probeClaudeUsage('/tmp', ({ prompt, options }) => {
+    assert.equal(options.persistSession, false);
+    assert.deepEqual(options.settingSources, []);
+    return {
+      async usage_EXPERIMENTAL_MAY_CHANGE_DO_NOT_RELY_ON_THIS_API_YET(options) {
+        assert.deepEqual(options, { skipBehaviors: true });
+        return { rate_limits_available: true, rate_limits: { seven_day: { utilization: 7 } } };
+      },
+      close() {
+        closedPrompt = prompt[Symbol.asyncIterator]().next();
+      },
+    };
+  });
+  assert.deepEqual(snapshot.limits, { seven_day: { pct: 7, resets_at: null } });
+  assert.deepEqual(await closedPrompt, { value: undefined, done: true });
 });
 
 test('Claude retries a rejected inherited model once, before forwarding the next prompt', { timeout: 3000 }, async (t) => {

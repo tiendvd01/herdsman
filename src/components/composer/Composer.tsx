@@ -3,7 +3,7 @@ import { TruncatedText } from '@/components/ui/truncated-text';
 import { useEffect, useRef, useState } from 'react';
 import { ArrowUp, Maximize2, Minimize2, Paperclip, Square, X } from 'lucide-react';
 import { useIsMutating, useQuery, useQueryClient } from '@tanstack/react-query';
-import { api, errCode, errMsg } from '@/lib/api';
+import { api, errCode, errMsg, type PromptQueueAction } from '@/lib/api';
 import { createWorkspaceSession } from '@/lib/actions';
 import { qk } from '@/lib/queries';
 import { COMPOSER, effectiveComposerHeight } from '@/lib/layout';
@@ -16,7 +16,7 @@ import { Button } from '@/components/ui/button';
 import { Tooltip } from '@/components/ui/tooltip';
 import { toast } from '@/components/ui/toast';
 import { ImagePreview, ImageThumbnail, type ImageSelection } from '@/components/conversation/ImagePreview';
-import { COLUMN } from '@/components/conversation/MessageList';
+import { COLUMN, HistoryImage } from '@/components/conversation/MessageList';
 import { ResizeHandle } from '@/components/layout/ResizeHandle';
 import { Badge } from '@/components/ui/badge';
 import { ModeSwitcher } from './ModeSwitcher';
@@ -81,6 +81,7 @@ interface Draft {
 }
 
 const drafts = new Map<string, Draft>();
+const queuedDrafts = new Map<string, Draft & { id: string }>();
 const submissions = new Map<string, Map<string, Draft & { warned?: boolean }>>();
 
 function removeSubmission(sessionId: string, id: string) {
@@ -127,6 +128,9 @@ export function Composer({
   const ta = useRef<HTMLTextAreaElement>(null);
   const fileRef = useRef<HTMLInputElement>(null);
   const working = status === 'working' || status === 'blocked';
+  const queue = useSessionStore((state) => state.sessions[session.id]?.promptQueue);
+  const queueOnSend = working || !!queue?.entries.length;
+  const [queueUpdating, setQueueUpdating] = useState(false);
   const outcomes = useSessionStore((state) => state.sessions[session.id]?.submissions);
   const connectionClosed = useSessionStore((state) => state.sessions[session.id]?.closed);
   const pending = submissions.get(session.id);
@@ -230,7 +234,15 @@ export function Composer({
         if (onNeedResume) await onNeedResume();
         const attachments = compact ? [] : images.map(({ media_type, data_b64 }) => ({ media_type, data_b64 }));
         let tracked = false;
-        if (session.engine === 'codex' && (body !== '/compact' || attachments.length)) {
+        const previousQueueDraft = queuedDrafts.get(session.id);
+        const queueRetry = previousQueueDraft?.text === body && previousQueueDraft.images === images
+          ? previousQueueDraft : undefined;
+        if ((queueOnSend || queueRetry) && !compact && (body !== '/compact' || attachments.length)) {
+          const id = queueRetry?.id ?? crypto.randomUUID();
+          queuedDrafts.set(session.id, { text: body, images, id });
+          await api.sessionPromptQueue(session.id, { kind: 'enqueue', message_id: id, text: body, images: attachments });
+          queuedDrafts.delete(session.id);
+        } else if (session.engine === 'codex' && (body !== '/compact' || attachments.length)) {
           submissionId = crypto.randomUUID();
           const waiting = submissions.get(session.id) ?? new Map();
           waiting.set(submissionId, { text, images });
@@ -259,6 +271,18 @@ export function Composer({
       sendInFlight.current = false;
       setSending(false);
       ta.current?.focus();
+    }
+  }
+
+  async function updateQueue(action: PromptQueueAction) {
+    setQueueUpdating(true);
+    try {
+      if (onNeedResume) await onNeedResume();
+      await api.sessionPromptQueue(session.id, action);
+    } catch (error) {
+      toast(errMsg(error), 'error');
+    } finally {
+      setQueueUpdating(false);
     }
   }
 
@@ -301,8 +325,52 @@ export function Composer({
 
   return (
     <div className={cn(COLUMN, 'flex flex-col gap-1.5 pb-6', expanded ? 'min-h-0 shrink' : 'shrink-0')}>
+      {!!queue?.entries.length && (
+        <section aria-label="Message queue" className="rounded-lg border border-border bg-surface px-3 py-2">
+          <div className="flex items-center justify-between gap-2">
+            <span role="status" className="text-xs font-medium text-content">
+              {queue.entries.length} queued{queue.reason ? ' · Paused' : ''}
+            </span>
+            {queue.reason && (
+              <Button size="sm" variant="outline"
+                disabled={working || stopping || queueUpdating || queue.entries[0]?.state !== 'waiting'}
+                onClick={() => void updateQueue({ kind: 'resume' })}>
+                Resume queue
+              </Button>
+            )}
+          </div>
+          {queue.reason && <p className="mt-1 text-xs text-muted-foreground">{queue.reason}</p>}
+          <ol className="mt-1 max-h-36 space-y-1 overflow-y-auto">
+            {queue.entries.map((entry, index) => (
+              <li key={entry.id} className="rounded border border-border px-2 py-1">
+                <div className="flex items-center gap-2">
+                  <span className="min-w-0 flex-1 truncate text-sm text-content" title={entry.text}>{entry.text}</span>
+                  {entry.state !== 'waiting' && (
+                    <span className="text-xs text-muted-foreground">
+                      {entry.state === 'dispatching' ? 'Sending…' : 'Delivery unconfirmed'}
+                    </span>
+                  )}
+                  <Button size="sm" variant="ghost" disabled={entry.state === 'dispatching' || queueUpdating}
+                    aria-label={`Remove queued message ${index + 1}`}
+                    onClick={() => void updateQueue({ kind: 'cancel', message_id: entry.id })}>
+                    <X aria-hidden="true" />
+                  </Button>
+                </div>
+                {!!entry.attachments.length && (
+                  <div className="flex flex-wrap gap-1">
+                    {entry.attachments.map((image, imageIndex) => (
+                      <HistoryImage key={image.attachment_id} sessionId={session.id} image={image}
+                        label={`Queued message ${index + 1} image ${imageIndex + 1}`} onSelect={setPreview} />
+                    ))}
+                  </div>
+                )}
+              </li>
+            ))}
+          </ol>
+        </section>
+      )}
       {slash.length ? (
-        <div className="flex max-h-72 flex-col rounded-lg border border-border bg-surface p-1 shadow-overlay">
+        <div className="flex max-h-72 flex-col rounded-lg border border-border glass-overlay p-1">
           <span className="shrink-0 px-2 py-1.5 text-xs font-medium text-muted-foreground">Commands</span>
           <div ref={slashListRef} role="listbox" aria-label="Slash commands" className="flex min-h-0 flex-col overflow-y-auto">
             {slash.map((s, i) => (
@@ -327,7 +395,7 @@ export function Composer({
           </div>
         </div>
       ) : null}
-      <div className="relative flex min-h-0 flex-col gap-1 rounded-xl border border-input bg-code p-2 shadow-recessed focus-within:ring-2 focus-within:ring-ring">
+      <div className="relative flex min-h-0 flex-col gap-1 rounded-xl border border-input glass-chrome p-2 focus-within:ring-2 focus-within:ring-ring">
         {expanded ? (
           <ResizeHandle
             orientation="horizontal"
@@ -474,8 +542,8 @@ export function Composer({
             variant={working ? 'destructive' : 'default'}
             onClick={working ? interrupt : () => void send()}
             disabled={disabled || (working ? stopping : !text.trim() || sending || draftPending || changingReasoning)}
-            aria-label={working ? 'Stop' : 'Send'}
-            title={working ? 'Stop' : 'Send'}
+            aria-label={working ? 'Stop' : queueOnSend ? 'Queue message' : 'Send'}
+            title={working ? 'Stop' : queueOnSend ? 'Queue message' : 'Send'}
           >
             {working ? <Square aria-hidden="true" fill="currentColor" /> : <ArrowUp aria-hidden="true" />}
           </Button>

@@ -2,7 +2,7 @@
 import { create } from 'zustand';
 import { immer } from 'zustand/middleware/immer';
 import { subscribeWithSelector } from 'zustand/middleware';
-import type { AccountUsageSnapshot, ActivityKind, ActivityStatus, ActivityStep, AgentEvent, ChatAttachment, LimitWindow, UsageLimits, UsageProvider, PermissionMode, SessionStatus, ShellUpdate } from '@/lib/types';
+import type { AccountUsageSnapshot, ActivityKind, ActivityStatus, ActivityStep, AgentEvent, ChatAttachment, LimitWindow, UsageLimits, UsageProvider, PromptQueue, PermissionMode, SessionStatus, ShellUpdate } from '@/lib/types';
 import { modelLabel } from '@/lib/model';
 
 export type Item =
@@ -44,9 +44,11 @@ export interface SessionView {
   mode: PermissionMode | null;
   status: SessionStatus | null;
   turnStartedAt: number | null;
+  turnOutputTokens?: number;
   lastSeq: number;
   ctxPct: number | null;
   model: string | null | undefined;
+  promptQueue?: PromptQueue;
   submissions: Record<string, { status: 'accepted' | 'rejected' | 'unknown'; message?: string }>;
   loaded: boolean;
   closed: boolean;
@@ -72,7 +74,7 @@ const empty = (): SessionView => ({
 
 interface State {
   sessions: Record<string, SessionView>;
-  /** Hạn mức 5h/tuần thuộc tài khoản: lấy snapshot mới nhất của mọi session. */
+  /** Hạn mức 5h/tuần thuộc tài khoản: lấy snapshot từ poll riêng của từng provider. */
   limits: Partial<Record<UsageProvider, Partial<Record<keyof UsageLimits, LimitWindow & { ts: number }>>>>;
   applyLimits: (provider: UsageProvider, snapshot: AccountUsageSnapshot) => void;
   applyEvents: (sid: string, events: AgentEvent[], meta?: { closed?: boolean; error?: string }) => void;
@@ -97,10 +99,17 @@ export function applyEvent(v: SessionView, ev: AgentEvent) {
   }
   const key = `${ev.seq ?? 'live'}-${ev.type}`;
   switch (ev.type) {
+    case 'prompt_queue':
+      v.promptQueue = { entries: ev.entries, reason: ev.reason };
+      for (const entry of ev.entries) {
+        v.submissions[entry.id] ??= { status: 'accepted' };
+      }
+      break;
     case 'session_started':
       v.mode = ev.permission_mode;
       if (ev.model) v.model = ev.model;
       if (ev.resumed) {
+        delete v.turnOutputTokens;
         v.turnStartedAt = null;
         for (const item of v.items) {
           if (item.kind === 'tool' && item.shell?.status === 'running') {
@@ -249,11 +258,16 @@ export function applyEvent(v: SessionView, ev: AgentEvent) {
       v.turnStartedAt = ev.state === 'working' || ev.state === 'blocked'
         ? v.turnStartedAt ?? ev.ts
         : null;
+      if (v.turnStartedAt == null) delete v.turnOutputTokens;
+      break;
+    case 'turn_usage':
+      if (v.turnStartedAt != null) v.turnOutputTokens = ev.output_tokens;
       break;
     case 'usage_snapshot':
       if (ev.context_pct !== undefined) v.ctxPct = ev.context_pct;
       break;
     case 'turn_end': {
+      delete v.turnOutputTokens;
       v.streaming = null;
       v.turnStartedAt = null;
       const ts = ev.completed_at ?? ev.ts;
@@ -301,9 +315,6 @@ export const useSessionStore = create<State>()(
           const v = (s.sessions[sid] ??= empty());
           for (const ev of events) {
             applyEvent(v, ev);
-            if (ev.type === 'usage_snapshot' && ev.limits) {
-              applyLimits(s, ev.provider ?? 'claude', { ts: ev.ts, limits: ev.limits });
-            }
           }
           v.loaded = true;
           if (meta?.closed) v.closed = true;

@@ -104,7 +104,7 @@ function ShortcutHint({ label, kbd }: { label: string; kbd: string }) {
 
 function TopBar() {
   return (
-    <header className="flex h-11 shrink-0 items-center gap-2 border-b border-border bg-surface px-4">
+    <header className="flex h-11 shrink-0 items-center gap-2 border-b border-border glass-chrome px-4">
       <SidebarToggle />
       <span className="flex-1 self-stretch" />
       <RightPanelToggle />
@@ -628,7 +628,7 @@ function WorkspacePane({ project, ws, visible }: { project: Project; ws?: Worksp
         confirmLabel={running ? 'Stop and close' : 'Close session'}
         onConfirm={() => { if (closing) void closeTab(closing); }}
       />
-      <header className="flex h-11 shrink-0 items-center gap-1 border-b border-border bg-surface px-4">
+      <header className="flex h-11 shrink-0 items-center gap-1 border-b border-border glass-chrome px-4">
         <SidebarToggle />
         <div ref={rowRef} data-workspace-tabs data-reorder-scroll onKeyDown={navigateTabs} className="flex min-w-0 items-center gap-1 overflow-x-auto overflow-y-hidden py-0.5 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden" role="tablist" aria-label={ws ? "Workspace tabs" : "Project tabs"}>
           {order.map((key) => tabNodes.get(key))}

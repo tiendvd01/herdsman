@@ -35,17 +35,13 @@ describe('UsageIndicators', () => {
 
   it('keeps only context in chat, and shows the shared limits in the status bar on focus', async () => {
     useSessionStore.getState().applyEvents('s1', [snap(Date.now(), 42.3, null)]);
-    useSessionStore.getState().applyEvents('s2', [snap(Date.now(), 55, {
+    useSessionStore.getState().applyLimits('claude', { ts: Date.now(), limits: {
       five_hour: { pct: 83, resets_at: future(2) },
       seven_day: { pct: 96, resets_at: future(72) },
-    })]);
-    useSessionStore.getState().applyEvents('codex-session', [{
-      ...snap(Date.now(), null, { five_hour: { pct: 41, resets_at: future(3) } }),
-      type: 'usage_snapshot',
-      provider: 'codex',
-      context_pct: null,
-      limits: { five_hour: { pct: 41, resets_at: future(3) } },
-    }]);
+    } });
+    useSessionStore.getState().applyLimits('codex', { ts: Date.now(), limits: {
+      five_hour: { pct: 41, resets_at: future(3) },
+    } });
     showAccount(<UsageIndicators sessionId="s1" />);
     expect(screen.getByRole('status', { name: 'Context used 42%' }).getAttribute('data-level')).toBe('normal');
     expect(screen.queryByText('83%')).toBeNull();
@@ -67,9 +63,9 @@ describe('UsageIndicators', () => {
   });
 
   it('shows account details when hovering the provider icon', async () => {
-    useSessionStore.getState().applyEvents('s1', [snap(Date.now(), null, {
+    useSessionStore.getState().applyLimits('claude', { ts: Date.now(), limits: {
       seven_day: { pct: 18, resets_at: null },
-    })]);
+    } });
     showAccount();
     fireEvent.pointerMove(screen.getByRole('img', { name: 'Claude' }), { pointerType: 'mouse' });
     expect((await screen.findByRole('tooltip')).textContent).toContain('Week18%');
@@ -80,17 +76,15 @@ describe('UsageIndicators', () => {
     expect(screen.getByRole('button', { name: 'Claude usage — 7d' })).toBeTruthy();
     expect(screen.getByRole('button', { name: 'Codex usage — 7d' })).toBeTruthy();
     for (const pct of [0, 100]) {
-      act(() => useSessionStore.getState().applyEvents('s1', [snap(Date.now() + pct, null, {
+      act(() => useSessionStore.getState().applyLimits('claude', { ts: Date.now() + pct, limits: {
         seven_day: { pct, resets_at: null },
-      })]));
+      } }));
       expect(screen.getByText(`${pct}% 7d`)).toBeTruthy();
       expect(screen.getAllByRole('button')).toHaveLength(2);
     }
-    act(() => useSessionStore.getState().applyEvents('codex-session', [{
-      ...snap(Date.now(), null, { seven_day: { pct: 27, resets_at: null } }),
-      type: 'usage_snapshot',
-      provider: 'codex',
-    }]));
+    act(() => useSessionStore.getState().applyLimits('codex', { ts: Date.now(), limits: {
+      seven_day: { pct: 27, resets_at: null },
+    } }));
     expect(screen.getByRole('button', { name: 'Codex usage 27% 7d' })).toBeTruthy();
   });
 
@@ -115,12 +109,26 @@ describe('UsageIndicators', () => {
 
   it('limits lấy snapshot mới nhất, không bị event cũ ghi đè', () => {
     const st = useSessionStore.getState();
-    st.applyEvents('s1', [snap(2000, 1, { five_hour: { pct: 50, resets_at: null } })]);
-    st.applyEvents('s2', [snap(1000, 1, { five_hour: { pct: 10, resets_at: null } })]);
+    st.applyLimits('claude', { ts: 2000, limits: { five_hour: { pct: 50, resets_at: null } } });
+    st.applyLimits('claude', { ts: 1000, limits: { five_hour: { pct: 10, resets_at: null } } });
     expect(useSessionStore.getState().limits.claude?.five_hour?.pct).toBe(50);
   });
 
-  it('refreshes account limits on open and window focus and preserves newer partial pushes', async () => {
+  it('keeps account usage when a reopened session replays a quota snapshot and accepts the next window', () => {
+    const st = useSessionStore.getState();
+    const resets_at = '2026-12-01T00:00:00Z';
+    st.applyLimits('codex', { ts: 1000, limits: { five_hour: { pct: 58, resets_at } } });
+    st.applyEvents('reopened', [{
+      ...snap(2000, null, { five_hour: { pct: 74, resets_at } }), provider: 'codex',
+    }]);
+    expect(useSessionStore.getState().limits.codex?.five_hour?.pct).toBe(58);
+    st.applyLimits('codex', { ts: 3000, limits: {
+      five_hour: { pct: 4, resets_at: '2026-12-01T05:00:00Z' },
+    } });
+    expect(useSessionStore.getState().limits.codex?.five_hour?.pct).toBe(4);
+  });
+
+  it('refreshes account limits on open and window focus and merges partial poll results', async () => {
     vi.mocked(isTauri).mockReturnValue(true);
     const now = Date.now();
     const request = vi.spyOn(api, 'accountUsage')
@@ -134,10 +142,10 @@ describe('UsageIndicators', () => {
       await act(async () => {});
       expect(request.mock.calls).toEqual([['claude'], ['codex']]);
       const state = useSessionStore.getState();
-      act(() => state.applyEvents('s1', [
-        snap(1, 40, null),
-        { type: 'usage_snapshot', seq: 2, ts: now, limits: { five_hour: { pct: 38, resets_at: null } } },
-      ]));
+      act(() => {
+        state.applyEvents('s1', [snap(1, 40, null)]);
+        state.applyLimits('claude', { ts: now, limits: { five_hour: { pct: 38, resets_at: null } } });
+      });
       client.setQueryData(['account-usage', 'claude'], null, { updatedAt: Date.now() - 6000 });
       fireEvent.focus(screen.getByRole('button', { name: 'Claude usage — 7d' }));
       expect(await screen.findByRole('button', { name: 'Claude usage 22% 7d' })).toBeTruthy();

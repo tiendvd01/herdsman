@@ -6,6 +6,14 @@ import { clampWidth, COMPOSER, LEFT, RIGHT } from '@/lib/layout';
 import { DEFAULT_FONT } from '@/lib/fonts';
 import { clampContentStep, clampZoom, CONTENT_STEP, nextZoom, normalizeCodeFontSize, ZOOM_DEFAULT } from '@/lib/uiZoom';
 
+export const WINDOW_TRANSPARENCY_MAX = 40;
+
+function normalizeAppearancePercent(value: unknown, max: number) {
+  return typeof value === 'number' && Number.isFinite(value)
+    ? Math.max(0, Math.min(max, Math.round(value)))
+    : 0;
+}
+
 export type Theme = 'system' | 'light' | 'dark';
 /** Spec 016: theme ids picked for Light and for Dark (built-in `light`/`paper`/`dark` or a custom theme file name). */
 export const isThemeId = (v: unknown): v is string => typeof v === 'string' && v.length > 0 && v.length <= 64;
@@ -45,6 +53,8 @@ interface UiState {
   uiFont: string; // Settings → Appearance, spec 010
   codeFont: string;
   codeFontSize: number | null;
+  windowTransparency: number;
+  backgroundBlur: number;
   completionNotifications: boolean;
   completionSound: boolean;
   githubAccount: string | null;
@@ -80,6 +90,8 @@ interface UiState {
   setUiFont: (id: string) => void;
   setCodeFont: (id: string) => void;
   setCodeFontSize: (size: number | null) => void;
+  setWindowTransparency: (percent: number) => void;
+  setBackgroundBlur: (percent: number) => void;
   setCompletionNotifications: (enabled: boolean) => void;
   setCompletionSound: (enabled: boolean) => void;
   setGitHubAccount: (account: string | null) => void;
@@ -127,6 +139,8 @@ export const useUiStore = create<UiState>()(
       uiFont: DEFAULT_FONT.ui,
       codeFont: DEFAULT_FONT.code,
       codeFontSize: null,
+      windowTransparency: 0,
+      backgroundBlur: 0,
       completionNotifications: true,
       completionSound: true,
       githubAccount: null,
@@ -187,6 +201,8 @@ export const useUiStore = create<UiState>()(
       setUiFont: (uiFont) => set({ uiFont }),
       setCodeFont: (codeFont) => set({ codeFont }),
       setCodeFontSize: (size) => set({ codeFontSize: normalizeCodeFontSize(size) }),
+      setWindowTransparency: (percent) => set({ windowTransparency: normalizeAppearancePercent(percent, WINDOW_TRANSPARENCY_MAX) }),
+      setBackgroundBlur: (percent) => set({ backgroundBlur: normalizeAppearancePercent(percent, 100) }),
       setCompletionNotifications: (completionNotifications) => set({ completionNotifications }),
       setCompletionSound: (completionSound) => set({ completionSound }),
       setGitHubAccount: (githubAccount) => set({ githubAccount }),
@@ -221,7 +237,10 @@ export const useUiStore = create<UiState>()(
       merge: (persisted, current) => {
         const p = (persisted ?? {}) as Partial<Omit<UiState, 'rightTab'>> & { rightTab?: RightTab | 'tasks' };
         const rightTab = p.rightTab === 'tasks' ? 'agents' : p.rightTab ?? current.rightTab;
-        return { ...current, ...p, rightTab, sidebarWidth: clampWidth(p.sidebarWidth, LEFT), rightWidth: clampWidth(p.rightWidth, RIGHT), composerHeight: clampWidth(p.composerHeight, COMPOSER), zoom: clampZoom(p.zoom), contentStep: clampContentStep(p.contentStep), codeFontSize: normalizeCodeFontSize(p.codeFontSize), lightTheme: isThemeId(p.lightTheme) ? p.lightTheme : 'light', darkTheme: isThemeId(p.darkTheme) ? p.darkTheme : 'dark', completionNotifications: p.completionNotifications !== false, completionSound: p.completionSound !== false };
+        return { ...current, ...p,
+          windowTransparency: normalizeAppearancePercent(p.windowTransparency, WINDOW_TRANSPARENCY_MAX),
+          backgroundBlur: normalizeAppearancePercent(p.backgroundBlur, 100),
+          rightTab, sidebarWidth: clampWidth(p.sidebarWidth, LEFT), rightWidth: clampWidth(p.rightWidth, RIGHT), composerHeight: clampWidth(p.composerHeight, COMPOSER), zoom: clampZoom(p.zoom), contentStep: clampContentStep(p.contentStep), codeFontSize: normalizeCodeFontSize(p.codeFontSize), lightTheme: isThemeId(p.lightTheme) ? p.lightTheme : 'light', darkTheme: isThemeId(p.darkTheme) ? p.darkTheme : 'dark', completionNotifications: p.completionNotifications !== false, completionSound: p.completionSound !== false };
       },
       partialize: (s) => ({
         projectId: s.projectId,
@@ -244,6 +263,8 @@ export const useUiStore = create<UiState>()(
         uiFont: s.uiFont,
         codeFont: s.codeFont,
         codeFontSize: s.codeFontSize,
+        windowTransparency: s.windowTransparency,
+        backgroundBlur: s.backgroundBlur,
         completionNotifications: s.completionNotifications,
         completionSound: s.completionSound,
         githubAccount: s.githubAccount,

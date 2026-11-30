@@ -8,6 +8,7 @@ export interface FileTab {
   id: string;
   openedId?: string;
   projectId: string;
+  workspaceId?: string;
   path: string;
   name: string;
   document?: ProjectFileDocument;
@@ -35,7 +36,7 @@ interface FileState {
   openDiff: (projectId: string, workspaceId: string, path: string, commit?: DiffTab['commit']) => void;
   closeDiff: (id: string) => void;
   active: Record<string, string | undefined>;
-  open: (project: Project, path: string, name: string) => Promise<void>;
+  open: (project: Project, path: string, name: string, workspaceId?: string) => Promise<void>;
   openSessionFile: (sessionId: string, path: string, isCurrent: () => boolean, position?: FilePosition, allowExternal?: boolean) => Promise<void>;
   activate: (projectId: string, id?: string) => void;
   edit: (id: string, draft: string) => void;
@@ -71,19 +72,20 @@ export const useFileStore = create<FileState>((set, get) => {
     }),
     active: {},
     activate: (projectId, id) => set((state) => ({ active: { ...state.active, [projectId]: id } })),
-    open: async (project, path, name) => {
+    open: async (project, path, name, workspaceId) => {
       const projectId = project.id;
-      const id = JSON.stringify([projectId, path]);
+      const scope = workspaceId ? [workspaceId] as const : [] as const;
+      const id = JSON.stringify([projectId, path, ...scope]);
       const existing = get().tabs.find((file) => file.id === id);
       get().activate(projectId, id);
       if (existing) return;
-      const tab = { id, openedId: crypto.randomUUID(), projectId, path, name };
+      const tab = { id, openedId: crypto.randomUUID(), projectId, workspaceId, path, name };
       set((state) => ({ tabs: [...state.tabs, tab] }));
       const settle = (patch: Partial<FileTab>) => update(id, (file) => file === tab ? { ...file, ...patch } : file);
       try {
         const document = path.startsWith('/')
           ? await api.absoluteFileRead(path)
-          : await api.projectFileRead(projectId, path);
+          : await api.projectFileRead(projectId, path, ...scope);
         settle({ document, draft: document.text });
       } catch (error) {
         settle({ loadError: errMsg(error) });
@@ -116,7 +118,8 @@ export const useFileStore = create<FileState>((set, get) => {
       const { draft, document } = file;
       update(id, (item) => ({ ...item, saving: true }));
       try {
-        await api.projectFileSave(file.projectId, file.path, document.text, draft);
+        const scope = file.workspaceId ? [file.workspaceId] as const : [] as const;
+        await api.projectFileSave(file.projectId, file.path, document.text, draft, ...scope);
         update(id, (item) => ({ ...item, document: { ...document, text: draft } }));
       } finally {
         update(id, (item) => ({ ...item, saving: false }));

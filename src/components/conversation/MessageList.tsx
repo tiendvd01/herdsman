@@ -351,7 +351,7 @@ function ItemView({ item, sessionId, onSelect, openFile }: {
       const seconds = item.durationMs == null ? null : Math.round(item.durationMs / 1000);
       const finished = new Date(item.ts);
       return (
-        <div className="flex items-baseline gap-2 pt-6 font-mono text-sm text-muted-foreground">
+        <div className="flex items-baseline gap-2 pt-6 font-sans text-sm text-muted-foreground">
           <span aria-hidden="true">✻</span>
           <span>
             {seconds != null && `Worked for ${formatElapsed(seconds)} · `}
@@ -381,7 +381,7 @@ function formatElapsed(seconds: number) {
   return `${minutes ? `${minutes}m ` : ''}${seconds % 60}s`;
 }
 
-function ElapsedTime({ startedAt }: { startedAt: number }) {
+function WorkingDetails({ startedAt, outputTokens }: { startedAt: number; outputTokens?: number }) {
   const [now, setNow] = useState(Date.now);
   useEffect(() => {
     let timeout: number;
@@ -395,7 +395,8 @@ function ElapsedTime({ startedAt }: { startedAt: number }) {
     return () => window.clearTimeout(timeout);
   }, [startedAt]);
   const seconds = Math.max(0, Math.floor((now - startedAt) / 1000));
-  return ` (${formatElapsed(seconds)})`;
+  const tokens = outputTokens == null ? '' : ` · ↓ ${outputTokens.toLocaleString()} tokens`;
+  return ` (${formatElapsed(seconds)}${tokens})`;
 }
 
 function StreamRow({ sessionId, show, working, agentName, openFile }: {
@@ -407,6 +408,7 @@ function StreamRow({ sessionId, show, working, agentName, openFile }: {
 }) {
   const text = useSessionStore((s) => s.sessions[sessionId]?.streaming?.text);
   const startedAt = useSessionStore((s) => s.sessions[sessionId]?.turnStartedAt);
+  const outputTokens = useSessionStore((s) => s.sessions[sessionId]?.turnOutputTokens);
   const lastKind = useSessionStore((s) => {
     const items = s.sessions[sessionId]?.items;
     return items?.[items.length - 1]?.kind;
@@ -423,9 +425,9 @@ function StreamRow({ sessionId, show, working, agentName, openFile }: {
           </>
         )}
         {working && (
-          <div className="flex items-center gap-2 font-mono text-sm tabular-nums text-muted-foreground">
+          <div className="flex items-center gap-2 font-sans text-sm tabular-nums text-muted-foreground">
             <span aria-hidden="true" className="size-1.5 shrink-0 rounded-full bg-current" />
-            <span>Working{startedAt != null && <ElapsedTime key={`${sessionId}:${startedAt}`} startedAt={startedAt} />}</span>
+            <span>Working{startedAt != null && <WorkingDetails key={`${sessionId}:${startedAt}`} startedAt={startedAt} outputTokens={outputTokens} />}</span>
           </div>
         )}
       </div>

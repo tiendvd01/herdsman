@@ -170,6 +170,15 @@ const ctx = {
   },
   onTurnState(state, kind) {
     if (pending.size === 0) setStatus(state, kind);
+    if (state === 'error') pauseQueue('The agent encountered an error.');
+    if (state === 'idle') {
+      if (interruptRequested || kind !== 'turn_complete') {
+        pauseQueue(interruptRequested ? 'Stopped by you.' : 'The previous turn did not complete.');
+      } else {
+        queueMicrotask(drainQueue);
+      }
+      interruptRequested = false;
+    }
   },
 };
 const recordedEvents = args.engine === 'codex' || (args.engine === 'claude' && resumeId) ? log.readFrom(0) : [];
@@ -191,7 +200,7 @@ const engine = args.engine === 'codex'
       recordedClaudeTodos: recordedEvents.findLast((event) => event.type === 'activity_text' && event.activity_id === 'claude-todos')?.checklist_items,
     });
 
-function submitPrompt(text, images = [], source = 'app', reasoning) {
+function storePromptImages(images) {
   const stored = [];
   const discardImages = () => {
     for (const file of stored) {
@@ -218,18 +227,34 @@ function submitPrompt(text, images = [], source = 'app', reasoning) {
     discardImages();
     throw Object.assign(new Error('Could not save the message and its images'), { code: 'message_storage' });
   }
+  return { attachments, discardImages };
+}
+
+function submitPrompt(text, images = [], source = 'app', reasoning, queued) {
+  const { attachments, discardImages } = queued
+    ? { attachments: queued.attachments, discardImages: () => {} }
+    : storePromptImages(images);
   if (reasoning) {
     const { id, effort } = reasoning;
     if (!pending.size) setStatus('working');
     engine.prompt(text, images, {
       id, effort, model: currentModel,
-      accept: () => emit('user_message', { text, images: attachments, source, submission_id: id }),
+      ...(queued && { canStart: () => !promptQueue.reason }),
+      accept: () => {
+        emit('user_message', { text, images: attachments, source, submission_id: id });
+        if (queued) settleQueued(queued);
+      },
       reject: (message) => {
         discardImages();
+        if (queued) settleQueued(queued, 'waiting', message);
         emit('prompt_submission', { submission_id: id, status: 'rejected', message });
       },
       unknown: (canStillStart) => {
         if (!canStillStart) discardImages();
+        if (queued) {
+          settleQueued(queued, 'uncertain', 'Check whether Codex received this message.');
+          if (!canStillStart && status === 'working') setStatus('error');
+        }
         emit('prompt_submission', {
           submission_id: id, status: 'unknown',
           message: 'Could not confirm whether Codex started this turn. Check the conversation before retrying.',
@@ -238,9 +263,106 @@ function submitPrompt(text, images = [], source = 'app', reasoning) {
     });
     return;
   }
-  emit('user_message', { text, images: attachments, source });
+  if (!queued) emit('user_message', { text, images: attachments, source });
   setStatus('working');
-  engine.prompt(text, images);
+  engine.prompt(text, images, queued ? { id: queued.id } : undefined);
+  if (queued) {
+    emit('user_message', { text, images: attachments, source, submission_id: queued.id });
+    settleQueued(queued);
+  }
+}
+
+const queueFile = path.join(sessionDir, 'prompt-queue.json');
+let promptQueue = fs.existsSync(queueFile)
+  ? JSON.parse(fs.readFileSync(queueFile, 'utf8'))
+  : { entries: [], seen: [], reason: null };
+let dispatchingPrompt = false;
+let interruptRequested = false;
+let preparingClaude = false;
+
+function saveQueue(next) {
+  fs.writeFileSync(queueFile + '.tmp', JSON.stringify(next), { mode: 0o600 });
+  fs.renameSync(queueFile + '.tmp', queueFile);
+  promptQueue = next;
+  emit('prompt_queue', {
+    reason: next.reason,
+    entries: next.entries.map(({ id, text, attachments, state }) => ({ id, text, attachments, state })),
+  });
+}
+
+function pauseQueue(reason) {
+  if (promptQueue.entries.length && !promptQueue.reason) saveQueue({ ...promptQueue, reason });
+}
+
+function settleQueued(entry, state, reason) {
+  const entries = state
+    ? promptQueue.entries.map((item) => item.id === entry.id ? { ...item, state } : item)
+    : promptQueue.entries.filter((item) => item.id !== entry.id);
+  saveQueue({ ...promptQueue, entries, reason: entries.length ? reason ?? promptQueue.reason : null });
+}
+
+function shouldQueuePrompt() {
+  return promptQueue.entries.length > 0 || preparingClaude || status === 'working' || status === 'blocked';
+}
+
+function enqueuePrompt({ id, text, images = [], reasoning_effort: effort, source = 'app' }) {
+  if (typeof id !== 'string' || !/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(id)
+    || typeof text !== 'string' || !text.trim() || !Array.isArray(images)
+    || images.some((image) => !image || !/^image\/[a-z0-9][a-z0-9.+-]*$/i.test(image.media_type)
+      || typeof image.data_b64 !== 'string' || !image.data_b64)
+    || (effort != null && (typeof effort !== 'string' || !effort.trim()))
+    || (args.engine === 'claude' && effort != null && !['low', 'medium', 'high', 'xhigh', 'max'].includes(effort))) {
+    throw Object.assign(new Error('Invalid queued message.'), { code: 'invalid_prompt' });
+  }
+  if (text.trim() === '/compact' && !images.length) {
+    throw Object.assign(new Error('Wait for the message queue to finish before compacting.'), { code: 'agent_busy' });
+  }
+  if (promptQueue.seen.includes(id)) return;
+  const { attachments, discardImages } = storePromptImages(images);
+  const entry = { id, text, attachments, effort, source, state: 'waiting' };
+  try {
+    saveQueue({
+      entries: [...promptQueue.entries, entry],
+      seen: [...promptQueue.seen, id],
+      reason: promptQueue.reason ?? (interruptRequested ? 'Stopped by you.'
+        : status === 'error' ? 'The agent encountered an error.' : null),
+    });
+  } catch (error) {
+    if (!promptQueue.seen.includes(id)) discardImages();
+    throw error;
+  }
+  void drainQueue();
+}
+
+async function drainQueue() {
+  const entry = promptQueue.entries[0];
+  if (shuttingDown || dispatchingPrompt || preparingClaude || status !== 'idle' || pending.size || promptQueue.reason || entry?.state !== 'waiting') return;
+  dispatchingPrompt = true;
+  let handedOff = false;
+  try {
+    saveQueue({ ...promptQueue, entries: [{ ...entry, state: 'dispatching' }, ...promptQueue.entries.slice(1)] });
+    const images = entry.attachments.map(({ media_type, attachment_id }) => ({
+      media_type, data_b64: fs.readFileSync(path.join(sessionDir, 'images', attachment_id), 'utf8'),
+    }));
+    if (args.engine === 'claude') await engine.setReasoningEffort(entry.effort ?? null);
+    if (shuttingDown || promptQueue.reason) {
+      settleQueued(entry, 'waiting');
+      return;
+    }
+    handedOff = true;
+    submitPrompt(entry.text, images, entry.source, args.engine === 'codex' ? entry : undefined, entry);
+  } catch (error) {
+    settleQueued(entry, handedOff ? 'uncertain' : 'waiting', error.message || 'Could not send the queued message.');
+    if (handedOff && status === 'working') setStatus('idle');
+  } finally {
+    dispatchingPrompt = false;
+  }
+}
+
+async function interrupt() {
+  interruptRequested = status === 'working' || status === 'blocked' || dispatchingPrompt;
+  pauseQueue('Stopped by you.');
+  await engine.interrupt();
 }
 
 let shuttingDown = false;
@@ -259,6 +381,31 @@ let claudePrompts = Promise.resolve();
 
 async function onCommand(cmd) {
   switch (cmd.cmd) {
+    case 'queue_prompt':
+      enqueuePrompt(cmd);
+      return;
+    case 'cancel_queued_prompt': {
+      const entry = promptQueue.entries.find(({ id }) => id === cmd.id);
+      if (!entry) throw Object.assign(new Error('This message has already been sent or removed.'), { code: 'queue_changed' });
+      if (entry.state === 'dispatching') throw Object.assign(new Error('This message is being sent.'), { code: 'queue_changed' });
+      settleQueued(entry);
+      if (entry.state === 'waiting') {
+        for (const { attachment_id } of entry.attachments) {
+          try { fs.unlinkSync(path.join(sessionDir, 'images', attachment_id)); } catch {}
+        }
+      }
+      return;
+    }
+    case 'resume_prompt_queue':
+      if (!['idle', 'error'].includes(status) || pending.size || dispatchingPrompt
+        || promptQueue.entries[0]?.state !== 'waiting') {
+        throw Object.assign(new Error('Wait for the session to be ready and resolve any unconfirmed message first.'), { code: 'agent_busy' });
+      }
+      saveQueue({ ...promptQueue, reason: null });
+      interruptRequested = false;
+      setStatus('idle');
+      void drainQueue();
+      return;
     case 'claude_prompt_with_effort': {
       if (args.engine !== 'claude') throw Object.assign(new Error('This prompt command requires Claude.'), { code: 'unsupported' });
       if (!cmd.text?.trim()) throw Object.assign(new Error('empty prompt'), { code: 'empty_prompt' });
@@ -267,8 +414,17 @@ async function onCommand(cmd) {
         throw Object.assign(new Error('Invalid reasoning level'), { code: 'invalid_reasoning_effort' });
       }
       const prompt = claudePrompts.then(async () => {
-        await engine.setReasoningEffort(effort);
-        submitPrompt(cmd.text, cmd.images || []);
+        if (shouldQueuePrompt()) {
+          return enqueuePrompt({ ...cmd, id: randomUUID() });
+        }
+        preparingClaude = true;
+        try {
+          await engine.setReasoningEffort(effort);
+          submitPrompt(cmd.text, cmd.images || []);
+        } finally {
+          preparingClaude = false;
+          queueMicrotask(drainQueue);
+        }
       });
       claudePrompts = prompt.catch(() => {});
       return await prompt;
@@ -282,14 +438,16 @@ async function onCommand(cmd) {
       if (cmd.reasoning_effort != null && (typeof cmd.reasoning_effort !== 'string' || !cmd.reasoning_effort.trim())) {
         throw Object.assign(new Error('Invalid reasoning level'), { code: 'invalid_reasoning_effort' });
       }
+      if (shouldQueuePrompt()) return enqueuePrompt({ ...cmd, id: cmd.submission_id });
       submitPrompt(cmd.text, cmd.images || [], 'app', { id: cmd.submission_id, effort: cmd.reasoning_effort });
       return;
     case 'prompt':
+      if (shouldQueuePrompt()) return enqueuePrompt({ ...cmd, id: randomUUID() });
       if (!cmd.text?.trim()) throw Object.assign(new Error('empty prompt'), { code: 'empty_prompt' });
       submitPrompt(cmd.text, cmd.images || []);
       return;
     case 'interrupt':
-      await engine.interrupt();
+      await interrupt();
       return;
     case 'permission_response': {
       const resolve = pending.get(cmd.id);
@@ -332,8 +490,6 @@ async function onCommand(cmd) {
       if (typeof engine.listCommands !== 'function') throw Object.assign(new Error('This engine has no slash commands'), { code: 'unsupported' });
       return { type: 'commands', commands: await engine.listCommands() };
     }
-    case 'account_usage':
-      return { type: 'account_usage', usage: await engine.readUsage?.() ?? null };
     case 'set_model': {
       const model = typeof cmd.model === 'string' ? cmd.model.trim() : '';
       if (!model) throw Object.assign(new Error('model must be a non-empty string'), { code: 'bad_model' });
@@ -372,10 +528,18 @@ if (mcpWarning) emit('project_skills_warning', { message: mcpWarning });
 if (mcpDeniedWarning) emit('project_skills_warning', { message: mcpDeniedWarning });
 emit('session_started', { hc_terminal: process.env.HC_TERMINAL_ID, engine: args.engine, model: ctx.model ?? null, cwd: args.cwd, permission_mode: mode, resumed: !!resumeId });
 reportStatus('idle');
+if (promptQueue.entries.length) {
+  const accepted = new Set(log.readFrom(0).filter((event) => event.type === 'user_message').map((event) => event.submission_id));
+  const entries = promptQueue.entries.filter(({ id }) => !accepted.has(id)).map((entry) =>
+    entry.state === 'dispatching' ? { ...entry, state: 'uncertain' } : entry);
+  saveQueue({ ...promptQueue, entries, reason: entries.length ? 'Session restarted.' : null });
+}
 
 listenStdin({
-  onSubmit: (text) => submitPrompt(text, [], 'hc_send'),
-  onInterrupt: () => engine.interrupt(),
+  onSubmit: (text) => shouldQueuePrompt()
+    ? enqueuePrompt({ id: randomUUID(), text, source: 'hc_send' })
+    : submitPrompt(text, [], 'hc_send'),
+  onInterrupt: interrupt,
 });
 
 for (const sig of ['SIGTERM', 'SIGHUP', 'SIGINT']) process.on(sig, () => shutdown(0));

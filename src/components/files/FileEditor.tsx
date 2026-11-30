@@ -38,6 +38,7 @@ export function FileEditor({ file, workspaceId }: { file: FileTab; workspaceId?:
   };
   const ready = !!file.document;
   const writable = !!file.document?.writable;
+  const hoverWorkspaceId = file.path.startsWith('/') ? workspaceId : file.workspaceId;
   const canPreview = ready && /\.(md|markdown)$/i.test(file.path);
   const showingPreview = canPreview && preview;
   const text = file.draft ?? file.document?.text ?? '';
@@ -45,7 +46,8 @@ export function FileEditor({ file, workspaceId }: { file: FileTab; workspaceId?:
   async function download() {
     setDownloading(true);
     try {
-      await api.projectMarkdownDownload(file.projectId, file.path, text);
+      const scope = file.workspaceId ? [file.workspaceId] as const : [] as const;
+      await api.projectMarkdownDownload(file.projectId, file.path, text, ...scope);
     } catch (error) {
       toast(errMsg(error), 'error');
     } finally {
@@ -57,7 +59,7 @@ export function FileEditor({ file, workspaceId }: { file: FileTab; workspaceId?:
     if (!host.current || !ready) return;
     const initial = useFileStore.getState().tabs.find((item) => item.id === file.id)?.draft ?? '';
     const hover = /\.(?:[cm]?[jt]s|[jt]sx)$/i.test(file.path)
-      ? editorHover(file.projectId, workspaceId, file.path, initial, setHoverStatus)
+      ? editorHover(file.projectId, hoverWorkspaceId, file.path, initial, setHoverStatus)
       : undefined;
     const lineEnding = initial.includes('\r\n') && !initial.replaceAll('\r\n', '').includes('\n') ? '\r\n' : '\n';
     const language = new Compartment();
@@ -75,9 +77,9 @@ export function FileEditor({ file, workspaceId }: { file: FileTab; workspaceId?:
           if (update.docChanged) useFileStore.getState().edit(file.id, update.state.sliceDoc());
         }),
         EditorView.theme({
-          '&': { height: '100%', color: 'var(--foreground)', background: 'var(--background)' },
+          '&': { height: '100%', color: 'var(--foreground)', background: 'var(--workspace-pane-background, var(--background))' },
           '.cm-scroller': { fontFamily: 'var(--font-mono)', fontSize: 'var(--code-content-size)', overflow: 'auto' },
-          '.cm-gutters': { color: 'var(--muted-foreground)', background: 'var(--background)', borderColor: 'var(--border)' },
+          '.cm-gutters': { color: 'var(--muted-foreground)', background: 'var(--workspace-pane-background, var(--background))', borderColor: 'var(--border)' },
           '.cm-activeLine, .cm-activeLineGutter': { background: 'var(--muted)' },
           '.cm-content': { padding: '8px 0', caretColor: 'var(--foreground)' },
           '.cm-line': { padding: '0 12px' },
@@ -98,7 +100,7 @@ export function FileEditor({ file, workspaceId }: { file: FileTab; workspaceId?:
       editor.current = null;
       view.destroy();
     };
-  }, [file.id, file.path, file.projectId, workspaceId, ready, writable]);
+  }, [file.id, file.path, file.projectId, hoverWorkspaceId, ready, writable]);
 
   useEffect(() => {
     const view = editor.current;
@@ -111,7 +113,7 @@ export function FileEditor({ file, workspaceId }: { file: FileTab; workspaceId?:
 
   return (
     <section className="flex min-h-0 flex-1 flex-col" aria-label={file.name}>
-      <div className="flex min-h-11 shrink-0 items-center gap-2 border-b border-border bg-surface px-3 text-xs">
+      <div className="flex min-h-11 shrink-0 items-center gap-2 border-b border-border bg-surface window-pane px-3 text-xs">
         <FileText className="size-4 shrink-0 text-muted-foreground" />
         <TruncatedText className="min-w-0 flex-1 truncate text-muted-foreground">{pathLabel(file.path)}</TruncatedText>
         {hoverStatus && <Badge variant="outline" role="status" title={hoverStatus}>

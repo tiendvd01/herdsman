@@ -33,6 +33,32 @@ class InputQueue {
   }
 }
 
+export async function probeClaudeUsage(cwd, runQuery = query) {
+  const ts = Date.now();
+  const prompt = new InputQueue();
+  const abortController = new AbortController();
+  const options = { cwd, persistSession: false, settingSources: [], abortController };
+  if (process.env.HERDSMAN_CLAUDE_PATH) options.pathToClaudeCodeExecutable = process.env.HERDSMAN_CLAUDE_PATH;
+  const stream = runQuery({ prompt, options });
+  const timeout = setTimeout(() => abortController.abort(), 15_000);
+  try {
+    const usage = await stream.usage_EXPERIMENTAL_MAY_CHANGE_DO_NOT_RELY_ON_THIS_API_YET({ skipBehaviors: true });
+    if (!usage?.rate_limits_available) return null;
+    const limits = {};
+    for (const key of ['five_hour', 'seven_day']) {
+      const window = usage.rate_limits?.[key];
+      if (Number.isFinite(window?.utilization)) {
+        limits[key] = { pct: window.utilization, resets_at: window.resets_at ?? null };
+      }
+    }
+    return Object.keys(limits).length ? { ts, limits } : null;
+  } finally {
+    clearTimeout(timeout);
+    prompt.close();
+    stream.close();
+  }
+}
+
 function toolResultText(content) {
   if (typeof content === 'string') return content;
   if (Array.isArray(content)) {
@@ -68,6 +94,8 @@ export function createClaudeEngine(ctx, runQuery = query) {
   let commands = null; // cache supportedCommands(), thay khi engine báo commands_changed
   let lastTurnModel = null;
   let fallbackChange;
+  let queuedPromptId;
+  let lastResultId;
   let initial = ctx.inheritedModel && model
     ? { requested: model, prompt: null, queued: [], rejected: false, hasOutput: false, retrying: false, overridden: false }
     : null;
@@ -145,26 +173,9 @@ export function createClaudeEngine(ctx, runQuery = query) {
         ctx.onInitialModelSettled();
       }
       running = false;
+      queuedPromptId = undefined;
       q = null;
     });
-  }
-
-  async function readUsage(stream) {
-    const ts = Date.now();
-    try {
-      const u = await stream.usage_EXPERIMENTAL_MAY_CHANGE_DO_NOT_RELY_ON_THIS_API_YET({ skipBehaviors: true });
-      if (stream !== q || !u?.rate_limits_available) return null;
-      const limits = {};
-      for (const key of ['five_hour', 'seven_day']) {
-        const window = u.rate_limits?.[key];
-        if (Number.isFinite(window?.utilization)) {
-          limits[key] = { pct: window.utilization, resets_at: window.resets_at ?? null };
-        }
-      }
-      return Object.keys(limits).length ? { ts, limits } : null;
-    } catch {
-      return null;
-    }
   }
 
   async function emitContextUsage(stream) {
@@ -178,7 +189,18 @@ export function createClaudeEngine(ctx, runQuery = query) {
 
   async function pump(stream, shells, tasks) {
     let currentMessageId = null;
+    let mainMessageId = null;
     let assistantError;
+    let outputTokens = 0;
+    const messageOutputTokens = new Map();
+    function updateOutputTokens(id, tokens) {
+      if (!id || !Number.isFinite(tokens) || tokens < 0) return;
+      const previous = messageOutputTokens.get(id);
+      if (previous != null && tokens <= previous) return;
+      messageOutputTokens.set(id, tokens);
+      outputTokens += tokens - (previous ?? 0);
+      ctx.emit('turn_usage', { output_tokens: outputTokens }, { live: true });
+    }
     for await (const msg of stream) {
       switch (msg.type) {
         case 'system':
@@ -213,6 +235,13 @@ export function createClaudeEngine(ctx, runQuery = query) {
           const ev = msg.event;
           activity.stream(msg);
           if (ev?.type === 'message_start') currentMessageId = ev.message?.id ?? null;
+          if (!msg.parent_tool_use_id) {
+            if (ev?.type === 'message_start') {
+              mainMessageId = currentMessageId;
+              updateOutputTokens(mainMessageId, ev.message?.usage?.output_tokens);
+            }
+            if (ev?.type === 'message_delta') updateOutputTokens(mainMessageId, ev.usage?.output_tokens);
+          }
           if (ev?.type === 'content_block_start' && ev.content_block?.type === 'tool_use' && initial?.prompt) initial.hasOutput = true;
           if (ev?.type === 'content_block_delta' && ev.delta?.type === 'thinking_delta' && ev.delta.thinking && initial?.prompt) initial.hasOutput = true;
           if (ev?.type === 'content_block_delta' && ev.delta?.type === 'text_delta') {
@@ -234,7 +263,10 @@ export function createClaudeEngine(ctx, runQuery = query) {
               ctx.onEngineSession(resumeId, model);
             }
           }
-          if (!msg.parent_tool_use_id && msg.error) assistantError = msg.error;
+          if (!msg.parent_tool_use_id) {
+            if (msg.error) assistantError = msg.error;
+            else updateOutputTokens(msg.message?.id, msg.message?.usage?.output_tokens);
+          }
           if (initial?.prompt && msg.message?.content?.length) initial.hasOutput = true;
           const blocks = [];
           for (const b of msg.message?.content ?? []) {
@@ -273,23 +305,21 @@ export function createClaudeEngine(ctx, runQuery = query) {
         case 'tool_progress':
           activity.progress(msg);
           break;
-        case 'rate_limit_event': {
-          const i = msg.rate_limit_info;
-          activity.rateLimit(i);
-          if ((i?.rateLimitType === 'five_hour' || i?.rateLimitType === 'seven_day') && Number.isFinite(i.utilization)) {
-            const reset = new Date(i.resetsAt * 1000);
-            const window = {
-              pct: i.utilization <= 1 ? i.utilization * 100 : i.utilization,
-              resets_at: i.resetsAt && Number.isFinite(reset.getTime()) ? reset.toISOString() : null,
-            };
-            ctx.emit('usage_snapshot', { limits: { [i.rateLimitType]: window } });
-          }
+        case 'rate_limit_event':
+          activity.rateLimit(msg.rate_limit_info);
           break;
-        }
         case 'result': {
+          if (msg.origin?.kind && msg.origin.kind !== 'human') break;
+          if (msg.uuid && msg.uuid === lastResultId) break;
+          if (queuedPromptId && msg.user_message_uuids?.length && !msg.user_message_uuids.includes(queuedPromptId)) break;
+          lastResultId = msg.uuid;
           activity.endTurn();
+          outputTokens = 0;
+          messageOutputTokens.clear();
+          mainMessageId = null;
           if (initial?.prompt && msg.is_error && await retryInitialTurn(stream)) break;
           if (initial?.prompt) finishInitialTurn();
+          queuedPromptId = undefined;
           const isError = !interrupted && !!msg.is_error;
           if (isError) activity.notice(claudeFailure(msg, assistantError), 'error');
           assistantError = undefined;
@@ -311,9 +341,6 @@ export function createClaudeEngine(ctx, runQuery = query) {
           const completed = !interrupted && !isError;
           interrupted = false;
           void emitContextUsage(stream);
-          void readUsage(stream).then((usage) => {
-            if (usage) ctx.emit('usage_snapshot', usage);
-          });
           ctx.onTurnState(isError && msg.subtype !== 'success' ? 'error' : 'idle', completed ? 'turn_complete' : undefined);
           break;
         }
@@ -323,14 +350,10 @@ export function createClaudeEngine(ctx, runQuery = query) {
   }
 
   return {
-    readUsage() {
-      if (!running) start();
-      return readUsage(q);
-    },
     get engineSessionId() {
       return resumeId;
     },
-    prompt(text, images = []) {
+    prompt(text, images = [], submission) {
       if (!running) start();
       const content = [];
       for (const img of images) {
@@ -338,6 +361,10 @@ export function createClaudeEngine(ctx, runQuery = query) {
       }
       content.push({ type: 'text', text });
       const message = { type: 'user', message: { role: 'user', content }, parent_tool_use_id: null, session_id: resumeId || '' };
+      if (submission?.id) {
+        queuedPromptId = submission.id;
+        message.uuid = submission.id;
+      }
       if (initial?.prompt) {
         initial.queued.push(message);
         return;

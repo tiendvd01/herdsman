@@ -211,6 +211,16 @@ export interface ActivityStep {
   status: 'pending' | 'inProgress' | 'completed';
 }
 
+export interface PromptQueue {
+  reason: string | null;
+  entries: {
+    id: string;
+    text: string;
+    attachments: ChatAttachment[];
+    state: 'waiting' | 'dispatching' | 'uncertain';
+  }[];
+}
+
 export type AgentEvent = Base &
   (
     | { type: 'session_started'; engine: string; model: string | null; cwd: string; permission_mode: PermissionMode; resumed: boolean }
@@ -231,8 +241,10 @@ export type AgentEvent = Base &
     | { type: 'permission_mode_changed'; mode: PermissionMode }
     | { type: 'model_fallback'; unavailable_model: string; message: string }
     | { type: 'model_changed'; model: string; previous: string | null }
+    | ({ type: 'prompt_queue' } & PromptQueue)
     | { type: 'status'; state: SessionStatus; kind: string | null }
     | { type: 'usage_snapshot'; provider?: UsageProvider; context_pct?: number | null; limits: UsageLimits | null }
+    | { type: 'turn_usage'; output_tokens: number }
     | { type: 'turn_end'; interrupted: boolean; is_error?: boolean; usage?: { input_tokens: number; output_tokens: number; cache_read_input_tokens?: number; cache_creation_input_tokens?: number } | null; cost_usd?: number | null; duration_ms?: number | null; completed_at?: number; cost_scope?: 'session'; model?: string }
     | { type: 'project_skills_warning'; message: string }
     | { type: 'error'; code: string; message: string; recoverable: boolean }

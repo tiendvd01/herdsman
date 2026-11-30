@@ -44,6 +44,11 @@ export class SocketServer {
 
   /** Gửi event cho mọi client đã subscribe (live). */
   broadcast(event) {
+    if (event.type === 'turn_usage') this.turnUsage = event;
+    if (event.type === 'turn_end' ||
+        (event.type === 'status' && !['working', 'blocked'].includes(event.state))) {
+      this.turnUsage = undefined;
+    }
     const line = JSON.stringify(event) + '\n';
     for (const c of this.clients) if (c.live) c.sock.write(line);
   }
@@ -92,7 +97,8 @@ export class SocketServer {
     if (cmd.cmd === 'subscribe') {
       // Đọc log đồng bộ rồi bật live trong cùng một tick: không lọt event.
       const events = this.log.readFrom(Number(cmd.from_seq) || 0);
-      for (const ev of events) client.sock.write(JSON.stringify(ev) + '\n');
+      for (const ev of events) send(ev);
+      if (this.turnUsage) send(this.turnUsage);
       client.live = true;
       return reply({ type: 'live', last_seq: this.log.seq });
     }

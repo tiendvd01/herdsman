@@ -1,5 +1,13 @@
 <!--
 Sync Impact Report
+- Version change: 2.0.0 → 2.0.1 (PATCH, bỏ tham chiếu đến thư viện UI cụ thể)
+- Modified core principles: không có
+- Added sections: không có
+- Removed sections: không có
+- Modified sections: Ràng buộc kỹ thuật
+- Deferred TODOs: không có
+
+Sync Impact Report
 - Version change: 1.5.0 → 2.0.0 (MAJOR, bỏ yêu cầu bắt buộc dùng shadcn/ui)
 - Modified core principles: không có
 - Added sections: không có
@@ -124,8 +132,8 @@ thêm một bước giữa developer và agent.
 
 ## Ràng buộc kỹ thuật
 
-- **Phong cách giao diện**. Herdsman MAY dùng shadcn/ui hoặc chọn thành phần giao diện phù hợp
-  với tính năng. Mọi thành phần MUST dùng token theme của app và tuân theo quy ước chung về bố
+- **Phong cách giao diện**. Herdsman MAY chọn thư viện và thành phần giao diện phù hợp với
+  tính năng. Mọi thành phần MUST dùng token theme của app và tuân theo quy ước chung về bố
   cục, khoảng cách, typography, bo góc và trạng thái tương tác trong cả theme sáng lẫn tối.
 - **Màu sắc có chủ đích**. Giao diện Herdsman MUST dùng màu để người dùng nhận ra hành động
   chính, mục đang chọn và trạng thái quan trọng ngay khi lướt qua. Chip, badge, biểu tượng và
@@ -177,4 +185,4 @@ thêm một bước giữa developer và agent.
 - Mỗi lần `/speckit-plan` và review PR MUST kiểm tra tuân thủ; khi BR hoặc Technical Architecture
   đổi phạm vi, MUST rà lại constitution.
 
-**Version**: 2.0.0 | **Ratified**: 2026-11-21 | **Last Amended**: 2026-11-26
+**Version**: 2.0.1 | **Ratified**: 2026-11-21 | **Last Amended**: 2026-11-30

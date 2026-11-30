@@ -14,7 +14,9 @@ vi.mock('@tauri-apps/api/core', () => ({
 }));
 
 vi.mock('@/components/terminal/WorkspaceTerminal', () => ({
-  default: ({ address }: { address: string }) => <div>Connected to {address}</div>,
+  default: ({ address }: { address: string }) => (
+    <div>Connected to {address}<textarea aria-label="Terminal input" /></div>
+  ),
 }));
 
 it('toggles the numbered terminal tabs, switches shells and creates a new shell in context', async () => {
@@ -62,7 +64,16 @@ it('toggles the numbered terminal tabs, switches shells and creates a new shell 
   expect(create).toHaveBeenLastCalledWith('workspace', 'project');
   fireEvent.click(screen.getByRole('button', { name: 'Terminal 1' }));
   expect(screen.getByText('Connected to t1')).toBeTruthy();
-  fireEvent.click(screen.getByRole('button', { name: 'Terminal' }));
+  const terminalInput = within(panel).getByRole('textbox', { name: 'Terminal input' });
+  terminalInput.focus();
+  const shellKeyDown = vi.fn();
+  terminalInput.addEventListener('keydown', shellKeyDown, true);
+  fireEvent.keyDown(terminalInput, { key: 'Escape', code: 'Escape', isComposing: true });
+  expect(shellKeyDown).toHaveBeenCalledTimes(1);
+  expect(document.activeElement).toBe(terminalInput);
+  fireEvent.keyDown(terminalInput, { key: 'Unidentified', code: 'Escape' });
+  expect(shellKeyDown).toHaveBeenCalledTimes(1);
+  expect(stop).not.toHaveBeenCalled();
   expect(screen.queryByRole('group', { name: 'Terminal tabs' })).toBeNull();
   expect(screen.queryByRole('region', { name: 'Floating terminal' })).toBeNull();
   fireEvent.click(screen.getByRole('button', { name: 'Terminal' }));

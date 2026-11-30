@@ -23,6 +23,11 @@ import type {
   Workspace,
 } from './types';
 
+export type PromptQueueAction =
+  | { kind: 'enqueue'; message_id: string; text: string; images: { media_type: string; data_b64: string }[] }
+  | { kind: 'cancel'; message_id: string }
+  | { kind: 'resume' };
+
 export type ProjectCodegraphAction = 'init' | 'refresh' | 'exclude';
 
 export interface ProjectCodegraphStatus {
@@ -168,12 +173,12 @@ export const api = {
   workspaceTerminalResize: (id: string, rows: number, cols: number) =>
     invoke<void>('workspace_terminal_resize', { id, rows, cols }),
 
-  projectFiles: (projectId: string, path: string) =>
-    invoke<ProjectFileEntry[]>('project_files_list', { projectId, path }),
-  projectFilesSearch: (projectId: string, query: string) =>
-    invoke<ProjectFileEntry[]>('project_files_search', { projectId, query }),
-  projectFileRead: (projectId: string, path: string) =>
-    invoke<ProjectFileDocument>('project_file_read', { projectId, path }),
+  projectFiles: (projectId: string, path: string, workspaceId?: string) =>
+    invoke<ProjectFileEntry[]>('project_files_list', { projectId, workspaceId, path }),
+  projectFilesSearch: (projectId: string, query: string, workspaceId?: string) =>
+    invoke<ProjectFileEntry[]>('project_files_search', { projectId, workspaceId, query }),
+  projectFileRead: (projectId: string, path: string, workspaceId?: string) =>
+    invoke<ProjectFileDocument>('project_file_read', { projectId, workspaceId, path }),
   sessionFileExists: (sessionId: string, path: string, allowExternal?: boolean) =>
     invoke<boolean>('session_file_exists', { sessionId, path, allowExternal }),
   sessionFileRead: (sessionId: string, path: string, allowExternal?: boolean) =>
@@ -182,12 +187,13 @@ export const api = {
     invoke<ProjectFileDocument>('absolute_file_read', { path }),
   absoluteFilesSearch: (path: string) =>
     invoke<ProjectFileEntry[]>('absolute_files_search', { path }),
-  projectFileSave: (projectId: string, path: string, baseline: string, text: string) =>
-    invoke<void>('project_file_save', { projectId, path, baseline, text }),
-  projectMarkdownDownload: (projectId: string, path: string, text: string) =>
-    invoke<void>('project_markdown_download', { projectId, path, text }),
+  projectFileSave: (projectId: string, path: string, baseline: string, text: string, workspaceId?: string) =>
+    invoke<void>('project_file_save', { projectId, workspaceId, path, baseline, text }),
+  projectMarkdownDownload: (projectId: string, path: string, text: string, workspaceId?: string) =>
+    invoke<void>('project_markdown_download', { projectId, workspaceId, path, text }),
 
   appInfo: () => invoke<AppInfo>('app_info'),
+  setWindowBackgroundBlur: (strength: number) => invoke<boolean>('set_window_background_blur', { strength }),
   githubAccounts: () => invoke<string[]>('github_accounts'),
   fontFamilies: () => invoke<string[]>('font_families'),
   terminalFontData: (family: string) => invoke<ArrayBuffer>('terminal_font_data', { family }),
@@ -246,6 +252,8 @@ export const api = {
   sessionCloseView: (id: string) => invoke<void>('session_close_view', { id }),
   sessionPrompt: (id: string, text: string, images?: { media_type: string; data_b64: string }[], submissionId?: string) =>
     invoke<boolean>('session_prompt', { id, text, images, submissionId }),
+  sessionPromptQueue: (id: string, action: PromptQueueAction) =>
+    invoke<void>('session_prompt_queue', { id, action }),
   sessionImage: (id: string, attachmentId: string) =>
     invoke<string>('session_image', { id, attachmentId }),
   sessionInterrupt: (id: string) => invoke<void>('session_interrupt', { id }),
@@ -290,7 +298,7 @@ export const api = {
   commitFileDiff: (workspaceId: string, commit: string, path: string, original?: string) =>
     invoke<string>('git_commit_file_diff', { workspaceId, commit, path, original }),
   filesChanged: (workspaceId: string) => invoke<ChangedFile[]>('files_changed', { workspaceId }),
-  projectFilesChanged: (projectId: string) => invoke<ChangedFile[]>('project_files_changed', { projectId }),
+  projectFilesChanged: (projectId: string, workspaceId?: string) => invoke<ChangedFile[]>('project_files_changed', { projectId, workspaceId }),
   fileDiff: (workspaceId: string, path: string) => invoke<string>('file_diff', { workspaceId, path }),
   editorLspOpen: (session: string, projectId: string, workspaceId: string | undefined, path: string, text: string) =>
     invoke<void>('editor_lsp_open', { session, projectId, workspaceId, path, text }),

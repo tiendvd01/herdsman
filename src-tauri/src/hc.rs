@@ -68,16 +68,23 @@ pub fn find_hc() -> Option<PathBuf> {
     which_in_login_shell("hc")
 }
 
-/// `command -v <prog>` trong login shell của người dùng (app mở từ Finder không có PATH của shell).
+/// Find tools whose PATH entries are configured by the user's shell.
 pub fn which_in_login_shell(prog: &str) -> Option<PathBuf> {
     let shell = std::env::var("SHELL").unwrap_or_else(|_| "/bin/zsh".into());
-    let out = std::process::Command::new(shell).args(["-lc", &format!("command -v {prog}")]).output().ok()?;
-    let s = String::from_utf8_lossy(&out.stdout).lines().last()?.trim().to_string();
-    if s.starts_with('/') && Path::new(&s).exists() {
-        Some(PathBuf::from(s))
-    } else {
-        None
-    }
+    let command = format!("command -v {prog}");
+    // NVM is often loaded only by interactive shell startup files.
+    ["-lc", "-lic"].into_iter().find_map(|mode| {
+        let out = std::process::Command::new(&shell)
+            .args([mode, &command])
+            .output()
+            .ok()?;
+        if !out.status.success() {
+            return None;
+        }
+        let stdout = String::from_utf8_lossy(&out.stdout);
+        let path = Path::new(stdout.lines().last()?.trim());
+        (path.is_absolute() && path.is_file()).then(|| path.to_path_buf())
+    })
 }
 
 impl Hc {

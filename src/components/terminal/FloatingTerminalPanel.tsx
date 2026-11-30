@@ -1,4 +1,4 @@
-import { useRef, type PointerEvent } from 'react';
+import { useEffect, useRef, type PointerEvent } from 'react';
 import { GripHorizontal, Minus, Plus, X } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { cn } from '@/lib/utils';
@@ -26,6 +26,22 @@ export function FloatingTerminalPanel({ terminal, terminals, position, onMove, o
 }) {
   const panel = useRef<HTMLElement>(null);
   const drag = useRef<{ id: number; x: number; y: number }>();
+
+  useEffect(() => {
+    const element = panel.current;
+    if (!element) return;
+
+    function minimizeOnEscape(event: KeyboardEvent) {
+      if (event.isComposing || (event.key !== 'Escape' && event.code !== 'Escape')) return;
+      event.preventDefault();
+      event.stopPropagation();
+      onHide();
+    }
+
+    // Handle Escape before xterm's textarea sends it to the shell.
+    element.addEventListener('keydown', minimizeOnEscape, true);
+    return () => element.removeEventListener('keydown', minimizeOnEscape, true);
+  }, [onHide]);
 
   function startDrag(event: PointerEvent<HTMLDivElement>) {
     if (event.button !== 0 || !panel.current) return;
@@ -70,7 +86,7 @@ export function FloatingTerminalPanel({ terminal, terminals, position, onMove, o
         </div>
         <Button size="icon-sm" variant="muted" aria-label="New terminal" title="New terminal"
           disabled={creating} onClick={onCreate}><Plus aria-hidden="true" /></Button>
-        <Button size="icon-sm" variant="muted" aria-label="Minimize Terminal" title="Minimize Terminal" onClick={onHide}><Minus aria-hidden="true" /></Button>
+        <Button size="icon-sm" variant="muted" aria-label="Minimize Terminal" aria-keyshortcuts="Escape" title="Minimize Terminal (Esc)" onClick={onHide}><Minus aria-hidden="true" /></Button>
       </header>
       {error && <p role="status" className="p-2 text-destructive">{error}</p>}
       {terminal ? <WorkspaceTerminal key={terminal} address={terminal} live /> : (

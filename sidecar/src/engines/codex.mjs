@@ -109,6 +109,21 @@ function historyMessages(thread) {
   }));
 }
 
+export async function probeCodexUsage(binary, cwd) {
+  const ts = Date.now();
+  const rpc = connectCodex(binary, cwd);
+  try {
+    await rpc.ready;
+    const response = await rpc.request('account/rateLimits/read', {});
+    const snapshot = response.rateLimitsByLimitId?.codex ?? response.rateLimits;
+    if (snapshot?.limitId && snapshot.limitId !== 'codex') return null;
+    const limits = usageWindows(snapshot);
+    return Object.keys(limits).length ? { ts, limits } : null;
+  } finally {
+    rpc.close();
+  }
+}
+
 export async function probeCodex(binary, cwd, action, threadId, threadCwd) {
   const rpc = connectCodex(binary, cwd);
   try {
@@ -173,6 +188,7 @@ export function createCodexEngine(ctx) {
   let model = ctx.model;
   let threadId = ctx.resumeId;
   let turnId;
+  let interruptOnStart = false;
   let turnStartedAt;
   let acceptPrompt;
   let mode = ctx.mode;
@@ -209,24 +225,6 @@ export function createCodexEngine(ctx) {
   let activeUsage;
   function publishContext(percentage) {
     ctx.emit('usage_snapshot', { provider: 'codex', context_pct: percentage, limits: null });
-  }
-
-  function publishUsage(usage) {
-    if (!stopped && usage) ctx.emit('usage_snapshot', { provider: 'codex', ...usage });
-  }
-
-  async function readUsage() {
-    const connection = rpc;
-    const ts = Date.now();
-    try {
-      const response = await connection.request('account/rateLimits/read', {});
-      const snapshot = response.rateLimitsByLimitId?.codex ?? response.rateLimits;
-      if (stopped || rpc !== connection || (snapshot?.limitId && snapshot.limitId !== 'codex')) return null;
-      const limits = usageWindows(snapshot);
-      return Object.keys(limits).length ? { ts, limits } : null;
-    } catch {
-      return null;
-    }
   }
 
   function turnTiming(turn) {
@@ -288,13 +286,6 @@ export function createCodexEngine(ctx) {
       }
       return;
     }
-    if (method === 'account/rateLimits/updated') {
-      const snapshot = params?.rateLimits;
-      if (snapshot?.limitId && snapshot.limitId !== 'codex') return;
-      const limits = usageWindows(snapshot);
-      if (Object.keys(limits).length) publishUsage({ limits });
-      return;
-    }
     if (params?.threadId !== threadId) return;
     if (method === 'serverRequest/resolved') approvals.get(params.requestId)?.abort();
     if (!active) return;
@@ -304,6 +295,12 @@ export function createCodexEngine(ctx) {
       turnId = turn.id;
       turnStartedAt ??= performance.now();
       acceptPrompt?.();
+      if (interruptOnStart) {
+        interruptOnStart = false;
+        void rpc.request('turn/interrupt', { threadId, turnId }).catch((error) => {
+          ctx.emit('error', { code: 'engine', message: error.message, recoverable: true });
+        });
+      }
     }
     if (turnId && (params.turnId ?? turn?.id) && (params.turnId ?? turn?.id) !== turnId) return;
     if (method === 'thread/tokenUsage/updated') {
@@ -314,6 +311,9 @@ export function createCodexEngine(ctx) {
           Object.entries(last).map(([key, value]) => [key, Math.max(0, (total[key] ?? 0) - value)]),
         );
         activeUsage = turnUsage(total, usageBaseline);
+        if (Number.isFinite(total.outputTokens)) {
+          ctx.emit('turn_usage', { output_tokens: activeUsage.output_tokens }, { live: true });
+        }
         previousTotal = total;
         publishContext(modelContextWindow > 0 ? last.totalTokens / modelContextWindow * 100 : null);
       }
@@ -328,6 +328,7 @@ export function createCodexEngine(ctx) {
       else recordMessage(item);
     }
     if (method === 'turn/completed') {
+      if (!turnId && recordedTurns.has(turn.id)) return;
       acceptPrompt?.();
       for (const controller of approvals.values()) controller.abort();
       const interrupted = turn.status === 'interrupted';
@@ -356,7 +357,6 @@ export function createCodexEngine(ctx) {
   };
   const accountReady = verifyAccount(rpc, ctx.codexBinary);
   const initialized = accountReady.then(async () => {
-    void readUsage().then(publishUsage);
     const settings = { cwd: ctx.cwd, model };
     const importing = !!threadId && !ctx.codexHistoryImported;
     if (importing) {
@@ -447,10 +447,6 @@ export function createCodexEngine(ctx) {
   }
 
   return {
-    async readUsage() {
-      await accountReady;
-      return readUsage();
-    },
     async listCommands() {
       const { skills } = await workspaceSkills();
       return [
@@ -485,6 +481,7 @@ export function createCodexEngine(ctx) {
             active = undefined;
             acceptPrompt = undefined;
             turnId = undefined;
+            interruptOnStart = false;
             turnStartedAt = undefined;
             resolve();
           };
@@ -534,6 +531,7 @@ export function createCodexEngine(ctx) {
             } : undefined;
           hasPermissionOverride ||= Boolean(sandbox);
           hasReasoningOverride ||= Boolean(effort);
+          if (submission?.canStart && !submission.canStart()) throw new Error('The message queue is paused.');
           dispatched = true;
           await rpc.request('turn/start', {
             threadId, input, model: turnModel, effort, summary: 'auto',
@@ -569,6 +567,7 @@ export function createCodexEngine(ctx) {
     },
     async interrupt() {
       if (turnId) await rpc.request('turn/interrupt', { threadId, turnId });
+      else if (active) interruptOnStart = true;
     },
     async setPermissionMode(next) {
       mode = next;

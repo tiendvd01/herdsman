@@ -32,11 +32,12 @@ it.each(['Claude', 'Codex'])('shows and restores live elapsed time for %s', (age
   expect(screen.getByText('Working (2s)')).toBeTruthy();
   act(() => store.applyEvents('session', [
     { type: 'delta', message_id: 'message', text: 'Still here', seq: null, ts: Date.now() },
+    { type: 'turn_usage', output_tokens: 120, seq: null, ts: Date.now() },
     { ...start, state: 'blocked', kind: 'permission', seq: 2, ts: Date.now() },
   ]));
   expect(screen.getByText('Still here')).toBeTruthy();
   act(() => vi.advanceTimersByTime(1000));
-  expect(screen.getByText('Working (3s)')).toBeTruthy();
+  expect(screen.getByText('Working (3s · ↓ 120 tokens)')).toBeTruthy();
   act(() => store.applyEvents('session', [{ ...start, seq: 3, ts: Date.now() }]));
 
   store.applyEvents('other', [{ ...start, ts: Date.now() }]);
@@ -48,6 +49,8 @@ it.each(['Claude', 'Codex'])('shows and restores live elapsed time for %s', (age
   store.applyEvents('session', [start]);
   render(open());
   expect(screen.getByText('Working (1m 3s)')).toBeTruthy();
+  act(() => store.applyEvents('session', [{ type: 'turn_usage', output_tokens: 150, seq: null, ts: Date.now() }]));
+  expect(screen.getByText('Working (1m 3s · ↓ 150 tokens)')).toBeTruthy();
 
   act(() => store.applyEvents('session', [
     { type: 'turn_end', seq: 2, interrupted: true, ts: Date.now() },

@@ -1,5 +1,6 @@
 import { act, render, screen, waitFor } from '@testing-library/react';
 import { expect, it, vi } from 'vitest';
+import type { ITerminalOptions } from '@xterm/xterm';
 import WorkspaceTerminal from '@/components/terminal/WorkspaceTerminal';
 import { useUiStore } from '@/stores/useUiStore';
 
@@ -10,7 +11,7 @@ const checks = vi.hoisted(() => ({
   fontData: vi.fn(async () => new ArrayBuffer(4)),
   fontAvailable: vi.fn(() => true),
   dispose: vi.fn(),
-  instances: [] as { fontFamily?: string; fontSize?: number }[],
+  instances: [] as ITerminalOptions[],
 }));
 
 vi.mock('@xterm/addon-fit', () => ({ FitAddon: class { fit = checks.fit; } }));
@@ -19,7 +20,7 @@ vi.mock('@xterm/xterm', () => ({
   Terminal: class {
     rows = 24;
     cols = 80;
-    constructor(public options: { fontFamily?: string; fontSize?: number }) {
+    constructor(public options: ITerminalOptions) {
       checks.instances.push(options);
     }
     loadAddon() {}
@@ -98,6 +99,37 @@ it('registers a local font hidden by WebKit and applies it to the rendered termi
   } finally {
     view.unmount();
     Reflect.deleteProperty(document, 'fonts');
+    vi.unstubAllGlobals();
+  }
+});
+
+it('updates the open terminal when the active theme changes without reconnecting', () => {
+  vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} });
+  const { theme, lightTheme, darkTheme } = useUiStore.getState();
+  useUiStore.setState({ theme: 'light', lightTheme: 'minimal', darkTheme: 'dark' });
+  const instanceIndex = checks.instances.length;
+  const view = render(<WorkspaceTerminal workspaceId="ws" address="t3" live />);
+  try {
+    const options = checks.instances[instanceIndex];
+    const attachCount = checks.attach.mock.calls.length;
+    expect(options?.theme).toMatchObject({
+      background: '#fcfcfa', foreground: '#111111', cursor: '#111111', red: '#c4302b', brightBlue: '#3b3bff',
+    });
+
+    act(() => useUiStore.getState().setLightTheme('clear-light'));
+    expect(options?.theme).toMatchObject({
+      background: '#fdfdfc', foreground: '#16181d', cursor: '#16181d', red: '#b3261e', brightBlue: '#1549a0',
+    });
+
+    act(() => useUiStore.getState().setTheme('dark'));
+    expect(options?.theme).toMatchObject({
+      background: '#232635', foreground: '#edf0fc', cursor: '#edf0fc', selectionBackground: '#edf0fc26', red: '#ffa2b2', brightBlue: '#60a5fa',
+    });
+    expect(checks.instances).toHaveLength(instanceIndex + 1);
+    expect(checks.attach).toHaveBeenCalledTimes(attachCount);
+  } finally {
+    view.unmount();
+    act(() => useUiStore.setState({ theme, lightTheme, darkTheme }));
     vi.unstubAllGlobals();
   }
 });
