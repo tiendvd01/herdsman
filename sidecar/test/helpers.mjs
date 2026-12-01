@@ -12,7 +12,7 @@ export function tmpDataDir() {
   return fs.mkdtempSync(path.join('/tmp', 'hsa-'));
 }
 
-export async function startSidecar({ dataDir, sid = 's1', mode = 'ask', engine = 'echo', inheritedModel, codexBinary, cwd = os.tmpdir(), projectSkillsPlugin, projectSkillsWarning, mcpServersFile, mcpDeniedFile } = {}) {
+export async function startSidecar({ dataDir, sid = 's1', mode = 'ask', engine = 'echo', inheritedModel, codexBinary, cwd = os.tmpdir(), projectSkillsPlugin, projectSkillsWarning, mcpServersFile, mcpDeniedFile, model, pathEnv, env } = {}) {
   fs.rmSync(path.join(dataDir, 'sock', `${sid}.sock`), { force: true }); // socket cũ của tiến trình đã chết
   const args = [ENTRY, '--session', sid, '--cwd', cwd, '--engine', engine, '--permission-mode', mode, '--data-dir', dataDir];
   if (projectSkillsPlugin) args.push('--project-skills-plugin', projectSkillsPlugin);
@@ -21,7 +21,10 @@ export async function startSidecar({ dataDir, sid = 's1', mode = 'ask', engine =
   if (mcpDeniedFile) args.push('--mcp-denied-file', mcpDeniedFile);
   if (codexBinary) args.push('--codex-binary', codexBinary);
   if (inheritedModel) args.push('--model', inheritedModel, '--inherited-model');
+  else if (model) args.push('--model', model);
+  if (pathEnv) args.push('--path', pathEnv);
   const child = spawn(process.execPath, args, {
+    env: env ?? process.env,
     stdio: ['ignore', 'pipe', 'pipe'],
   });
   let stderr = '';

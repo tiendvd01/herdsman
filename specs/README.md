@@ -48,6 +48,7 @@ Khi chạy script tạo feature trực tiếp, truyền `--module <module>` vào
 - [098 · Tin nhắn gần nhất ở đầu hội thoại](conversation/098-sticky-latest-message/spec.md)
 - [099 · Bộ đếm thời gian chạy và nút Stop](conversation/099-turn-timer-stop/spec.md)
 - [101 · Hàng chờ tin nhắn trong hội thoại](conversation/101-queue-chat-messages/spec.md)
+- [105 · Trả lời câu hỏi của Claude và Codex](conversation/105-answer-agent-questions/spec.md)
 
 ## Lịch sử, tìm session và Command Palette
 

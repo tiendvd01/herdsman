@@ -14,6 +14,7 @@ pub mod git;
 mod pull_requests;
 pub mod claude_history;
 pub mod hc;
+mod shell_env;
 pub mod state;
 pub mod store;
 
@@ -50,8 +51,8 @@ fn find_node() -> Option<PathBuf> {
             return Some(bundled);
         }
     }
-    if let Some(p) = hc::which_in_login_shell("node") {
-        return Some(p);
+    if let Some(p) = &shell_env::probe().node {
+        return Some(PathBuf::from(p));
     }
     ["/opt/homebrew/bin/node", "/usr/local/bin/node"].iter().map(PathBuf::from).find(|p| p.exists())
 }
@@ -205,6 +206,8 @@ fn exit_after_file_review(app: tauri::AppHandle, restart: Option<bool>) {
 }
 
 pub fn run() {
+    // Before any thread starts: every program Herdsman spawns inherits the login shell PATH.
+    shell_env::apply_to_process();
     let builder = tauri::Builder::default();
     #[cfg(target_os = "macos")]
     let builder = builder.plugin(tauri_plugin_updater::Builder::new().build());

@@ -77,8 +77,13 @@
   backdrop-filter: none;
 }
 
-[data-translucent-window] .xterm .xterm-scrollable-element {
-  /* xterm sets its theme background inline on the viewport. */
+.terminal-viewport .xterm .xterm-viewport {
+  /* xterm 6 leaves a black legacy viewport behind the themed scrollable element. */
+  background-color: transparent;
+}
+
+.terminal-viewport .xterm .xterm-scrollable-element {
+  /* Let the parent paint the backdrop while xterm keeps the theme color for contrast. */
   background-color: transparent !important;
 }
 

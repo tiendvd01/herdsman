@@ -60,6 +60,7 @@ const thread = {
 };
 const outside = { id: 'other', cwd: '/', preview: 'Outside prompt', updatedAt: 1700000001, status: { type: 'active' }, turns: [] };
 let turn = 0;
+let questionEnabled = false;
 let reasoningEffort = 'medium';
 let extraRoots = [];
 const skillAt = (root, scope) => {
@@ -82,7 +83,11 @@ readline.createInterface({ input: process.stdin }).on('line', (line) => {
   if (fs.existsSync(path.join(cwd, 'record-probe'))) fs.appendFileSync(path.join(cwd, 'record-probe'), msg.method + '\\n');
   const result = (value = {}) => send({ id: msg.id, result: value });
   switch (msg.method) {
-    case 'initialize': result(); break;
+    case 'initialize':
+      questionEnabled = msg.params.capabilities?.experimentalApi === true &&
+        process.argv.includes('default_mode_request_user_input');
+      result();
+      break;
     case 'account/read': result({ requiresOpenaiAuth: true, account: { type: 'chatgpt' } }); break;
     case 'account/rateLimits/read': result({ rateLimits: {
       primary: { usedPercent: 41, windowDurationMins: 300, resetsAt: 1900000000 },
@@ -181,6 +186,14 @@ readline.createInterface({ input: process.stdin }).on('line', (line) => {
         send({ id: 'command', method: 'item/commandExecution/requestApproval', params: {
           threadId: thread.id, itemId, command: 'printf test', cwd,
         } });
+      } else if (text === 'ask questions' && questionEnabled) {
+        send({ id: 'question-' + turn, method: 'item/tool/requestUserInput', params: {
+          threadId: thread.id, turnId: String(turn), itemId, isBlocking: true,
+          questions: [
+            { id: 'scope', question: 'Which scope?', options: [{ label: 'Small', description: 'One file' }] },
+            { id: 'detail', question: 'Any detail?', options: null, isSecret: true },
+          ],
+        } });
       } else if (text === 'approve edit') {
         notify('item/started', { item: { type: 'fileChange', id: itemId, changes: [{ path: 'demo.md', diff: '-before\\n+after' }] } });
         send({ id: 'edit', method: 'item/fileChange/requestApproval', params: { threadId: thread.id, itemId } });
@@ -221,6 +234,13 @@ readline.createInterface({ input: process.stdin }).on('line', (line) => {
         current('item/completed', { item: { type: 'webSearch', id: 'web', query: 'example' } });
         current('turn/plan/updated', { plan: [{ step: 'Run checks', status: 'completed' }] });
         current('item/completed', { item: { type: 'agentMessage', id: 'activity-reply', text: 'Final reply' } });
+        complete('completed');
+      } else if (msg.id === 'question-' + turn && msg.result?.answers) {
+        // Report the values the mock engine received without logging the secret.
+        const { scope, detail } = msg.result.answers;
+        const text = !scope && !detail ? 'Skipped questions' :
+          JSON.stringify({ scope: scope?.answers, detailMatches: detail?.answers?.[0] === 'typed answer' });
+        notify('item/completed', { item: { type: 'agentMessage', id: 'answers-' + turn, text } });
         complete('completed');
       } else if (msg.result?.decision) {
         notify('item/completed', { item: { type: 'agentMessage', id: 'decision-' + turn, text: msg.result.decision } });
@@ -430,6 +450,35 @@ test('Codex history, live turns, approval reconnect and interrupt use the existi
     client.send({ cmd: 'interrupt' });
     await client.waitFor((e) => e.type === 'turn_end' && e.interrupted);
     assert.ok(client.events.some((e) => e.type === 'shell_update' && e.tool_use_id === 'interrupted' && e.status === 'interrupted'));
+
+    client.send({ cmd: 'prompt', text: 'ask questions' });
+    const question = await client.waitFor((e) => e.type === 'permission_request' && e.tool === 'UserQuestion');
+    assert.equal(question.input.questions[1].isSecret, true);
+    client.close();
+    client = await attach();
+    const replay = await client.waitFor((e) => e.type === 'permission_request' && e.id === question.id);
+    assert.deepEqual(replay.input, question.input);
+    client.send({ cmd: 'permission_response', id: question.id, decision: 'allow', updated_input: { answers: { scope: ['Small'] } } });
+    await client.waitFor((e) => e.type === 'error' && e.code === 'invalid_answers');
+    client.send({
+      cmd: 'permission_response', id: question.id, decision: 'allow',
+      updated_input: { answers: { scope: ['Small'], detail: ['typed answer'] } },
+    });
+    const answer = await client.waitFor((e) => e.type === 'assistant_message' && e.message_id === 'answers-4');
+    assert.deepEqual(JSON.parse(answer.blocks[0].text), { scope: ['Small'], detailMatches: true });
+    assert.equal(fs.readFileSync(path.join(dir, 'events.ndjson'), 'utf8').includes('typed answer'), false);
+
+    client.send({ cmd: 'prompt', text: 'ask questions' });
+    const skipped = await client.waitFor((e) => e.type === 'permission_request' && e.tool === 'UserQuestion' && e.id !== question.id);
+    client.send({ cmd: 'permission_response', id: skipped.id, decision: 'deny' });
+    await client.waitFor((e) => e.type === 'assistant_message' && e.blocks[0].text === 'Skipped questions');
+
+    client.send({ cmd: 'prompt', text: 'ask questions' });
+    const stopped = await client.waitFor((e) => e.type === 'permission_request' && e.tool === 'UserQuestion' &&
+      e.id !== question.id && e.id !== skipped.id);
+    client.send({ cmd: 'interrupt' });
+    await client.waitFor((e) => e.type === 'permission_resolved' && e.id === stopped.id && e.decision === 'cancelled');
+    await client.waitFor((e) => e.type === 'turn_end' && e.seq > stopped.seq && e.interrupted);
 
     let previousServerPid;
     for (const [mode, expectedPolicy, expectedReviewer, expectedSandbox] of [

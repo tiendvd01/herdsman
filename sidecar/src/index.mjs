@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // herdsman-agent: một session agent, chạy trong terminal của hc (không phải tiến trình con của app).
 // Usage: node src/index.mjs --session <sid> --cwd <dir> --engine claude|codex|echo
-//          [--permission-mode ask|accept_edits|auto|bypass|custom] [--model <m>] [--data-dir <dir>]
+//          [--permission-mode ask|accept_edits|auto|bypass|custom] [--model <m>] [--data-dir <dir>] [--path <PATH>]
 import path from 'node:path';
 import fs from 'node:fs';
 import { randomUUID } from 'node:crypto';
@@ -31,8 +31,13 @@ const { values: args } = parseArgs({
     'mcp-servers-file': { type: 'string' },
     'mcp-denied-file': { type: 'string' },
     resume: { type: 'boolean', default: false },
+    path: { type: 'string' },
   },
 });
+
+// hc starts this process with its server's environment; the app passes the login shell PATH
+// so Claude, its hooks, MCP servers and npm/npx find the user's node.
+if (args.path) process.env.PATH = args.path;
 
 if (!args.session || !args.cwd) {
   console.error('missing --session or --cwd');
@@ -97,9 +102,12 @@ function requestPermission(tool, input, extra = {}, signal) {
       return;
     }
     signal?.addEventListener('abort', cancel, { once: true });
-    pending.set(id, (result) => {
-      signal?.removeEventListener('abort', cancel);
-      resolve(result);
+    pending.set(id, {
+      questions: tool === 'UserQuestion' ? input.questions : undefined,
+      finish(result) {
+        signal?.removeEventListener('abort', cancel);
+        resolve(result);
+      },
     });
     emit('permission_request', { id, tool, input, cwd: args.cwd, ...extra });
     setStatus('blocked', 'permission');
@@ -450,13 +458,22 @@ async function onCommand(cmd) {
       await interrupt();
       return;
     case 'permission_response': {
-      const resolve = pending.get(cmd.id);
-      if (!resolve) throw Object.assign(new Error('no such request'), { code: 'unknown_request' });
-      pending.delete(cmd.id);
+      const request = pending.get(cmd.id);
+      if (!request) throw Object.assign(new Error('no such request'), { code: 'unknown_request' });
       const decision = cmd.decision === 'allow' ? 'allow' : 'deny';
+      if (decision === 'allow' && request.questions) {
+        const answers = cmd.updated_input?.answers;
+        const valid = request.questions.every(({ id, multiSelect }) => {
+          const values = answers && Object.hasOwn(answers, id) ? answers[id] : null;
+          return Array.isArray(values) && values.length > 0 && (multiSelect || values.length === 1) &&
+            values.every((value) => typeof value === 'string' && value.trim());
+        });
+        if (!valid) throw Object.assign(new Error('Answer every question before sending.'), { code: 'invalid_answers' });
+      }
+      pending.delete(cmd.id);
       emit('permission_resolved', { id: cmd.id, decision, by: 'user' });
       if (pending.size === 0) setStatus('working');
-      resolve({ decision, updated_input: cmd.updated_input });
+      request.finish({ decision, updated_input: cmd.updated_input });
       return;
     }
     case 'set_permission_mode':

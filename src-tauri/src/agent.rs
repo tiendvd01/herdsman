@@ -115,6 +115,10 @@ async fn spawn_with_skills(st: &AppState, s: &Session, ws: &Workspace, warnings:
         "--data-dir".into(),
         st.data_dir.to_string_lossy().into(),
     ];
+    // hc starts the sidecar with the hc server's environment, not ours, so pass the login shell PATH.
+    if let Ok(path) = std::env::var("PATH") {
+        argv.extend(["--path".into(), path]);
+    }
     if s.engine == "codex" {
         let codex = codex_binary()?;
         argv.extend(["--codex-binary".into(), codex.to_string_lossy().into()]);

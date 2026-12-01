@@ -13,6 +13,7 @@ import { ENGINE_LABEL } from '@/components/ui/engine-icon';
 import { COLUMN, MessageList } from './MessageList';
 import { EmptySession } from './EmptySession';
 import { Composer } from '@/components/composer/Composer';
+import { QuestionCard, type UserQuestion } from '@/components/permission/QuestionCard';
 import { PermissionCard } from '@/components/permission/PermissionCard';
 
 export function SessionView({ session, ws }: { session: Session; ws: Workspace }) {
@@ -83,7 +84,9 @@ export function SessionView({ session, ws }: { session: Session; ws: Workspace }
           </div>
         </div>
       ) : null}
-      {view?.pending.map((p) => <PermissionCard key={p.id} sessionId={session.id} req={p} agentName={agentName} />)}
+      {view?.pending.map((p) => p.tool === 'UserQuestion'
+        ? <QuestionCard key={`${session.id}:${p.id}`} sessionId={session.id} requestId={p.id} questions={p.input.questions as UserQuestion[]} agentName={agentName} />
+        : <PermissionCard key={p.id} sessionId={session.id} req={p} agentName={agentName} />)}
       {!historyOnly && <Composer
         session={session}
         status={status}

@@ -2,11 +2,12 @@ import { spawn } from 'node:child_process';
 import { createInterface } from 'node:readline';
 import { realpathSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
+import { userQuestions } from './user-question.mjs';
 import { listCodexWorkspaceSkills } from './codex-skills.mjs';
 import { codexFileChangeInput, createCodexActivity } from './codex-activity.mjs';
 
 export function connectCodex(binary, cwd, onEvent = () => {}, onExit = () => {}) {
-  const child = spawn(binary, ['app-server', '--listen', 'stdio://'], {
+  const child = spawn(binary, ['app-server', '--listen', 'stdio://', '--enable', 'default_mode_request_user_input'], {
     cwd,
     stdio: ['pipe', 'pipe', 'ignore'],
   });
@@ -64,7 +65,10 @@ export function connectCodex(binary, cwd, onEvent = () => {}, onExit = () => {})
     },
     close() { child.kill(); },
   };
-  rpc.ready = rpc.request('initialize', { clientInfo: { name: 'herdsman', title: 'Herdsman', version: '0.1.0' } })
+  rpc.ready = rpc.request('initialize', {
+    clientInfo: { name: 'herdsman', title: 'Herdsman', version: '0.1.0' },
+    capabilities: { experimentalApi: true },
+  })
     .then(() => write({ method: 'initialized' }));
   return rpc;
 }
@@ -258,21 +262,23 @@ export function createCodexEngine(ctx) {
     if (id != null) {
       const command = method === 'item/commandExecution/requestApproval';
       const file = method === 'item/fileChange/requestApproval';
-      if (!command && !file) { unsupported(); return; }
+      const question = method === 'item/tool/requestUserInput';
+      if (!command && !file && !question) { unsupported(); return; }
+      const questions = question ? userQuestions(params.questions) : null;
       const item = activity.getItem(params.itemId);
       const diff = item?.changes;
       const commandText = params.command ?? item?.command;
-      const input = command && typeof commandText === 'string' && commandText.trim() &&
+      const input = question ? (questions && { questions }) : command && typeof commandText === 'string' && commandText.trim() &&
         !params.networkApprovalContext && (!params.kind || params.kind === 'command')
         ? { command: commandText, cwd: params.cwd ?? item?.cwd }
         : file && diff?.length && diff.every((change) => change.path && typeof change.diff === 'string')
           ? codexFileChangeInput(diff)
           : null;
       if (!input || !active || params.threadId !== threadId || (turnId && params.turnId && params.turnId !== turnId)) {
-        respond({ decision: 'decline' });
+        respond(question ? { answers: {} } : { decision: 'decline' });
         return;
       }
-      const tool = command ? 'Bash' : 'Edit';
+      const tool = question ? 'UserQuestion' : command ? 'Bash' : 'Edit';
       if (command) activity.start({ type: 'commandExecution', id: params.itemId, ...input, status: 'inProgress' });
       const controller = new AbortController();
       approvals.set(id, controller);
@@ -280,7 +286,15 @@ export function createCodexEngine(ctx) {
         const result = await ctx.requestPermission(tool, input, {
           tool_use_id: params.itemId, cwd: input.cwd || ctx.cwd,
         }, controller.signal);
-        if (!controller.signal.aborted) respond({ decision: result.decision === 'allow' ? 'accept' : 'decline' });
+        if (controller.signal.aborted) return;
+        if (question) {
+          const answers = result.decision === 'allow'
+            ? Object.fromEntries(questions.map(({ id }) => [id, { answers: result.updated_input.answers[id] }]))
+            : {};
+          respond({ answers });
+        } else {
+          respond({ decision: result.decision === 'allow' ? 'accept' : 'decline' });
+        }
       } finally {
         approvals.delete(id);
       }

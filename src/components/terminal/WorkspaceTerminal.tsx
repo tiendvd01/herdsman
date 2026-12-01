@@ -174,10 +174,10 @@ export default function WorkspaceTerminal({ workspaceId, address, live }: {
   }, [fontFamily, fontSize]);
 
   return (
-    <div className="relative flex min-h-0 flex-1 flex-col bg-background window-pane text-foreground">
+    <div className="relative flex min-h-0 flex-1 flex-col text-foreground">
       <div className="flex min-h-0 flex-1 flex-col p-2">
         <div ref={container} aria-label="Terminal" style={{ fontFamily, fontSize }}
-          className="min-h-0 flex-1 overflow-hidden bg-background window-pane font-mono" />
+          className="terminal-viewport min-h-0 flex-1 overflow-hidden font-mono" />
       </div>
       {!live || error ? (
         <div role="status" className="flex shrink-0 items-center gap-2 border-t border-border px-3 py-2 text-sm">

@@ -309,3 +309,35 @@ test('Claude surfaces compaction, retry, usage limit, and a failed turn with rep
     cost_usd: 0.02, cost_scope: 'session', duration_ms: 3100, model: 'claude-default',
   });
 });
+
+test('Claude AskUserQuestion returns answers keyed by the original question text', async (t) => {
+  let canUseTool;
+  let reply = { decision: 'allow', updated_input: { answers: { 'Which files?': ['Docs', 'Tests'], 'Any notes?': ['Keep it small'] } } };
+  const engine = createClaudeEngine({
+    cwd: '/tmp',
+    mode: 'ask',
+    emit() {},
+    async requestPermission(tool, input, extra) {
+      assert.equal(tool, 'UserQuestion');
+      assert.equal(input.questions[0].multiSelect, true);
+      assert.equal(input.questions[1].id, 'Any notes?');
+      assert.equal(extra.tool_use_id, 'questions');
+      return reply;
+    },
+  }, ({ options }) => {
+    canUseTool = options.canUseTool;
+    return { async *[Symbol.asyncIterator]() {} };
+  });
+  t.after(() => engine.shutdown());
+  await engine.prompt('ask me');
+  const input = { questions: [
+    { question: 'Which files?', options: [{ label: 'Docs' }, { label: 'Tests' }], multiSelect: true },
+    { question: 'Any notes?' },
+  ] };
+  assert.deepEqual(await canUseTool('AskUserQuestion', input, { toolUseID: 'questions' }), {
+    behavior: 'allow',
+    updatedInput: { ...input, answers: { 'Which files?': 'Docs, Tests', 'Any notes?': 'Keep it small' } },
+  });
+  reply = { decision: 'deny' };
+  assert.equal((await canUseTool('AskUserQuestion', input, { toolUseID: 'questions' })).behavior, 'deny');
+});

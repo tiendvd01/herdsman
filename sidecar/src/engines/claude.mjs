@@ -1,6 +1,7 @@
 // Engine Claude: Claude Agent SDK → AgentEvent chuẩn hoá (contracts/sidecar-socket.md).
 import { query } from '@anthropic-ai/claude-agent-sdk';
 import { claudeFailure, createClaudeActivity, trackClaudeTasks } from './claude-activity.mjs';
+import { userQuestions } from './user-question.mjs';
 import { trackClaudeShells } from './claude-shell.mjs';
 
 // Chế độ quyền của Herdsman → permissionMode của SDK (research R2).
@@ -139,7 +140,18 @@ export function createClaudeEngine(ctx, runQuery = query) {
       settingSources: ['user', 'project', 'local'],
       canUseTool: async (toolName, toolInput, opts) => {
         if (initial?.prompt) initial.hasOutput = true;
-        const res = await ctx.requestPermission(toolName, toolInput, { tool_use_id: opts?.toolUseID, blocked_path: opts?.blockedPath }, opts?.signal);
+        const extra = { tool_use_id: opts?.toolUseID, blocked_path: opts?.blockedPath };
+        if (toolName === 'AskUserQuestion') {
+          const questions = userQuestions(Array.isArray(toolInput.questions)
+            ? toolInput.questions.map((question) => ({ ...question, id: question?.question }))
+            : null);
+          if (!questions) return { behavior: 'deny', message: 'The question request was invalid.' };
+          const result = await ctx.requestPermission('UserQuestion', { questions }, extra, opts?.signal);
+          if (result.decision !== 'allow') return { behavior: 'deny', message: 'The user skipped the questions.' };
+          const answers = Object.fromEntries(questions.map(({ id }) => [id, result.updated_input.answers[id].join(', ')]));
+          return { behavior: 'allow', updatedInput: { ...toolInput, answers } };
+        }
+        const res = await ctx.requestPermission(toolName, toolInput, extra, opts?.signal);
         if (res.decision === 'allow') return { behavior: 'allow', updatedInput: res.updated_input ?? toolInput };
         return { behavior: 'deny', message: 'The user denied this request.' };
       },

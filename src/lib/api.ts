@@ -257,8 +257,8 @@ export const api = {
   sessionImage: (id: string, attachmentId: string) =>
     invoke<string>('session_image', { id, attachmentId }),
   sessionInterrupt: (id: string) => invoke<void>('session_interrupt', { id }),
-  sessionPermission: (id: string, requestId: string, decision: 'allow' | 'deny') =>
-    invoke<void>('session_permission', { id, requestId, decision }),
+  sessionPermission: (id: string, requestId: string, decision: 'allow' | 'deny', updatedInput?: Record<string, unknown>) =>
+    invoke<void>('session_permission', { id, requestId, decision, updatedInput }),
   sessionSetPermissionMode: (id: string, mode: PermissionMode, confirmBypass = false) =>
     invoke<void>('session_set_permission_mode', { id, mode, confirmBypass }),
   sessionListModels: (id: string) => invoke<ModelList>('session_list_models', { id }),

@@ -3,10 +3,16 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import { Client, startSidecar, tmpDataDir } from './helpers.mjs';
 
+// Smoke tests talk to real Claude; the cheapest model keeps them affordable.
+const SMOKE_MODEL = 'haiku';
+
 test('Claude Agent SDK trả lời từng lượt và gửi tiếp tin đang chờ', { skip: process.env.HERDSMAN_SKIP_SMOKE === '1', timeout: 120000 }, async () => {
-  const sc = await startSidecar({ dataDir: tmpDataDir(), engine: 'claude' });
+  const sc = await startSidecar({ dataDir: tmpDataDir(), engine: 'claude', model: SMOKE_MODEL });
   try {
     const c = await Client.connect(sc.sock);
     await c.hello();
@@ -46,7 +52,7 @@ async function waitForBashOutput(client, marker, fromSeq = 0) {
 }
 
 test('Claude sends Bash output during execution and replays output after reconnect', { skip: process.env.HERDSMAN_SKIP_SMOKE === '1', timeout: 120000 }, async () => {
-  const sc = await startSidecar({ dataDir: tmpDataDir(), engine: 'claude' });
+  const sc = await startSidecar({ dataDir: tmpDataDir(), engine: 'claude', model: SMOKE_MODEL });
   const clients = [];
   try {
     async function connect(from) {
@@ -88,7 +94,7 @@ test('Claude sends Bash output during execution and replays output after reconne
 });
 
 test('Claude keeps Bash output when the user interrupts a foreground command', { skip: process.env.HERDSMAN_SKIP_SMOKE === '1', timeout: 90000 }, async () => {
-  const sc = await startSidecar({ dataDir: tmpDataDir(), engine: 'claude' });
+  const sc = await startSidecar({ dataDir: tmpDataDir(), engine: 'claude', model: SMOKE_MODEL });
   let c;
   try {
     c = await Client.connect(sc.sock);
@@ -103,5 +109,32 @@ test('Claude keeps Bash output when the user interrupts a foreground command', {
   } finally {
     c?.close();
     await sc.stop();
+  }
+});
+
+test('Claude Bash finds tools on the PATH the app passes, not the launcher PATH', { skip: process.env.HERDSMAN_SKIP_SMOKE === '1' || process.platform === 'win32', timeout: 90000 }, async () => {
+  const bin = fs.mkdtempSync(path.join(os.tmpdir(), 'hsa-bin-'));
+  fs.writeFileSync(path.join(bin, 'herdsman-path-probe'), "#!/bin/sh\nprintf 'herdsman-path-found\\n'\n", { mode: 0o755 });
+  // hc launches the sidecar with a bare PATH (as in a GUI launch); only --path carries the tool.
+  const sc = await startSidecar({
+    dataDir: tmpDataDir(), engine: 'claude', model: SMOKE_MODEL,
+    env: { ...process.env, PATH: '/usr/bin:/bin' },
+    pathEnv: `${bin}:${process.env.PATH}`,
+  });
+  let c;
+  try {
+    c = await Client.connect(sc.sock);
+    await c.hello();
+    await c.subscribe(0);
+    c.send({ cmd: 'prompt', text: 'Use Bash to run exactly this one command: herdsman-path-probe. Do not run any other command.' });
+    const request = await c.waitFor((e) => e.type === 'permission_request' && e.tool === 'Bash', 60000);
+    c.send({ cmd: 'permission_response', id: request.id, decision: 'allow' });
+    const result = await c.waitFor((e) => e.type === 'tool_result' && e.tool_use_id === request.tool_use_id, 20000);
+    assert.equal(result.is_error, false);
+    assert.match(result.content, /herdsman-path-found/);
+  } finally {
+    c?.close();
+    await sc.stop();
+    fs.rmSync(bin, { recursive: true, force: true });
   }
 });
