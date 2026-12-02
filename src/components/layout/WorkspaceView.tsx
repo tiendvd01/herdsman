@@ -113,7 +113,7 @@ function TopBar() {
 }
 
 const tabFrame = 'flex shrink-0 items-center rounded-md border border-transparent pr-0.5 transition-colors hover:bg-muted';
-const selectedTabFrame = 'border-border bg-muted shadow-recessed';
+const selectedTabFrame = 'border-border bg-muted';
 const tabTrigger = 'max-w-[240px] justify-start gap-1.5 px-2 hover:bg-transparent focus-visible:ring-inset focus-visible:ring-offset-0 touch-none select-none';
 const tabClose = 'size-6 hover:bg-transparent focus-visible:ring-inset focus-visible:ring-offset-0';
 const contentTabFrame = 'm-2 min-h-0 min-w-0 flex-1 flex-col overflow-hidden rounded-lg';

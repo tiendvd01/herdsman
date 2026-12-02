@@ -52,7 +52,7 @@ export function QuestionCard({ sessionId, requestId, questions, agentName }: {
     <div className={`${COLUMN} min-h-0 shrink overflow-y-auto pb-3`}>
       <form
         aria-labelledby={formId}
-        className="flex flex-col gap-4 rounded-xl border border-border bg-surface p-4 shadow-raised"
+        className="flex flex-col gap-4 rounded-xl border border-border bg-surface p-4"
         onSubmit={(event) => { event.preventDefault(); void respond('allow'); }}
       >
         <h2 id={formId} className="flex items-center gap-2 text-sm font-medium">

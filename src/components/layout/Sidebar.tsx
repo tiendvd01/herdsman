@@ -63,7 +63,7 @@ export function Sidebar({ pullRequestsByProject }: { pullRequestsByProject?: Rec
             type="button"
             onClick={() => ui().setCmdOpen(true)}
             aria-keyshortcuts={shortcutLabel(paletteKey, true)}
-            className="mx-2 flex h-9 items-center gap-2 rounded-lg border border-input bg-surface px-2 text-left text-muted-foreground shadow-raised hover:bg-accent active:shadow-recessed"
+            className="mx-2 flex h-9 items-center gap-2 rounded-lg border border-input bg-surface px-2 text-left text-muted-foreground hover:bg-accent"
           >
             <Search className="size-4 shrink-0" />
             <TruncatedText className="flex-1 truncate text-xs">Search conversations, commands…</TruncatedText>
@@ -185,12 +185,12 @@ function ProjectNode({ project, reorder, switcher, pulls }: {
 
   return (
     <div className="flex flex-col">
-      <div {...(switcher ? {} : reorder.row(project.id))} className={cn('group flex items-center rounded-lg hover:bg-accent',
-        selectedProject && (selectedWs ? 'bg-muted' : 'bg-accent shadow-recessed'), reorder.indicator)}>
+      <div {...(switcher ? {} : reorder.row(project.id))} className={cn('group flex items-center rounded-lg hover:bg-sidebar-accent hover:text-sidebar-accent-foreground',
+        selectedProject && (selectedWs ? 'bg-muted' : 'bg-sidebar-accent font-medium text-sidebar-accent-foreground ring-1 ring-inset ring-sidebar-primary/25'), reorder.indicator)}>
         {switcher ?? <button
           {...reorder.item(project.id)}
           type="button"
-          className="flex h-8 min-w-0 flex-1 touch-none select-none items-center gap-1.5 rounded-lg px-1.5 text-left focus-visible:outline-2 focus-visible:outline-ring focus-visible:-outline-offset-2"
+          className="flex h-8 min-w-0 flex-1 touch-none select-none items-center gap-1.5 rounded-lg px-1.5 text-left focus-visible:outline-2 focus-visible:outline-sidebar-ring focus-visible:-outline-offset-2"
           aria-current={selectedProject ? 'true' : undefined}
           onClick={() => {
             if (!selectedProject) {
@@ -255,15 +255,15 @@ function ProjectNode({ project, reorder, switcher, pulls }: {
             const linkedPulls = isWt && !w.worktree_removed && w.branch ? pullsByBranch.get(w.branch) : undefined;
             return (
               <li key={w.id} {...workspaceOrder.row(w.id)} className={cn(workspaceOrder.indicator,
-                'group rounded-md hover:bg-accent has-[[data-state=open]]:bg-accent',
-                on && 'bg-accent shadow-recessed ring-1 ring-inset ring-primary/25')}>
+                'group rounded-md hover:bg-sidebar-accent hover:text-sidebar-accent-foreground has-[[data-state=open]]:bg-sidebar-accent has-[[data-state=open]]:text-sidebar-accent-foreground',
+                on && 'bg-sidebar-accent text-sidebar-accent-foreground ring-1 ring-inset ring-sidebar-primary/25')}>
                 <div className="flex min-h-8 items-center">
                   <button
                     {...workspaceOrder.item(w.id)}
                     type="button"
                     aria-current={on ? 'page' : undefined}
                     title={isWt ? `Worktree · ${w.branch ?? w.work_dir}` : 'Project folder'}
-                    className="flex min-w-0 flex-1 items-center gap-1.5 self-stretch touch-none select-none rounded-md pl-1.5 text-left focus-visible:outline-2 focus-visible:outline-ring focus-visible:-outline-offset-2"
+                    className="flex min-w-0 flex-1 items-center gap-1.5 self-stretch touch-none select-none rounded-md pl-1.5 text-left focus-visible:outline-2 focus-visible:outline-sidebar-ring focus-visible:-outline-offset-2"
                     onClick={() => useUiStore.getState().selectWorkspace(project.id, w.id)}
                   >
                     {running ? (
@@ -273,7 +273,7 @@ function ProjectNode({ project, reorder, switcher, pulls }: {
                     ) : (
                       <Square className="size-3.5 shrink-0 text-muted-foreground" aria-label="Project folder" />
                     )}
-                    <TruncatedText className={cn('min-w-0 flex-1 truncate text-xs', on && 'font-medium')}>{w.name ?? 'New workspace'}</TruncatedText>
+                    <TruncatedText className={cn('min-w-0 flex-1 truncate text-xs', on && 'font-medium underline underline-offset-2')}>{w.name ?? 'New workspace'}</TruncatedText>
                     {needs ? <span className="size-1.5 shrink-0 rounded-full bg-st-blocked" role="img" aria-label="Session awaiting approval" /> : null}
                   </button>
                   <WorkspaceMenu ws={w} variant="sidebar" />
@@ -288,7 +288,7 @@ function ProjectNode({ project, reorder, switcher, pulls }: {
                           type="button"
                           aria-label={`Open pull request #${pull.number} on GitHub · ${status.label}`}
                           title={`${status.label} pull request #${pull.number}`}
-                          className={cn('inline-flex min-h-6 cursor-pointer items-center rounded-full hover:underline focus-visible:outline-2 focus-visible:outline-ring focus-visible:-outline-offset-2',
+                          className={cn('inline-flex min-h-6 cursor-pointer items-center rounded-full hover:underline focus-visible:outline-2 focus-visible:outline-sidebar-ring focus-visible:-outline-offset-2',
                             pull.state === 'MERGED' && 'text-[color:color-mix(in_srgb,var(--git-graph-purple),var(--foreground)_25%)]')}
                           onClick={() => void openOriginal(repository, pull.number)}
                         >

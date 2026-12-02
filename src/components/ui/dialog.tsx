@@ -13,7 +13,7 @@ export function DialogContent({ className, bodyClassName, children, hideClose, .
       <D.Overlay className="fixed inset-0 z-50 bg-scrim" />
       <D.Content
         className={cn(
-          'fixed left-1/2 top-1/2 z-50 flex max-h-[calc(100%_-_2rem)] w-[min(480px,calc(100%-32px))] -translate-x-1/2 -translate-y-1/2 flex-col overflow-hidden rounded-xl border border-border bg-surface shadow-overlay focus:outline-none',
+          'fixed left-1/2 top-1/2 z-50 flex max-h-[calc(100%_-_2rem)] w-[min(480px,calc(100%-32px))] -translate-x-1/2 -translate-y-1/2 flex-col overflow-hidden rounded-xl border border-border bg-popover text-popover-foreground focus:outline-none',
           className,
         )}
         {...props}
@@ -22,7 +22,7 @@ export function DialogContent({ className, bodyClassName, children, hideClose, .
           {children}
         </div>
         {hideClose ? null : (
-          <D.Close className="absolute right-3 top-3 flex size-7 items-center justify-center rounded-md bg-surface text-muted-foreground hover:bg-accent hover:text-foreground" aria-label="Close">
+          <D.Close className="absolute right-3 top-3 flex size-7 items-center justify-center rounded-md bg-popover text-muted-foreground hover:bg-accent hover:text-accent-foreground" aria-label="Close">
             <X className="size-4" />
           </D.Close>
         )}

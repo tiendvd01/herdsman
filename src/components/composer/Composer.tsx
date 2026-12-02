@@ -370,7 +370,7 @@ export function Composer({
         </section>
       )}
       {slash.length ? (
-        <div className="flex max-h-72 flex-col rounded-lg border border-border bg-surface shadow-overlay p-1">
+        <div className="flex max-h-72 flex-col rounded-lg border border-border bg-surface p-1">
           <span className="shrink-0 px-2 py-1.5 text-xs font-medium text-muted-foreground">Commands</span>
           <div ref={slashListRef} role="listbox" aria-label="Slash commands" className="flex min-h-0 flex-col overflow-y-auto">
             {slash.map((s, i) => (

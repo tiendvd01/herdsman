@@ -183,7 +183,7 @@ export function CreateWorkspaceDialog({ project, open, onOpenChange }: { project
                     id={branchListId}
                     role="listbox"
                     aria-label="Available branches"
-                    className="max-h-32 overflow-y-auto overscroll-contain rounded-lg border border-border bg-code p-1 shadow-recessed"
+                    className="max-h-32 overflow-y-auto overscroll-contain rounded-lg border border-border bg-code p-1"
                   >
                     {suggestions.map((name, index) => (
                       <li

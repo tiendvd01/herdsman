@@ -144,7 +144,7 @@ function CodeFontSizePicker() {
       <div
         role="group"
         aria-label="Code font size"
-        className="grid w-32 shrink-0 grid-cols-[auto_1fr_auto] items-center rounded-lg border border-input bg-muted p-0.5 shadow-recessed"
+        className="grid w-32 shrink-0 grid-cols-[auto_1fr_auto] items-center rounded-lg border border-input bg-muted p-0.5"
       >
         <Button variant="muted" size="icon" aria-label="Decrease code font size" disabled={displayedSize <= CODE_FONT_SIZE.min} onClick={() => setSize(displayedSize - 1)}>
           <Minus />
@@ -189,7 +189,7 @@ function ThemePreviewGroup({ dark }: { dark: boolean }) {
             <RadioGroupItem
               value={id}
               aria-label={name}
-              className="group flex min-w-0 cursor-pointer flex-col gap-2 rounded-xl border-2 bg-surface p-2 text-left shadow-raised hover:bg-accent aria-checked:shadow-recessed focus-visible:ring-offset-2 focus-visible:ring-offset-background aria-checked:border-primary"
+              className="group flex min-w-0 cursor-pointer flex-col gap-2 rounded-xl border-2 bg-surface p-2 text-left hover:bg-accent focus-visible:ring-offset-2 focus-visible:ring-offset-background aria-checked:border-primary"
             >
               <span
                 aria-hidden="true"
@@ -249,7 +249,7 @@ export function ThemePicker() {
   const theme = useUiStore((s) => s.theme);
   const setTheme = useUiStore((s) => s.setTheme);
   return (
-    <RadioGroup orientation="horizontal" value={theme} onValueChange={(value) => setTheme(value as typeof theme)} aria-label="Theme" className="inline-flex rounded-lg border border-border bg-muted p-0.5 shadow-recessed">
+    <RadioGroup orientation="horizontal" value={theme} onValueChange={(value) => setTheme(value as typeof theme)} aria-label="Theme" className="inline-flex rounded-lg border border-border bg-muted p-0.5">
       {THEMES.map(({ value, label, Icon }) => {
         const on = theme === value;
         return (
@@ -309,7 +309,7 @@ export function FontPicker({ kind }: { kind: FontKind }) {
       >
         <PopoverTrigger
           aria-label={label}
-          className="inline-flex h-8 w-[220px] items-center justify-between gap-2 rounded-md border border-input bg-surface px-3 text-sm shadow-raised hover:bg-accent active:shadow-recessed"
+          className="inline-flex h-8 w-[220px] items-center justify-between gap-2 rounded-md border border-input bg-surface px-3 text-sm hover:bg-accent"
         >
           <TruncatedText className="truncate" style={{ fontFamily: fontStack(kind, current.id) }}>
             {current.label}

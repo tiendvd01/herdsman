@@ -87,6 +87,7 @@ describe('theme on <html>', () => {
     });
     act(() => useUiStore.setState({ lightTheme: 'sepia' }));
     expect(result.current.id).toBe('sepia');
+    expect(result.current.colors.popover).toBe(result.current.colors.surface);
   });
 
   it('a missing or wrong-brightness theme falls back to the default', () => {
@@ -114,6 +115,7 @@ describe('theme on <html>', () => {
     } }));
     bootTheme();
     expect(html().style.getPropertyValue('--background')).toBe('#fbf7ef');
+    expect(html().style.getPropertyValue('--popover')).toBe(html().style.getPropertyValue('--surface'));
     expect(html().style.getPropertyValue('--git-ignored-fg')).toMatch(/^#[\da-f]{6}$/i);
   });
 });

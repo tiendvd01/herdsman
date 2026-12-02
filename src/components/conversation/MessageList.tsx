@@ -256,7 +256,7 @@ function ItemView({ item, sessionId, onSelect, openFile }: {
               ))}
             </div>
           )}
-          <div className="rounded-xl bg-muted px-3 py-2 shadow-recessed text-content whitespace-pre-wrap break-words">
+          <div className="rounded-xl bg-muted px-3 py-2 text-content whitespace-pre-wrap break-words">
             {item.source === 'hc_send' ? (
               <div className="mb-1 flex items-center gap-1 text-xs text-muted-foreground">
                 <Terminal className="size-3" /> via hc send

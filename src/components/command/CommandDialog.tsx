@@ -95,7 +95,7 @@ export function CommandDialog() {
         <D.Overlay className="fixed inset-0 z-50 bg-scrim" />
         <D.Content
           aria-describedby={undefined}
-          className="fixed left-1/2 top-[min(12%,120px)] z-50 flex max-h-[82%] w-[min(600px,calc(100%-32px))] -translate-x-1/2 flex-col overflow-hidden rounded-xl border border-border bg-surface shadow-overlay focus:outline-none"
+          className="fixed left-1/2 top-[min(12%,120px)] z-50 flex max-h-[82%] w-[min(600px,calc(100%-32px))] -translate-x-1/2 flex-col overflow-hidden rounded-xl border border-border bg-surface focus:outline-none"
         >
           <D.Title className="sr-only">Command menu</D.Title>
           {open ? <CommandBody close={() => setOpen(false)} /> : null}
@@ -357,7 +357,7 @@ function CommandBody({ close }: { close: () => void }) {
   return (
     <>
       <div className="flex h-12 shrink-0 items-center gap-2 border-b border-border px-3 text-muted-foreground">
-        <div className="flex h-8 min-w-0 flex-1 items-center gap-2 rounded-md bg-code px-2 shadow-recessed has-[:focus-visible]:inset-ring-2 has-[:focus-visible]:inset-ring-ring">
+        <div className="flex h-8 min-w-0 flex-1 items-center gap-2 rounded-md border border-input bg-code px-2 has-[:focus-visible]:inset-ring-2 has-[:focus-visible]:inset-ring-ring">
           <Search aria-hidden="true" className="size-4 shrink-0" />
           <input
             type="search"

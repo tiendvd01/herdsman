@@ -5,20 +5,11 @@
 
 @custom-variant dark (&:where(.dark, .dark *));
 
-/* Elevation follows the active surface color, including custom palettes. */
 :root {
-  --radius: 10px;
-  --shadow-highlight: color-mix(in srgb, var(--surface), white 72%);
-  --shadow-shade: color-mix(in srgb, var(--surface), black 21%);
-  --shadow-overlay-ink: color-mix(in srgb, black 24%, transparent);
+  --radius: 4px;
   /* Spec 006: content text-size offset, set from the store (−2…+4px). */
   --content-step: 0px;
   --code-content-size: var(--code-font-size, calc(var(--text-xs) + var(--content-step)));
-}
-
-:root.dark {
-  --shadow-highlight: color-mix(in srgb, var(--surface), white 14%);
-  --shadow-shade: color-mix(in srgb, var(--surface), black 55%);
 }
 
 .terminal-viewport .xterm .xterm-viewport {
@@ -56,14 +47,13 @@
 }
 
 @theme inline {
-  --radius-sm: calc(var(--radius) - 4px);
-  --radius-md: calc(var(--radius) - 2px);
+  --radius-sm: calc(var(--radius) * 0.6);
+  --radius-md: calc(var(--radius) * 0.8);
   --radius-lg: var(--radius);
-  --radius-xl: calc(var(--radius) + 4px);
-  --shadow-raised: -1px -1px 3px var(--shadow-highlight), 2px 2px 4px var(--shadow-shade);
-  --shadow-panel: -2px -2px 6px var(--shadow-highlight), 4px 4px 10px var(--shadow-shade);
-  --shadow-overlay: 0 3px 6px var(--shadow-overlay-ink), 0 10px 24px var(--shadow-overlay-ink);
-  --shadow-recessed: inset 2px 2px 5px var(--shadow-shade), inset -1px -1px 4px var(--shadow-highlight);
+  --radius-xl: calc(var(--radius) * 1.4);
+  --radius-2xl: calc(var(--radius) * 1.8);
+  --radius-3xl: calc(var(--radius) * 2.2);
+  --radius-4xl: calc(var(--radius) * 2.6);
 }
 
 @layer base {
@@ -211,7 +201,7 @@
   font-size: var(--code-content-size);
   background: var(--muted);
   padding: calc(var(--spacing) * .5) var(--spacing);
-  border-radius: calc(var(--radius) - 4px);
+  border-radius: calc(var(--radius) * 0.5);
 }
 .prose-hs .hs-table {
   overflow-x: auto;

@@ -64,7 +64,7 @@ export function WorkspaceMenu({ ws, variant = 'header' }: { ws: Workspace; varia
             onClick={(e) => e.stopPropagation()}
             className={cn(
               variant === 'sidebar' &&
-                'shrink-0 bg-accent opacity-0 hover:bg-background group-hover:opacity-100 focus-visible:opacity-100 data-[state=open]:opacity-100',
+                'mr-1 shrink-0 opacity-0 hover:bg-sidebar-primary/10 active:bg-sidebar-primary/20 group-hover:opacity-100 focus-visible:opacity-100 data-[state=open]:bg-sidebar-primary/10 data-[state=open]:opacity-100',
             )}
           >
             <MoreHorizontal />

@@ -25,7 +25,7 @@ export function Chart({ code }: { code: string }) {
           actions: false,
           renderer: 'svg',
           theme: dark ? 'dark' : undefined,
-          config: { background: 'transparent', font, mark: { color: k.primary }, range: { category: [k.primary, k.working, k.blocked, k.done, k.idle, k.error] }, axisX: { labelAngle: 0, domain: false, ticks: false, labelPadding: 8 },
+          config: { background: 'transparent', font, mark: { color: k.chart_1 }, range: { category: [k.chart_1, k.chart_2, k.chart_3, k.chart_4, k.chart_5, k.error] }, axisX: { labelAngle: 0, domain: false, ticks: false, labelPadding: 8 },
             axisY: { domain: false, ticks: false, gridDash: [3, 3], labelPadding: 6 },
             view: { stroke: null },
             scale: { bandPaddingInner: 0.45, bandPaddingOuter: 0.25 },
@@ -51,7 +51,7 @@ export function Chart({ code }: { code: string }) {
     );
   }
   return (
-    <div ref={wrapRef} className="my-2 rounded-xl border border-border bg-surface p-4 shadow-panel" data-testid="chart">
+    <div ref={wrapRef} className="my-2 rounded-xl border border-border bg-card text-card-foreground p-4" data-testid="chart">
       <div ref={target} className="w-full" />
     </div>
   );

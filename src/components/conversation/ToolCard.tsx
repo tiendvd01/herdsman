@@ -126,7 +126,7 @@ export function ToolCard({ item, disconnected = false, action, openFile, session
     </>
   );
   return (
-    <div className={cn('overflow-hidden rounded-lg border bg-surface shadow-raised', error ? 'border-destructive/40' : 'border-border')}>
+    <div className={cn('overflow-hidden rounded-lg border bg-surface', error ? 'border-destructive/40' : 'border-border')}>
       <div className="flex items-center">
         {openPath ? (
           <div className="flex min-w-0 flex-1 items-center gap-2 pl-3">

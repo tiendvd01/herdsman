@@ -445,7 +445,7 @@ export function PullRequestsView({ tracker }: { tracker: Tracker }) {
                                 const idForRow = rowId(id, repository, pr.number);
                                 return (
                                   <button type="button" key={pr.number} id={idForRow}
-                                    className="group grid min-w-0 cursor-pointer grid-cols-[auto_minmax(0,1fr)_auto] items-start gap-3 rounded-lg border border-border bg-surface px-3 py-3 text-left shadow-raised active:shadow-recessed transition-colors hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+                                    className="group grid min-w-0 cursor-pointer grid-cols-[auto_minmax(0,1fr)_auto] items-start gap-3 rounded-lg border border-border bg-surface px-3 py-3 text-left transition-colors hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
                                     onClick={() => {
                                       resume.current = { top: scroll.current?.scrollTop ?? 0, row: idForRow, view, project: tracker.projectId };
                                       tracker.openDetail(id, repository, pr.number);
@@ -508,7 +508,7 @@ export function PullRequestsView({ tracker }: { tracker: Tracker }) {
                       {notifications.map((item) => {
                         const { label, frame, iconColor, Icon } = getNotificationType(item.event.kind);
                         return (
-                          <li key={`${item.repository}:${item.event.key}`} className={`min-w-0 rounded-lg border shadow-raised ${frame}`}>
+                          <li key={`${item.repository}:${item.event.key}`} className={`min-w-0 rounded-lg border ${frame}`}>
                             <Button variant="ghost" size="sm"
                               className="grid h-auto w-full min-w-0 cursor-pointer grid-cols-[0.375rem_minmax(0,1fr)_auto] items-start gap-2 whitespace-normal py-3 text-left hover:bg-foreground/5 active:bg-foreground/10 focus-visible:ring-inset focus-visible:ring-offset-0"
                               onClick={() => {

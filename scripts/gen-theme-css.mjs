@@ -3,9 +3,19 @@
 import { readFileSync, writeFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { themeRolesCss } from '../src/theme/roles.ts';
+import { cssVars, resolveTheme } from '../src/theme/resolve.ts';
+import { parseThemeFile } from '../src/theme/schema.ts';
 
 const out = fileURLToPath(new URL('../src/styles/theme-roles.css', import.meta.url));
-const css = themeRolesCss();
+const defaults = [['light', ':root'], ['dark', '.dark']].map(([id, selector]) => {
+  const filename = id + '.json';
+  const raw = readFileSync(new URL('../src/theme/builtin/' + filename, import.meta.url), 'utf8');
+  const parsed = parseThemeFile(filename, raw, 'builtin');
+  if (!parsed.ok) throw new Error(parsed.error.message);
+  const entries = Object.entries(cssVars(resolveTheme(parsed.theme)));
+  return [selector + ' {', ...entries.map(([name, value]) => '  ' + name + ': ' + value + ';'), '}'].join('\n');
+});
+const css = themeRolesCss() + '\n' + defaults.join('\n\n') + '\n';
 if (process.argv.includes('--check')) {
   let cur = '';
   try { cur = readFileSync(out, 'utf8'); } catch {}
