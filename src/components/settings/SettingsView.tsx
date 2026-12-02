@@ -21,6 +21,8 @@ import { Button } from '@/components/ui/button';
 import { Switch } from '@/components/ui/switch';
 import { Input } from '@/components/ui/input';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
+import { ModuleHeader } from '@/components/layout/ModuleHeader';
+import { SidebarLayout } from '@/components/layout/SidebarLayout';
 
 const SECTIONS = [
   { id: 'appearance', label: 'Appearance', Icon: Paintbrush, Content: AppearanceSection },
@@ -28,31 +30,36 @@ const SECTIONS = [
   { id: 'notifications', label: 'Notifications', Icon: Bell, Content: NotificationsSection },
   { id: 'github', label: 'GitHub', Icon: GitPullRequest, Content: GitHubSettingsSection },
 ] as const;
-type SectionId = (typeof SECTIONS)[number]['id'];
+export type SettingsSection = (typeof SECTIONS)[number]['id'];
 
-export function SettingsView() {
-  const [section, setSection] = useState<SectionId>('appearance');
+export function SettingsSidebar({ section, onSelect }: {
+  section: SettingsSection;
+  onSelect: (section: SettingsSection) => void;
+}) {
+  return (
+    <SidebarLayout className="w-52">
+      <nav aria-label="Settings sections" className="flex min-h-0 flex-1 flex-col gap-1 overflow-y-auto py-2 -mx-2 px-2">
+        {SECTIONS.map(({ id, label, Icon }) => (
+          <Button key={id} variant={section === id ? 'secondary' : 'ghost'} size="sm"
+            aria-current={section === id ? 'page' : undefined} onClick={() => onSelect(id)}
+            className="shrink-0 justify-start">
+            <Icon aria-hidden="true" />
+            {label}
+          </Button>
+        ))}
+      </nav>
+    </SidebarLayout>
+  );
+}
+
+export function SettingsView({ section }: { section: SettingsSection }) {
   const { label, Content } = SECTIONS.find((item) => item.id === section) ?? SECTIONS[0];
   return (
     <section aria-labelledby="settings-title" className="flex min-h-0 flex-1 flex-col">
-      <header className="flex h-14 shrink-0 items-center border-b border-border px-4">
-        <h1 id="settings-title" className="text-sm font-semibold">Settings</h1>
-      </header>
-      <div className="flex min-h-0 flex-1">
-        <nav aria-label="Settings sections" className="flex w-[180px] shrink-0 flex-col gap-0.5 border-r border-border bg-surface p-2">
-          {SECTIONS.map(({ id, label, Icon }) => (
-            <Button key={id} variant={section === id ? 'secondary' : 'muted'} size="sm"
-              aria-current={section === id ? 'page' : undefined} onClick={() => setSection(id)}
-              className="justify-start px-2">
-              <Icon aria-hidden="true" />
-              {label}
-            </Button>
-          ))}
-        </nav>
-        <div className="min-h-0 min-w-0 flex-1 overflow-y-auto px-6 py-4">
-          <h2 className="text-sm font-semibold">{label}</h2>
-          <Content />
-        </div>
+      <ModuleHeader id="settings-title" title="Settings" />
+      <div className="min-h-0 flex-1 overflow-y-auto px-6 py-4">
+        <h2 className="text-sm font-semibold">{label}</h2>
+        <Content />
       </div>
     </section>
   );

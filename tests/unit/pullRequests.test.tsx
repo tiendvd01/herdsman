@@ -13,7 +13,10 @@ vi.mock('@tauri-apps/api/window', () => ({ getCurrentWindow: () => ({ onCloseReq
 vi.mock('@/components/layout/Sidebar', () => ({ Sidebar: () => <nav aria-label="Project sidebar" /> }));
 vi.mock('@/components/layout/WorkspaceView', () => ({ WorkspaceView: () => <section aria-label="Active workspace" /> }));
 vi.mock('@/components/panels/RightPanel', () => ({ RightPanel: () => <aside aria-label="Right panel" /> }));
-vi.mock('@/components/settings/SettingsView', () => ({ SettingsView: () => <h1>Settings</h1> }));
+vi.mock('@/components/settings/SettingsView', async (importOriginal) => ({
+  ...await importOriginal<typeof import('@/components/settings/SettingsView')>(),
+  SettingsView: ({ section }: { section: string }) => <><h1>Settings</h1><h2>Settings: {section}</h2></>,
+}));
 vi.mock('@/components/settings/ProjectSkillsSection', () => ({ ProjectSkillsSection: ({ projectId }: { projectId: string }) => <p>Project skill configuration: {projectId}</p> }));
 vi.mock('@/components/layout/ZoomIndicator', () => ({ ZoomIndicator: () => null }));
 vi.mock('@/lib/zoomShortcuts', () => ({ useZoomEffect: () => {} }));
@@ -216,7 +219,7 @@ it('opens a separate PR screen, filters content and routes unread events without
   }
 });
 
-it('opens Skills and Settings as separate screens inside the main content', () => {
+it('keeps module headings in main and shows the Settings heading once', () => {
   useUiStore.getState().setScreen('projects');
   useUiStore.getState().selectWorkspace('a', 'workspace-a');
   native.invoke.mockResolvedValue({ projects: {}, notifications: [] });
@@ -224,7 +227,14 @@ it('opens Skills and Settings as separate screens inside the main content', () =
 
   fireEvent.click(screen.getByRole('button', { name: 'Settings' }));
   expect(screen.getByRole('button', { name: 'Settings', current: 'page' })).toBeTruthy();
-  expect(screen.getByRole('main').contains(screen.getByRole('heading', { name: 'Settings' }))).toBe(true);
+  const main = screen.getByRole('main');
+  const settingsNav = screen.getByRole('navigation', { name: 'Settings sections' });
+  expect(main.contains(settingsNav)).toBe(false);
+  expect(main.contains(screen.getByRole('heading', { name: 'Settings' }))).toBe(true);
+  expect(within(settingsNav.parentElement!).queryByText('Settings')).toBeNull();
+  expect(main.contains(screen.getByRole('heading', { name: 'Settings: appearance' }))).toBe(true);
+  fireEvent.click(within(settingsNav).getByRole('button', { name: 'Notifications' }));
+  expect(main.contains(screen.getByRole('heading', { name: 'Settings: notifications' }))).toBe(true);
   expect(screen.queryByRole('dialog')).toBeNull();
   expect(screen.queryByRole('region', { name: 'Active workspace' })).toBeNull();
 
@@ -236,7 +246,7 @@ it('opens Skills and Settings as separate screens inside the main content', () =
   fireEvent.click(picker.getByRole('button', { name: 'Project B' }));
   expect(screen.getByRole('main').contains(screen.getByText('Project skill configuration: b'))).toBe(true);
   expect(useUiStore.getState().workspaceId).toBe('workspace-a');
-  expect(screen.queryByRole('heading', { name: 'Settings' })).toBeNull();
+  expect(screen.queryByRole('navigation', { name: 'Settings sections' })).toBeNull();
 
   const skillsHeader = screen.getByRole('heading', { name: 'Skills' }).closest('header');
   fireEvent.click(screen.getByRole('button', { name: 'Pull Requests' }));

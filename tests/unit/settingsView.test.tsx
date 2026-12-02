@@ -1,3 +1,4 @@
+import { useState } from 'react';
 import { TooltipProvider } from '@/components/ui/tooltip';
 import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, fireEvent, render as rtlRender, screen, waitFor, within } from '@testing-library/react';
@@ -15,7 +16,7 @@ vi.mock('@/lib/api', () => ({
 }));
 
 import { api } from '@/lib/api';
-import { SettingsView } from '@/components/settings/SettingsView';
+import { SettingsSidebar, SettingsView, type SettingsSection } from '@/components/settings/SettingsView';
 import { ProjectSkillsSection } from '@/components/settings/ProjectSkillsSection';
 import { applyFonts, useThemeEffect } from '@/lib/theme';
 import { builtinThemes } from '@/theme/catalog';
@@ -39,6 +40,16 @@ beforeEach(() => {
 });
 
 const render = (ui: React.ReactElement) => rtlRender(<QueryClientProvider client={new QueryClient()}><TooltipProvider>{ui}</TooltipProvider></QueryClientProvider>);
+
+function SettingsScreen() {
+  const [section, setSection] = useState<SettingsSection>('appearance');
+  return (
+    <>
+      <SettingsSidebar section={section} onSelect={setSection} />
+      <SettingsView section={section} />
+    </>
+  );
+}
 
 describe('SettingsView', () => {
   it('manages skills for the selected project and shows native skills as read only', async () => {
@@ -64,7 +75,7 @@ describe('SettingsView', () => {
   });
 
   it('shows Appearance by default in the Settings page', () => {
-    render(<SettingsView />);
+    render(<SettingsScreen />);
     expect(screen.getByRole('heading', { name: 'Settings' })).toBeTruthy();
     expect(screen.queryByRole('dialog')).toBeNull();
     expect(screen.queryByRole('button', { name: 'Skills' })).toBeNull();
@@ -86,7 +97,7 @@ describe('SettingsView', () => {
       expect(useUiStore.getState()).not.toHaveProperty('windowTransparency');
       expect(useUiStore.getState()).not.toHaveProperty('backgroundBlur');
 
-      render(<SettingsView />);
+      render(<SettingsScreen />);
       expect(screen.queryByRole('slider', { name: 'Window transparency' })).toBeNull();
       expect(screen.queryByRole('slider', { name: 'Background blur' })).toBeNull();
     } finally {
@@ -100,7 +111,7 @@ describe('SettingsView', () => {
   it('selects and restores the GitHub account independently of the CLI default', async () => {
     useUiStore.getState().setGitHubAccount(null);
     try {
-      render(<SettingsView />);
+      render(<SettingsScreen />);
       fireEvent.click(screen.getByRole('button', { name: 'GitHub' }));
       const account = screen.getByRole('combobox', { name: 'GitHub account' });
       expect(account.textContent).toContain('GitHub CLI default');
@@ -127,7 +138,7 @@ describe('SettingsView', () => {
         localStorage.setItem(key, JSON.stringify({ state: { theme: 'system' }, version: 4 }));
         await useUiStore.persist.rehydrate();
       });
-      render(<SettingsView />);
+      render(<SettingsScreen />);
       fireEvent.click(screen.getByRole('button', { name: 'Notifications' }));
       expect(screen.getByRole('heading', { name: 'Notifications' })).toBeTruthy();
       const completion = screen.getByRole('switch', { name: 'Agent completion notifications' });
@@ -168,7 +179,7 @@ describe('SettingsView', () => {
   });
 
   it('switches theme from the radio group', () => {
-    render(<SettingsView />);
+    render(<SettingsScreen />);
     const group = screen.getByRole('radiogroup', { name: 'Theme' });
     expect(group.querySelector('[aria-checked="true"]')?.textContent).toBe('System');
     fireEvent.click(within(group).getByRole('radio', { name: 'Dark' }));
@@ -178,7 +189,7 @@ describe('SettingsView', () => {
   it('previews and applies both new palettes and restores independent selections', async () => {
     function SettingsWithTheme() {
       useThemeEffect();
-      return <SettingsView />;
+      return <SettingsScreen />;
     }
 
     const root = document.documentElement;
@@ -257,7 +268,7 @@ describe('SettingsView', () => {
       file: 'custom-night.json',
       text: JSON.stringify({ name: 'Custom Night', appearance: 'dark', background: '#202020', foreground: '#ffffff' }),
     }] });
-    render(<SettingsView />);
+    render(<SettingsScreen />);
     const dark = within(screen.getByRole('radiogroup', { name: 'Dark themes' }));
     const custom = dark.getByRole('radio', { name: 'Custom Night' });
     fireEvent.click(custom);
@@ -268,7 +279,7 @@ describe('SettingsView', () => {
   });
 
   it('shows Reset only for a non-default font and resets it', () => {
-    render(<SettingsView />);
+    render(<SettingsScreen />);
     expect(screen.queryByRole('button', { name: 'Reset code font' })).toBeNull();
     act(() => useUiStore.getState().setCodeFont('menlo'));
     expect(screen.getByRole('button', { name: 'Code font' }).textContent).toContain('Menlo');
@@ -279,7 +290,7 @@ describe('SettingsView', () => {
   it('applies and restores a code font size independently of content text size', async () => {
     function SettingsWithZoom() {
       useZoomEffect();
-      return <SettingsView />;
+      return <SettingsScreen />;
     }
 
     const rootStyle = document.documentElement.style;
@@ -320,7 +331,7 @@ describe('SettingsView', () => {
   });
 
   it('lists installed families, filters by search and picks one', async () => {
-    render(<SettingsView />);
+    render(<SettingsScreen />);
     fireEvent.click(screen.getByRole('button', { name: 'Interface font' }));
     expect(await screen.findByRole('option', { name: /Georgia/ })).toBeTruthy();
     expect(screen.getByRole('option', { name: /Geist/ }).getAttribute('aria-selected')).toBe('true');
@@ -331,7 +342,7 @@ describe('SettingsView', () => {
   });
 
   it('selects a code font with the keyboard and restores the saved choice and Reset', async () => {
-    render(<SettingsView />);
+    render(<SettingsScreen />);
     fireEvent.click(screen.getByRole('button', { name: 'Code font' }));
     const option = await screen.findByRole('option', { name: 'Menlo' });
     expect(option.querySelector('span')?.style.fontFamily).toContain('Menlo');
@@ -362,7 +373,7 @@ describe('SettingsView', () => {
   });
 
   it('lists built-in themes by brightness in the Light and Dark galleries', () => {
-    render(<SettingsView />);
+    render(<SettingsScreen />);
     const light = within(screen.getByRole('radiogroup', { name: 'Light themes' }));
     const dark = within(screen.getByRole('radiogroup', { name: 'Dark themes' }));
     expect(light.getAllByRole('radio').map((radio) => radio.getAttribute('aria-label'))).toEqual(['Light', 'Paper', 'Clear Light', 'Minimal']);
@@ -372,7 +383,7 @@ describe('SettingsView', () => {
   });
 
   it('shows where custom themes go and that nothing is wrong', () => {
-    render(<SettingsView />);
+    render(<SettingsScreen />);
     expect(screen.getByText('Custom themes')).toBeTruthy();
     expect(screen.getByText('No problems found')).toBeTruthy();
   });
@@ -384,7 +395,7 @@ describe('SettingsView', () => {
         { file: 'sepia.json', text: '{"background":"#fbf7ef","foreground":"#2a2622"}' },
       ],
     });
-    render(<SettingsView />);
+    render(<SettingsScreen />);
     const list = screen.getByLabelText('Theme problems');
     expect(list.textContent).toContain('bad.json · background');
     expect(list.textContent).toContain('skipped');
