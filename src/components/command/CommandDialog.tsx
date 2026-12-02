@@ -95,7 +95,7 @@ export function CommandDialog() {
         <D.Overlay className="fixed inset-0 z-50 bg-scrim" />
         <D.Content
           aria-describedby={undefined}
-          className="fixed left-1/2 top-[min(12%,120px)] z-50 flex max-h-[82%] w-[min(600px,calc(100%-32px))] -translate-x-1/2 flex-col overflow-hidden rounded-xl border border-border glass-overlay focus:outline-none"
+          className="fixed left-1/2 top-[min(12%,120px)] z-50 flex max-h-[82%] w-[min(600px,calc(100%-32px))] -translate-x-1/2 flex-col overflow-hidden rounded-xl border border-border bg-surface shadow-overlay focus:outline-none"
         >
           <D.Title className="sr-only">Command menu</D.Title>
           {open ? <CommandBody close={() => setOpen(false)} /> : null}

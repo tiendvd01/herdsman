@@ -1,5 +1,7 @@
 # Specification Quality Checklist: Độ trong suốt và độ mờ cửa sổ
 
+> Tài liệu lịch sử. Tính năng đã được gỡ. Xem [trạng thái hiện tại](../spec.md).
+
 **Purpose**: Xác nhận đặc tả đủ điều kiện lập kế hoạch.  
 **Created**: 2026-11-30  
 **Feature**: [Spec](../spec.md)

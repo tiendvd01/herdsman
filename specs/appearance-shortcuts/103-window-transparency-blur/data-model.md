@@ -1,5 +1,7 @@
 # Data Model
 
+> Tài liệu lịch sử. Tính năng đã được gỡ. Xem [trạng thái hiện tại](spec.md).
+
 Hai giá trị cục bộ trong `herdsman-ui`.
 
 - `windowTransparency`: số nguyên 0–40, mặc định 0.

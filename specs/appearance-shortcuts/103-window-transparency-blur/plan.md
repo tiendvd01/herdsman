@@ -1,5 +1,7 @@
 # Implementation Plan: Độ trong suốt và độ mờ cửa sổ
 
+> Tài liệu lịch sử. Tính năng đã được gỡ. Xem [trạng thái hiện tại](spec.md).
+
 **Branch**: `master` | **Date**: 2026-11-30 | **Spec**: [Đặc tả](spec.md)
 
 ## Summary

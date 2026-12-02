@@ -8,6 +8,8 @@
 
 **Input**: User description: “T muốn adopt tất cả component của glasscn ( xem docs ) để dùng cho app này”
 
+> Cập nhật 2026-12-02. Giao diện hiện dùng nền đặc theo theme. Nền trong suốt và hiệu ứng blur đã được gỡ cùng [tính năng 103](../103-window-transparency-blur/spec.md). Các yêu cầu về hiệu ứng kính dưới đây ghi lại đề xuất ban đầu.
+
 ## User Scenarios & Testing *(mandatory)*
 
 ### User Story 1 - Dùng giao diện Glasscn xuyên suốt app (Priority: P1)

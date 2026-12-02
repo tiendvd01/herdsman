@@ -95,7 +95,7 @@ Khi chạy script tạo feature trực tiếp, truyền `--module <module>` vào
 - [065 · Sidebar danh sách project cho Pull Requests và Skills](appearance-shortcuts/065-add-project-sidebar/spec.md)
 - [080 · Rút gọn đường dẫn thư mục cá nhân](appearance-shortcuts/080-shorten-home-paths/spec.md)
 - [102 · Áp dụng Glasscn trên toàn Herdsman](appearance-shortcuts/102-adopt-glasscn/spec.md)
-- [103 · Độ trong suốt và độ mờ cửa sổ](appearance-shortcuts/103-window-transparency-blur/spec.md)
+- [103 · Độ trong suốt và độ mờ cửa sổ (đã gỡ)](appearance-shortcuts/103-window-transparency-blur/spec.md)
 
 ## Terminal và cửa sổ output
 

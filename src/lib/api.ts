@@ -193,7 +193,6 @@ export const api = {
     invoke<void>('project_markdown_download', { projectId, workspaceId, path, text }),
 
   appInfo: () => invoke<AppInfo>('app_info'),
-  setWindowBackgroundBlur: (strength: number) => invoke<boolean>('set_window_background_blur', { strength }),
   githubAccounts: () => invoke<string[]>('github_accounts'),
   fontFamilies: () => invoke<string[]>('font_families'),
   terminalFontData: (family: string) => invoke<ArrayBuffer>('terminal_font_data', { family }),

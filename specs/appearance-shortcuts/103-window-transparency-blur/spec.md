@@ -1,7 +1,11 @@
 # Feature Specification: Độ trong suốt và độ mờ cửa sổ
 
 **Created**: 2026-11-30  
-**Status**: Implemented
+**Status**: Removed (2026-12-02)
+
+Herdsman hiện dùng nền đặc theo theme cho cửa sổ, thanh bên, menu và hộp thoại. Settings → Appearance đã bỏ hai tuỳ chọn Window transparency và Background blur. Khi nâng cấp, app xoá hai giá trị cũ và giữ theme đã lưu.
+
+Các phần dưới đây lưu lại đặc tả ban đầu.
 
 ## User Scenarios & Testing
 

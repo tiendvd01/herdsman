@@ -71,38 +71,24 @@ describe('SettingsView', () => {
     expect(screen.getByRole('button', { name: 'Appearance' }).getAttribute('aria-current')).toBe('page');
   });
 
-  it('restores window appearance defaults and saves both slider values independently', async () => {
+  it('drops legacy window effects while restoring the saved theme', async () => {
     const key = 'herdsman-ui';
     const previous = localStorage.getItem(key)!;
     try {
       await act(async () => {
-        localStorage.setItem(key, JSON.stringify({ state: { theme: 'system' }, version: 4 }));
+        localStorage.setItem(key, JSON.stringify({
+          state: { theme: 'dark', windowTransparency: 30, backgroundBlur: 65 },
+          version: 4,
+        }));
         await useUiStore.persist.rehydrate();
       });
+      expect(useUiStore.getState().theme).toBe('dark');
+      expect(useUiStore.getState()).not.toHaveProperty('windowTransparency');
+      expect(useUiStore.getState()).not.toHaveProperty('backgroundBlur');
+
       render(<SettingsView />);
-      const transparency = screen.getByRole('slider', { name: 'Window transparency' });
-      const blur = screen.getByRole('slider', { name: 'Background blur' });
-      expect(transparency.getAttribute('aria-valuetext')).toBe('0%');
-      expect(blur.getAttribute('aria-valuetext')).toBe('0%');
-
-      fireEvent.change(transparency, { target: { value: '30' } });
-      expect(blur.getAttribute('aria-valuetext')).toBe('0%');
-      fireEvent.change(blur, { target: { value: '65' } });
-      const saved = localStorage.getItem(key)!;
-      await act(async () => {
-        useUiStore.setState({ windowTransparency: 0, backgroundBlur: 0 });
-        localStorage.setItem(key, saved);
-        await useUiStore.persist.rehydrate();
-      });
-      expect(transparency.getAttribute('aria-valuetext')).toBe('30%');
-      expect(blur.getAttribute('aria-valuetext')).toBe('65%');
-
-      await act(async () => {
-        localStorage.setItem(key, JSON.stringify({ state: { windowTransparency: 500, backgroundBlur: 'bad' }, version: 4 }));
-        await useUiStore.persist.rehydrate();
-      });
-      expect(transparency.getAttribute('aria-valuetext')).toBe('40%');
-      expect(blur.getAttribute('aria-valuetext')).toBe('0%');
+      expect(screen.queryByRole('slider', { name: 'Window transparency' })).toBeNull();
+      expect(screen.queryByRole('slider', { name: 'Background blur' })).toBeNull();
     } finally {
       await act(async () => {
         localStorage.setItem(key, previous);

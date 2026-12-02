@@ -216,10 +216,7 @@ pub fn run() {
         .plugin(tauri_plugin_notification::init())
         .setup(|app| {
             #[cfg(target_os = "macos")]
-            {
-                set_dock_icon();
-                commands::settings::observe_reduce_transparency(app.handle());
-            }
+            set_dock_icon();
             let handle = app.handle().clone();
             let data_dir = match std::env::var_os("HERDSMAN_DATA_DIR") {
                 Some(path) => PathBuf::from(path),
@@ -283,7 +280,6 @@ pub fn run() {
             workspace_terminal::workspace_terminal_resize,
             workspace_terminal::workspace_terminal_detach,
             commands::settings::app_info,
-            commands::settings::set_window_background_blur,
             commands::settings::font_families,
             commands::settings::terminal_font_data,
             commands::settings::theme_files,

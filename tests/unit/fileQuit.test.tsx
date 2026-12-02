@@ -3,7 +3,6 @@ import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-libra
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { AppShell } from '@/components/layout/AppShell';
 import { useFileStore } from '@/stores/useFileStore';
-import { useUiStore } from '@/stores/useUiStore';
 
 const native = vi.hoisted(() => ({
   isMac: false,
@@ -108,32 +107,4 @@ it('holds a native close request until the file draft has been reviewed', async 
     projectId: 'p', path: 'note.txt', baseline: 'saved', text: 'unsaved',
   });
   expect(useFileStore.getState().tabs).toEqual([]);
-});
-
-it('applies the saved background effect and hides it when macOS requests reduced transparency', async () => {
-  native.isMac = true;
-  const previous = useUiStore.getState();
-  try {
-    useUiStore.setState({ windowTransparency: 30, backgroundBlur: 65 });
-    const view = render(<QueryClientProvider client={new QueryClient()}><AppShell /></QueryClientProvider>);
-    await waitFor(() => expect(view.container.querySelector('[data-translucent-window]')).toBeTruthy());
-    expect(native.invoke).toHaveBeenLastCalledWith('set_window_background_blur', { strength: 65 });
-
-    const onChange = native.listen.mock.calls.find(([event]) => event === 'reduce-transparency-changed')![1];
-    native.invoke.mockResolvedValue(true);
-    await act(async () => onChange({ payload: true }));
-    expect(view.container.querySelector('[data-translucent-window]')).toBeNull();
-
-    native.invoke.mockResolvedValue(false);
-    await act(async () => onChange({ payload: false }));
-    expect(view.container.querySelector('[data-translucent-window]')).toBeTruthy();
-
-    await act(async () => useUiStore.getState().setWindowTransparency(0));
-    expect(view.container.querySelector('[data-translucent-window]')).toBeNull();
-    expect(native.invoke).toHaveBeenLastCalledWith('set_window_background_blur', { strength: 0 });
-  } finally {
-    cleanup();
-    native.invoke.mockResolvedValue(false);
-    useUiStore.setState(previous);
-  }
 });

@@ -77,9 +77,9 @@ export function FileEditor({ file, workspaceId }: { file: FileTab; workspaceId?:
           if (update.docChanged) useFileStore.getState().edit(file.id, update.state.sliceDoc());
         }),
         EditorView.theme({
-          '&': { height: '100%', color: 'var(--foreground)', background: 'var(--workspace-pane-background, var(--background))' },
+          '&': { height: '100%', color: 'var(--foreground)', background: 'var(--background)' },
           '.cm-scroller': { fontFamily: 'var(--font-mono)', fontSize: 'var(--code-content-size)', overflow: 'auto' },
-          '.cm-gutters': { color: 'var(--muted-foreground)', background: 'var(--workspace-pane-background, var(--background))', borderColor: 'var(--border)' },
+          '.cm-gutters': { color: 'var(--muted-foreground)', background: 'var(--background)', borderColor: 'var(--border)' },
           '.cm-activeLine, .cm-activeLineGutter': { background: 'var(--muted)' },
           '.cm-content': { padding: '8px 0', caretColor: 'var(--foreground)' },
           '.cm-line': { padding: '0 12px' },
@@ -113,7 +113,7 @@ export function FileEditor({ file, workspaceId }: { file: FileTab; workspaceId?:
 
   return (
     <section className="flex min-h-0 flex-1 flex-col" aria-label={file.name}>
-      <div className="flex min-h-11 shrink-0 items-center gap-2 border-b border-border bg-surface window-pane px-3 text-xs">
+      <div className="flex min-h-11 shrink-0 items-center gap-2 border-b border-border bg-surface px-3 text-xs">
         <FileText className="size-4 shrink-0 text-muted-foreground" />
         <TruncatedText className="min-w-0 flex-1 truncate text-muted-foreground">{pathLabel(file.path)}</TruncatedText>
         {hoverStatus && <Badge variant="outline" role="status" title={hoverStatus}>

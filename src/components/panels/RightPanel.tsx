@@ -51,7 +51,7 @@ export function RightPanel() {
   const sessionId = useUiStore((s) => (s.workspaceId ? s.sessionByWorkspace[s.workspaceId] : undefined));
   if (!open || width === 0) return null;
   return (
-    <aside style={{ width }} className="relative flex h-full shrink-0 flex-col glass-chrome after:pointer-events-none after:absolute after:top-11 after:bottom-0 after:left-0 after:border-l after:border-border" aria-label="Side panel">
+    <aside style={{ width }} className="relative flex h-full shrink-0 flex-col bg-surface after:pointer-events-none after:absolute after:top-11 after:bottom-0 after:left-0 after:border-l after:border-border" aria-label="Side panel">
       <ResizeHandle
         side="right"
         label="Resize side panel"

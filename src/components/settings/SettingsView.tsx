@@ -11,7 +11,7 @@ import { toast } from '@/components/ui/toast';
 import { DEFAULT_FONT, fontChoices, fontOption, fontStack, sameFont, type FontKind, type FontOption } from '@/lib/fonts';
 import { useFontFamilies } from '@/lib/queries';
 import { CODE_FONT_SIZE } from '@/lib/uiZoom';
-import { useUiStore, WINDOW_TRANSPARENCY_MAX, type Theme } from '@/stores/useUiStore';
+import { useUiStore, type Theme } from '@/stores/useUiStore';
 import { useThemeCatalog } from '@/lib/theme';
 import { useThemeFiles } from '@/theme/files';
 import { useAppInfo } from '@/lib/queries';
@@ -39,7 +39,7 @@ export function SettingsView() {
         <h1 id="settings-title" className="text-sm font-semibold">Settings</h1>
       </header>
       <div className="flex min-h-0 flex-1">
-        <nav aria-label="Settings sections" className="flex w-[180px] shrink-0 flex-col gap-0.5 border-r border-border bg-surface window-pane p-2">
+        <nav aria-label="Settings sections" className="flex w-[180px] shrink-0 flex-col gap-0.5 border-r border-border bg-surface p-2">
           {SECTIONS.map(({ id, label, Icon }) => (
             <Button key={id} variant={section === id ? 'secondary' : 'muted'} size="sm"
               aria-current={section === id ? 'page' : undefined} onClick={() => setSection(id)}
@@ -104,7 +104,6 @@ function AppearanceSection() {
       <Row label="Theme" hint={`System follows your macOS appearance. Shortcut ${shortcutLabel(themeKey)}.`}>
         <ThemePicker />
       </Row>
-      <WindowAppearanceSettings />
       <div className="@container flex flex-col gap-4 border-b border-border py-4">
         <ThemePreviewGroup dark />
         <ThemePreviewGroup dark={false} />
@@ -120,43 +119,6 @@ function AppearanceSection() {
         <CodeFontSizePicker />
       </Row>
     </>
-  );
-}
-
-function WindowAppearanceSettings() {
-  const transparency = useUiStore((s) => s.windowTransparency);
-  const blur = useUiStore((s) => s.backgroundBlur);
-  const setTransparency = useUiStore((s) => s.setWindowTransparency);
-  const setBlur = useUiStore((s) => s.setBackgroundBlur);
-  return (
-    <>
-      <Row label="Window transparency" hint="Show more of the desktop behind Herdsman.">
-        <AppearanceRange label="Window transparency" value={transparency} max={WINDOW_TRANSPARENCY_MAX} onChange={setTransparency} />
-      </Row>
-      <Row label="Background blur" hint="Soften the desktop behind the transparent window.">
-        <AppearanceRange label="Background blur" value={blur} max={100} onChange={setBlur} />
-      </Row>
-    </>
-  );
-}
-
-function AppearanceRange({ label, value, max, onChange }: {
-  label: string; value: number; max: number; onChange: (value: number) => void;
-}) {
-  return (
-    <div className="flex items-center gap-2">
-      <input
-        type="range"
-        aria-label={label}
-        aria-valuetext={`${value}%`}
-        min={0}
-        max={max}
-        value={value}
-        onChange={(event) => onChange(event.currentTarget.valueAsNumber)}
-        className="h-7 w-32 accent-primary focus-visible:outline-2 focus-visible:outline-ring"
-      />
-      <span aria-hidden="true" className="w-10 text-right text-sm tabular-nums">{value}%</span>
-    </div>
   );
 }
 

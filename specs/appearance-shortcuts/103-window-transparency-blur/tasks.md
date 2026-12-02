@@ -1,5 +1,7 @@
 # Tasks: Độ trong suốt và độ mờ cửa sổ
 
+> Tài liệu lịch sử. Tính năng đã được gỡ. Xem [trạng thái hiện tại](spec.md).
+
 ## Phase 1: Lưu tuỳ chọn
 
 - [x] T001 Thêm windowTransparency (số nguyên 0–40, mặc định 0) và backgroundBlur (số nguyên 0–100, mặc định 0) với chuẩn hóa khi lưu và đọc trong `src/stores/useUiStore.ts`.

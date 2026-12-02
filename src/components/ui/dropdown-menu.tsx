@@ -13,7 +13,7 @@ export function DropdownMenuContent({ className, sideOffset = 4, align = 'start'
         sideOffset={sideOffset}
         collisionPadding={8}
         align={align}
-        className={cn('z-50 min-w-[min(180px,var(--popup-width))] max-h-(--popup-height) max-w-(--popup-width) overflow-y-auto rounded-lg border border-border glass-overlay p-1', className)}
+        className={cn('z-50 min-w-[min(180px,var(--popup-width))] max-h-(--popup-height) max-w-(--popup-width) overflow-y-auto rounded-lg border border-border bg-surface shadow-overlay p-1', className)}
         {...props}
       />
     </M.Portal>

@@ -11,8 +11,6 @@
   --shadow-highlight: color-mix(in srgb, var(--surface), white 72%);
   --shadow-shade: color-mix(in srgb, var(--surface), black 21%);
   --shadow-overlay-ink: color-mix(in srgb, black 24%, transparent);
-  --glass-sheen: color-mix(in srgb, white 45%, transparent);
-  --glass-wash: 15%;
   /* Spec 006: content text-size offset, set from the store (−2…+4px). */
   --content-step: 0px;
   --code-content-size: var(--code-font-size, calc(var(--text-xs) + var(--content-step)));
@@ -21,60 +19,6 @@
 :root.dark {
   --shadow-highlight: color-mix(in srgb, var(--surface), white 14%);
   --shadow-shade: color-mix(in srgb, var(--surface), black 55%);
-  --glass-sheen: color-mix(in srgb, white 15%, transparent);
-  --glass-wash: 21%;
-}
-
-@layer components {
-  .app-backdrop {
-    background:
-      radial-gradient(ellipse at 8% 0%, color-mix(in srgb, var(--primary) var(--glass-wash), transparent), transparent 58%),
-      radial-gradient(ellipse at 92% 100%, color-mix(in srgb, var(--ring) var(--glass-wash), transparent), transparent 55%),
-      color-mix(in srgb, var(--background) var(--window-background-opacity, 100%), transparent);
-  }
-
-  body:has([data-translucent-window]) {
-    background: transparent;
-  }
-
-  /* Glasscn's tinted frost and inset highlight, using the active Herdsman palette. */
-  .glass-chrome,
-  .glass-overlay {
-    background-color: var(--surface);
-    background-image: linear-gradient(155deg, var(--glass-sheen), transparent 45%);
-    box-shadow: inset 0 1px 0 var(--glass-sheen);
-  }
-
-  .glass-overlay {
-    box-shadow: var(--shadow-overlay), inset 0 1px 0 var(--glass-sheen);
-  }
-
-  @media not all and (prefers-reduced-transparency: reduce) {
-    @supports ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
-      .glass-chrome {
-        background-color: color-mix(in srgb, var(--surface) 48%, transparent);
-        -webkit-backdrop-filter: blur(24px) saturate(145%);
-        backdrop-filter: blur(24px) saturate(145%);
-      }
-
-      .glass-overlay {
-        background-color: color-mix(in srgb, var(--surface) 88%, transparent);
-        -webkit-backdrop-filter: blur(32px) saturate(145%);
-        backdrop-filter: blur(32px) saturate(145%);
-      }
-    }
-  }
-}
-
-/* Base panes share the native window backdrop when translucency is enabled. */
-[data-translucent-window] {
-  --workspace-pane-background: transparent;
-}
-
-[data-translucent-window] :is(.glass-chrome, .window-pane) {
-  background: transparent;
-  -webkit-backdrop-filter: none;
-  backdrop-filter: none;
 }
 
 .terminal-viewport .xterm .xterm-viewport {
