@@ -1,5 +1,21 @@
 <!--
 Sync Impact Report
+- Version change: 2.1.0 → 2.2.0 (MINOR, thêm nguyên tắc tiết kiệm token khi dùng agent)
+- Modified core principles: không có
+- Added sections: VII. Tiết kiệm token khi dùng agent
+- Removed sections: không có
+- Modified sections: mục tiêu sản phẩm, Quy trình phát triển & cổng chất lượng, Governance
+- Deferred TODOs: không có
+
+Sync Impact Report
+- Version change: 2.0.1 → 2.1.0 (MINOR, bổ sung ưu tiên shadcn/ui cho giao diện)
+- Modified core principles: không có
+- Added sections: không có
+- Removed sections: không có
+- Modified sections: Ràng buộc kỹ thuật, Quy trình phát triển & cổng chất lượng
+- Deferred TODOs: không có
+
+Sync Impact Report
 - Version change: 2.0.0 → 2.0.1 (PATCH, bỏ tham chiếu đến thư viện UI cụ thể)
 - Modified core principles: không có
 - Added sections: không có
@@ -44,7 +60,8 @@ Sync Impact Report
 
 Herdsman là app desktop giúp developer **tối ưu hoá việc sử dụng AI agent**: chạy nhiều agent
 (Claude, Codex) song song trên nhiều project, theo dõi và điều khiển chúng qua GUI, trong khi
-agent vẫn tiếp tục chạy kể cả khi app đã tắt.
+agent vẫn tiếp tục chạy kể cả khi app đã tắt. Giảm lượng token cần dùng để hoàn thành công việc
+là mục tiêu cốt lõi của Herdsman.
 
 ## Core Principles
 
@@ -130,11 +147,30 @@ của chúng lên chứ không bắt người dùng bỏ công cụ quen thuộc
 việc và cho phép chạy song song an toàn bằng worktree. Mỗi khái niệm thừa ngoài ba tầng này là
 thêm một bước giữa developer và agent.
 
+### VII. Tiết kiệm token khi dùng agent (NON-NEGOTIABLE)
+
+- Mọi tính năng agent mới hoặc thay đổi tính năng agent MUST đánh giá mức tiêu thụ token trong
+  Constitution Check trước khi triển khai. Plan MUST nêu luồng sử dụng đại diện, nguồn phát sinh
+  token và ước tính token đầu vào, đầu ra so với luồng hiện tại. Nếu chưa có luồng tương đương,
+  plan MUST đặt ngân sách token cho từng luồng đại diện. Nếu thay đổi không ảnh hưởng đến mức
+  tiêu thụ token, plan MUST ghi rõ căn cứ.
+- Với các phương án cùng đáp ứng tiêu chí chấp nhận, plan MUST chọn phương án dùng ít token hơn.
+  Khi dự kiến tăng so với luồng hiện tại hoặc vượt ngân sách, plan MUST ghi rõ mức tăng, lý do
+  cần thiết và cách giới hạn mức sử dụng trong trường hợp đó.
+- Trước khi merge thay đổi ảnh hưởng đến mức tiêu thụ token, PR MUST đối chiếu số liệu từ engine
+  với ước tính và mốc so sánh trong plan trên cùng kịch bản. Nếu engine thiếu số liệu, PR MUST
+  ghi rõ phương pháp ước tính và giới hạn của phương pháp. Nếu kết quả vượt mức đã ghi trong
+  plan, MUST giảm mức sử dụng hoặc cập nhật và duyệt lại plan trước khi merge.
+
+**Lý do:** Herdsman giúp developer hoàn thành công việc với ít token hơn. Việc kiểm tra theo
+kịch bản sử dụng cho thấy chi phí của prompt, ngữ cảnh, kết quả công cụ và lượt gọi bổ sung.
+
 ## Ràng buộc kỹ thuật
 
-- **Phong cách giao diện**. Herdsman MAY chọn thư viện và thành phần giao diện phù hợp với
-  tính năng. Mọi thành phần MUST dùng token theme của app và tuân theo quy ước chung về bố
-  cục, khoảng cách, typography, bo góc và trạng thái tương tác trong cả theme sáng lẫn tối.
+- **Phong cách giao diện**. Khi thêm hoặc cập nhật giao diện, Herdsman SHOULD ưu tiên
+  shadcn/ui, tái sử dụng component sẵn có trong `src/components/ui/` khi phù hợp.
+  Mọi thành phần MUST dùng token theme của app và tuân theo quy ước chung về bố cục,
+  khoảng cách, typography, bo góc và trạng thái tương tác trong cả theme sáng lẫn tối.
 - **Màu sắc có chủ đích**. Giao diện Herdsman MUST dùng màu để người dùng nhận ra hành động
   chính, mục đang chọn và trạng thái quan trọng ngay khi lướt qua. Chip, badge, biểu tượng và
   nền nhấn MUST dùng token màu theo vai trò của theme. Cùng một ý nghĩa MUST dùng cùng vai trò
@@ -159,7 +195,8 @@ thêm một bước giữa developer và agent.
 ## Quy trình phát triển & cổng chất lượng
 
 - Tính năng đi theo luồng Spec Kit: specify → (clarify) → plan → tasks → implement. Mỗi plan MUST
-  có Constitution Check đối chiếu sáu nguyên tắc trên.
+  có Constitution Check đối chiếu các nguyên tắc trên. Với tính năng agent, plan và review PR
+  MUST xác nhận có bằng chứng đánh giá mức tiêu thụ token theo nguyên tắc VII.
 - **Test bắt buộc:**
   - Contract test cho giao thức socket sidecar và các lệnh `hc` mà app dùng.
   - Smoke test sidecar với Agent SDK cho mỗi lần nâng phiên bản.
@@ -167,8 +204,9 @@ thêm một bước giữa developer và agent.
     gì; Mermaid/chart render đúng; duyệt quyền `Edit` hiện diff và Allow cho agent chạy tiếp.
 - Thay đổi chạm tới persistence, permission hoặc giao thức MUST có test tái hiện kịch bản app tắt
   giữa chừng.
-- Plan và review cho mọi thay đổi giao diện MUST kiểm tra việc dùng token theme và tính nhất
-  quán với quy ước giao diện của Herdsman trong cả theme sáng lẫn tối.
+- Plan và review cho mọi thay đổi giao diện MUST kiểm tra khả năng dùng component shadcn/ui,
+  việc dùng token theme và tính nhất quán trong cả theme sáng lẫn tối. Khi có component
+  shadcn/ui đáp ứng yêu cầu mà vẫn chọn giải pháp khác, plan hoặc PR MUST ghi rõ lý do.
 - Plan và review giao diện MUST xác định điểm nhấn màu cho hành động chính, mục đang chọn và
   trạng thái quan trọng khi có. Review MUST kiểm tra ý nghĩa màu nhất quán, độ tương phản và
   khả năng nhận biết trạng thái khi hiển thị ở thang xám.
@@ -179,10 +217,12 @@ thêm một bước giữa developer và agent.
 
 - Constitution này có hiệu lực cao hơn mọi quy ước khác của dự án; plan hoặc PR vi phạm MUST
   sửa lại hoặc ghi rõ lý do trong Complexity Tracking.
+- Yêu cầu đánh giá và kiểm chứng mức tiêu thụ token theo nguyên tắc VII MUST được đáp ứng
+  tại các bước tương ứng trước khi triển khai và trước khi merge.
 - Sửa đổi MUST ghi trong file này kèm Sync Impact Report, cập nhật version và ngày sửa.
 - Versioning theo semver: MAJOR khi bỏ hoặc định nghĩa lại nguyên tắc; MINOR khi thêm nguyên tắc
   hoặc mở rộng đáng kể; PATCH khi chỉnh câu chữ.
 - Mỗi lần `/speckit-plan` và review PR MUST kiểm tra tuân thủ; khi BR hoặc Technical Architecture
   đổi phạm vi, MUST rà lại constitution.
 
-**Version**: 2.0.1 | **Ratified**: 2026-11-21 | **Last Amended**: 2026-11-30
+**Version**: 2.2.0 | **Ratified**: 2026-11-21 | **Last Amended**: 2026-12-02
