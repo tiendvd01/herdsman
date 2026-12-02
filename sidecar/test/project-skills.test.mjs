@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { createClaudeEngine } from '../src/engines/claude.mjs';
-import { Client, startSidecar, tmpDataDir } from './helpers.mjs';
+import { CLAUDE_SMOKE_MODEL, Client, startSidecar, tmpDataDir } from './helpers.mjs';
 
 test('Claude keeps native settings and attaches the session plugin before querying', async (t) => {
   let options;
@@ -50,7 +50,7 @@ test('new Claude sidecar discovers and invokes the skill from its local plugin',
     await fs.rm(dataDir, { recursive: true, force: true });
   });
   sc = await startSidecar({
-    dataDir, engine: 'claude', cwd: dataDir,
+    dataDir, engine: 'claude', cwd: dataDir, model: CLAUDE_SMOKE_MODEL,
     projectSkillsPlugin: plugin,
     projectSkillsWarning: 'missing-fixture: skill source is unavailable',
   });

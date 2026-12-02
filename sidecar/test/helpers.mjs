@@ -7,6 +7,8 @@ import { fileURLToPath } from 'node:url';
 
 const ENTRY = path.join(path.dirname(fileURLToPath(import.meta.url)), '../src/index.mjs');
 
+export const CLAUDE_SMOKE_MODEL = 'claude-haiku-4-5-20251001';
+
 export function tmpDataDir() {
   // đường dẫn ngắn: giới hạn độ dài Unix socket trên macOS (104 byte)
   return fs.mkdtempSync(path.join('/tmp', 'hsa-'));
