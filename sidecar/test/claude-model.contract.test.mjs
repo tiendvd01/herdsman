@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
+import { join } from 'node:path';
 import { createClaudeEngine, probeClaudeUsage } from '../src/engines/claude.mjs';
 import { Client, startSidecar, tmpDataDir } from './helpers.mjs';
 
@@ -137,6 +138,39 @@ test('Claude probes account limits without submitting or persisting a conversati
   });
   assert.deepEqual(snapshot.limits, { seven_day: { pct: 7, resets_at: null } });
   assert.deepEqual(await closedPrompt, { value: undefined, done: true });
+});
+
+test('Claude prefers an explicit override, then a local executable, then the SDK default', async () => {
+  const dir = tmpDataDir();
+  const executable = join(dir, process.platform === 'win32' ? 'claude.exe' : 'claude');
+  const envKeys = ['PATH', 'HOME', 'USERPROFILE', 'HERDSMAN_CLAUDE_PATH'];
+  const originalEnv = envKeys.map((key) => process.env[key]);
+  const check = async (expected) => {
+    await probeClaudeUsage(dir, ({ options }) => {
+      assert.equal(options.pathToClaudeCodeExecutable, expected);
+      return {
+        async usage_EXPERIMENTAL_MAY_CHANGE_DO_NOT_RELY_ON_THIS_API_YET() {},
+        close() {},
+      };
+    });
+  };
+  try {
+    Object.assign(process.env, { PATH: dir, HOME: dir, USERPROFILE: dir });
+    delete process.env.HERDSMAN_CLAUDE_PATH;
+    await fs.mkdir(executable);
+    await check(undefined);
+    await fs.rmdir(executable);
+    await fs.writeFile(executable, '', { mode: 0o755 });
+    await check(executable);
+    process.env.HERDSMAN_CLAUDE_PATH = join(dir, 'override');
+    await check(process.env.HERDSMAN_CLAUDE_PATH);
+  } finally {
+    for (const [index, key] of envKeys.entries()) {
+      if (originalEnv[index] === undefined) delete process.env[key];
+      else process.env[key] = originalEnv[index];
+    }
+    await fs.rm(dir, { force: true, recursive: true });
+  }
 });
 
 test('Claude retries a rejected inherited model once, before forwarding the next prompt', { timeout: 3000 }, async (t) => {

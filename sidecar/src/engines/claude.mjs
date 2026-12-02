@@ -1,4 +1,7 @@
 // Engine Claude: Claude Agent SDK → AgentEvent chuẩn hoá (contracts/sidecar-socket.md).
+import { accessSync, constants, statSync } from 'node:fs';
+import { homedir } from 'node:os';
+import { delimiter, join, resolve } from 'node:path';
 import { query } from '@anthropic-ai/claude-agent-sdk';
 import { claudeFailure, createClaudeActivity, trackClaudeTasks } from './claude-activity.mjs';
 import { userQuestions } from './user-question.mjs';
@@ -6,6 +9,25 @@ import { trackClaudeShells } from './claude-shell.mjs';
 
 // Chế độ quyền của Herdsman → permissionMode của SDK (research R2).
 export const MODE_MAP = { ask: 'default', accept_edits: 'acceptEdits', auto: 'auto', bypass: 'bypassPermissions' };
+
+function resolveClaudeCodeExecutable() {
+  if (process.env.HERDSMAN_CLAUDE_PATH) return process.env.HERDSMAN_CLAUDE_PATH;
+
+  const executable = process.platform === 'win32' ? 'claude.exe' : 'claude';
+  const directories = (process.env.PATH ?? '').split(delimiter).filter(Boolean);
+  directories.push(join(homedir(), '.local', 'bin'));
+  for (const directory of directories) {
+    const candidate = resolve(directory, executable);
+    try {
+      if (!statSync(candidate).isFile()) continue;
+      accessSync(candidate, constants.X_OK);
+      return candidate;
+    } catch {
+      continue;
+    }
+  }
+  // The SDK resolves its bundled binary when this option is undefined.
+}
 
 /** Hàng đợi async iterable cho input nhiều lượt. */
 class InputQueue {
@@ -38,8 +60,10 @@ export async function probeClaudeUsage(cwd, runQuery = query) {
   const ts = Date.now();
   const prompt = new InputQueue();
   const abortController = new AbortController();
-  const options = { cwd, persistSession: false, settingSources: [], abortController };
-  if (process.env.HERDSMAN_CLAUDE_PATH) options.pathToClaudeCodeExecutable = process.env.HERDSMAN_CLAUDE_PATH;
+  const options = {
+    cwd, persistSession: false, settingSources: [], abortController,
+    pathToClaudeCodeExecutable: resolveClaudeCodeExecutable(),
+  };
   const stream = runQuery({ prompt, options });
   const timeout = setTimeout(() => abortController.abort(), 15_000);
   try {
@@ -134,6 +158,7 @@ export function createClaudeEngine(ctx, runQuery = query) {
     appliedEffort = null;
     const options = {
       cwd: ctx.cwd,
+      pathToClaudeCodeExecutable: resolveClaudeCodeExecutable(),
       includePartialMessages: true,
       permissionMode: MODE_MAP[mode] || 'default',
       allowDangerouslySkipPermissions: true,
@@ -164,7 +189,6 @@ export function createClaudeEngine(ctx, runQuery = query) {
     if (ctx.mcpDenied?.length) options.settings = { deniedMcpServers: ctx.mcpDenied.map((serverName) => ({ serverName })) };
     if (resumeId) options.resume = resumeId;
     if (model) options.model = model;
-    if (process.env.HERDSMAN_CLAUDE_PATH) options.pathToClaudeCodeExecutable = process.env.HERDSMAN_CLAUDE_PATH;
     q = runQuery({ prompt: input, options });
     running = true;
     const shells = trackClaudeShells(q, ctx.emit);
