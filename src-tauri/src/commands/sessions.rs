@@ -110,9 +110,17 @@ pub fn session_ack_events(st: St<'_>, id: String, delivery_id: String, applied_s
     agent::ack_events(&st, &id, &delivery_id, applied_seq);
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, serde::Serialize)]
 pub struct ImageInput {
     media_type: String,
+    data_b64: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    name: Option<String>,
+}
+
+#[derive(Deserialize, serde::Serialize)]
+pub struct FileInput {
+    name: String,
     data_b64: String,
 }
 
@@ -180,7 +188,13 @@ fn record_prompt_activity(st: &AppState, id: &str) -> AppResult<()> {
 #[derive(Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum PromptQueueAction {
-    Enqueue { message_id: String, text: String, images: Vec<ImageInput> },
+    Enqueue {
+        message_id: String,
+        text: String,
+        images: Vec<ImageInput>,
+        #[serde(default)]
+        files: Vec<FileInput>,
+    },
     Cancel { message_id: String },
     Retry { message_id: String },
     Resume,
@@ -190,21 +204,30 @@ pub enum PromptQueueAction {
 pub async fn session_prompt_queue(st: St<'_>, id: String, action: PromptQueueAction) -> AppResult<()> {
     let record_activity = matches!(&action, PromptQueueAction::Enqueue { .. } | PromptQueueAction::Retry { .. });
     let command = match action {
-        PromptQueueAction::Enqueue { message_id, text, images } => {
+        PromptQueueAction::Enqueue { message_id, text, images, files } => {
             let session = store::session_get(&st.db.lock(), &id)?;
-            let images: Vec<Value> = images.into_iter()
-                .map(|image| json!({"media_type": image.media_type, "data_b64": image.data_b64}))
-                .collect();
-            json!({
+            let mut command = json!({
                 "cmd": "queue_prompt", "id": message_id, "text": text,
                 "images": images, "reasoning_effort": session.reasoning_effort,
-            })
+            });
+            if !files.is_empty() {
+                command["cmd"] = json!("queue_prompt_with_files");
+                command["files"] = json!(files);
+            }
+            command
         }
         PromptQueueAction::Cancel { message_id } => json!({"cmd": "cancel_queued_prompt", "id": message_id}),
         PromptQueueAction::Retry { message_id } => json!({"cmd": "retry_queued_prompt", "id": message_id}),
         PromptQueueAction::Resume => json!({"cmd": "resume_prompt_queue"}),
     };
-    agent::command(&st, &id, command).await?;
+    let has_files = command["cmd"] == "queue_prompt_with_files";
+    agent::command(&st, &id, command).await.map_err(|error| {
+        if has_files && error.code == "unknown_command" {
+            AppError::new("unsupported", "Reopen the agent session to send file attachments.")
+        } else {
+            error
+        }
+    })?;
     if record_activity {
         record_prompt_activity(&st, &id)?;
     }
@@ -225,6 +248,19 @@ pub async fn read_session_image(st: &AppState, id: &str, attachment_id: &str) ->
     tokio::fs::read_to_string(file)
         .await
         .map_err(|_| AppError::new("image_unavailable", "Image unavailable"))
+}
+
+#[tauri::command]
+pub async fn session_attachment_available(st: St<'_>, id: String, attachment_id: String) -> AppResult<bool> {
+    if attachment_id.len() != 32 || !attachment_id.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return Err(AppError::new("invalid_attachment", "Invalid file attachment ID"));
+    }
+    let session = store::session_get(&st.db.lock(), &id)?;
+    let path = st.session_dir(&session.id).join("files").join(attachment_id);
+    let Ok(mut entries) = tokio::fs::read_dir(path).await else { return Ok(false) };
+    let Ok(Some(entry)) = entries.next_entry().await else { return Ok(false) };
+    Ok(entry.file_type().await.is_ok_and(|kind| kind.is_file())
+        && tokio::fs::File::open(entry.path()).await.is_ok())
 }
 
 #[tauri::command]

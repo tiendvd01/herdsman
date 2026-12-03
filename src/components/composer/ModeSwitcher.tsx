@@ -11,17 +11,17 @@ import { useQueryClient } from '@tanstack/react-query';
 import { qk } from '@/lib/queries';
 
 export const MODES: Record<Exclude<PermissionMode, 'custom'>, { label: string; desc: string }> = {
-  ask: { label: 'Ask before editing', desc: 'Every tool that needs permission waits for your approval' },
-  accept_edits: { label: 'Auto-accept edits', desc: 'File edits in the working directory go through; shell commands still ask' },
-  auto: { label: 'Auto mode', desc: 'A safety classifier approves routine actions and only asks for risky ones' },
-  bypass: { label: 'Bypass all approvals', desc: "The agent runs every tool without asking — only use this when you're sure" },
+  ask: { label: 'Ask', desc: 'Wait for approval before each action' },
+  accept_edits: { label: 'Edit', desc: 'Allow workspace edits; ask before shell commands' },
+  auto: { label: 'Auto', desc: 'Approve routine actions; ask before risky ones' },
+  bypass: { label: 'Bypass', desc: 'Run every action without asking' },
 };
 
 const CODEX_MODES = {
-  auto: { label: 'Ask for approval', desc: 'Codex can write inside the workspace and asks when it needs more access.' },
-  accept_edits: { label: 'Approve for me', desc: 'Codex automatically reviews requests for additional access.' },
-  bypass: { label: 'Full access', desc: 'Codex can edit files and run commands outside the workspace without asking.' },
-  custom: { label: 'Custom (config.toml)', desc: 'Use the approval and sandbox settings from your Codex configuration.' },
+  auto: { label: 'Ask', desc: 'Allow workspace changes; ask before extra access.' },
+  accept_edits: { label: 'Auto', desc: 'Automatically review requests for extra access.' },
+  bypass: { label: 'Bypass', desc: 'Allow file edits and commands outside the workspace.' },
+  custom: { label: 'Custom', desc: 'Use your Codex configuration.' },
 };
 
 export function ModeSwitcher({ session, mode }: { session: Session; mode: PermissionMode }) {
@@ -72,7 +72,7 @@ export function ModeSwitcher({ session, mode }: { session: Session; mode: Permis
         open={confirm}
         onOpenChange={setConfirm}
         destructive
-        title={isCodex ? 'Turn on “Full access”?' : 'Turn on “Bypass all approvals”?'}
+        title="Turn on “Bypass”?"
         description={`The agent can edit files and run shell commands without asking. This becomes the default for new ${isCodex ? 'Codex' : 'Claude'} sessions until you change modes.`}
         confirmLabel="Turn on"
         onConfirm={async () => {

@@ -4,11 +4,12 @@ import { fireEvent, render, screen } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { expect, it, vi } from 'vitest';
 import { api } from '@/lib/api';
-import { HistoryImage } from '@/components/conversation/MessageList';
+import { HistoryAttachment } from '@/components/conversation/MessageList';
 import { ImagePreview, type ImageSelection } from '@/components/conversation/ImagePreview';
 
 vi.mock('@/lib/api', () => ({
   api: {
+    sessionAttachmentAvailable: vi.fn(async (_sessionId: string, id: string) => id === 'available'),
     sessionImage: vi.fn(async (_sessionId: string, id: string) => {
       if (id === 'missing') throw new Error('Image unavailable');
       return id === 'first' ? 'AQID' : 'BAUG';
@@ -23,7 +24,7 @@ it('opens the selected history image and handles old, missing and corrupt attach
     return (
       <>
         {['first', 'second', 'missing', undefined].map((id, index) => (
-          <HistoryImage
+          <HistoryAttachment
             key={index}
             sessionId="session-1"
             image={{ media_type: 'image/png', attachment_id: id }}
@@ -49,4 +50,21 @@ it('opens the selected history image and handles old, missing and corrupt attach
   expect(screen.getByText('Image 4: Image unavailable')).toBeTruthy();
   expect(screen.getByRole('button', { name: 'View Image 2' })).toBeTruthy();
   expect(api.sessionImage).toHaveBeenCalledTimes(3);
+});
+
+it('shows file names and marks missing files without fetching image bytes', async () => {
+  vi.mocked(api.sessionImage).mockClear();
+  const client = new QueryClient();
+  render(
+    <QueryClientProvider client={client}>
+      <HistoryAttachment sessionId="session-1" label="Attachment 1" onSelect={() => {}}
+        image={{ kind: 'file', media_type: 'application/octet-stream', name: 'report.pdf', attachment_id: 'available' }} />
+      <HistoryAttachment sessionId="session-1" label="Attachment 2" onSelect={() => {}}
+        image={{ kind: 'file', media_type: 'application/octet-stream', name: 'backup.zip', attachment_id: 'missing' }} />
+    </QueryClientProvider>,
+  );
+  expect(screen.getByText('report.pdf')).toBeTruthy();
+  expect(screen.getByText('backup.zip')).toBeTruthy();
+  expect(await screen.findByText('File unavailable')).toBeTruthy();
+  expect(api.sessionImage).not.toHaveBeenCalled();
 });

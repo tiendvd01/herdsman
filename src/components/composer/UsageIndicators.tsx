@@ -1,6 +1,5 @@
 // Session context usage (spec 014).
 import { useSessionStore } from '@/stores/useSessionStore';
-import { Tooltip } from '@/components/ui/tooltip';
 import { clampPct, levelOf, type UsageLevel } from '@/lib/usageFormat';
 import { cn } from '@/lib/utils';
 
@@ -30,17 +29,16 @@ export function UsageIndicators({ sessionId, contextWindow, onCompact, compactDi
   const label = `Context used ${ctxPct}%`;
   const level = levelOf(ctxPct);
   return (
-    <div className="flex items-center gap-2 px-1 text-[11px] leading-5 text-muted-foreground">
-      <Tooltip side="top" content={`ctx ${ctxPct}%`}>
-        <span role="status" aria-label={`${label}, ${used} of ${max} tokens`} tabIndex={0} data-level={level}
-          className="inline-flex min-w-0 items-center gap-2 rounded-sm focus-visible:outline-2 focus-visible:outline-ring">
-          <span aria-hidden="true" className="h-1 w-16 shrink-0 overflow-hidden rounded-full bg-border">
-            <span className={cn('block h-full rounded-full bg-current', TONE[level])}
-              style={{ width: `${ctxPct}%` }} />
-          </span>
-          <span className="shrink-0 whitespace-nowrap tabular-nums">{used} / {max}</span>
+    <div className="flex items-center gap-2 px-1 text-[9px] leading-5 text-muted-foreground">
+      <span role="status" aria-label={`${label}, ${used} of ${max} tokens`} data-level={level}
+        className="inline-flex min-w-0 items-center gap-2">
+        <span className="shrink-0 whitespace-nowrap tabular-nums">{used} / {max}</span>
+        <span aria-hidden="true" className="h-1 w-16 shrink-0 overflow-hidden rounded-full bg-border">
+          <span className={cn('block h-full rounded-full bg-current', TONE[level])}
+            style={{ width: `${ctxPct}%` }} />
         </span>
-      </Tooltip>
+        <span className="shrink-0 tabular-nums">{ctxPct}%</span>
+      </span>
       {onCompact && level !== 'normal' && (
         <button type="button" aria-label="Compact" title="Compact context"
           className="shrink-0 rounded-sm border px-1.5 leading-4 hover:bg-accent disabled:opacity-50"

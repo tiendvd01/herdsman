@@ -30,20 +30,18 @@ describe('UsageIndicators', () => {
   it('shows 0% context usage for a new session', async () => {
     show({ contextWindow: 200_000 });
     const indicator = screen.getByRole('status', { name: /^Context used 0%/ });
-    fireEvent.pointerMove(indicator, { pointerType: 'mouse' });
-    expect((await screen.findByRole('tooltip')).textContent).toBe('ctx 0%');
+    expect(screen.getByText('0%')).toBeTruthy();
     expect(screen.queryByText(/5h/)).toBeNull();
     expect(screen.getByText('0 / 200K')).toBeTruthy();
   });
 
-  it('shows context percentage on hover and updates the bar through the usage stages', async () => {
+  it('shows context percentage and updates the bar through the usage stages', async () => {
     useSessionStore.getState().applyEvents('s1', [snap(1, 42, null)]);
     show();
     const indicator = screen.getByRole('status', { name: /^Context used 42%/ });
     expect(screen.queryByText(/42%/)).toBeNull();
     expect(indicator.getAttribute('data-level')).toBe('normal');
-    fireEvent.pointerMove(indicator, { pointerType: 'mouse' });
-    expect((await screen.findByRole('tooltip')).textContent).toBe('ctx 42%');
+    expect(screen.getByText('42%')).toBeTruthy();
     act(() => useSessionStore.getState().applyEvents('s1', [{
       ...snap(2, 80, null), context_tokens: { used: 800_000, max: 1_000_000 },
     }]));
@@ -52,7 +50,7 @@ describe('UsageIndicators', () => {
     expect(indicator.getAttribute('data-level')).toBe('warn');
     act(() => useSessionStore.getState().applyEvents('s1', [snap(3, 95, null)]));
     expect(indicator.getAttribute('data-level')).toBe('danger');
-    expect(screen.getByRole('tooltip').textContent).toBe('ctx 95%');
+    expect(screen.getByText('95%')).toBeTruthy();
     act(() => useSessionStore.getState().applyEvents('s1', [{
       ...snap(4, null, null), context_tokens: null,
     }]));

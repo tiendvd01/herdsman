@@ -147,7 +147,7 @@ export function applyEvent(v: SessionView, ev: AgentEvent) {
       v.items.push({ kind: 'notice', key, tone: 'info', text: `Switched model to ${modelLabel(ev.model)}`, ts: ev.ts });
       break;
     case 'user_message':
-      v.items.push({ kind: 'user', key, text: ev.text, images: ev.images ?? [], source: ev.source, ts: ev.ts });
+      v.items.push({ kind: 'user', key, text: ev.text, images: ev.files?.length ? [...(ev.images ?? []), ...ev.files] : ev.images ?? [], source: ev.source, ts: ev.ts });
       if (ev.submission_id) v.submissions[ev.submission_id] = { status: 'accepted' };
       break;
     case 'prompt_submission':

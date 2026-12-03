@@ -24,7 +24,7 @@ import type {
 } from './types';
 
 export type PromptQueueAction =
-  | { kind: 'enqueue'; message_id: string; text: string; images: { media_type: string; data_b64: string }[] }
+  | { kind: 'enqueue'; message_id: string; text: string; images: { media_type: string; data_b64: string; name?: string }[]; files?: { name: string; data_b64: string }[] }
   | { kind: 'cancel' | 'retry'; message_id: string }
   | { kind: 'resume' };
 
@@ -256,6 +256,8 @@ export const api = {
     invoke<void>('session_prompt_queue', { id, action }),
   sessionImage: (id: string, attachmentId: string) =>
     invoke<string>('session_image', { id, attachmentId }),
+  sessionAttachmentAvailable: (id: string, attachmentId: string) =>
+    invoke<boolean>('session_attachment_available', { id, attachmentId }),
   sessionInterrupt: (id: string) => invoke<void>('session_interrupt', { id }),
   sessionPermission: (id: string, requestId: string, decision: 'allow' | 'deny', updatedInput?: Record<string, unknown>) =>
     invoke<void>('session_permission', { id, requestId, decision, updatedInput }),

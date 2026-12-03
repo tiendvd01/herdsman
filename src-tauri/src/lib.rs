@@ -313,6 +313,7 @@ pub fn run() {
             commands::sessions::session_prompt,
             commands::sessions::session_prompt_queue,
             commands::sessions::session_image,
+            commands::sessions::session_attachment_available,
             commands::sessions::session_interrupt,
             commands::sessions::session_permission,
             commands::sessions::session_set_permission_mode,

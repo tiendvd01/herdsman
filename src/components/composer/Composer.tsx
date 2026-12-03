@@ -1,7 +1,7 @@
 import { TruncatedText } from '@/components/ui/truncated-text';
 // Message box (FR-016): send, paste/attach images, slash commands, interrupt a turn; permission mode (FR-022a/b).
 import { useEffect, useRef, useState } from 'react';
-import { ArrowUp, Maximize2, Minimize2, Paperclip, Square, X } from 'lucide-react';
+import { ArrowUp, FileIcon, ImageIcon, Maximize2, Minimize2, Paperclip, Square, X } from 'lucide-react';
 import { useIsMutating, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api, errCode, errMsg, type PromptQueueAction } from '@/lib/api';
 import { createWorkspaceSession } from '@/lib/actions';
@@ -15,10 +15,13 @@ import { cn } from '@/lib/utils';
 import { Button } from '@/components/ui/button';
 import { Tooltip } from '@/components/ui/tooltip';
 import { toast } from '@/components/ui/toast';
-import { ImagePreview, ImageThumbnail, type ImageSelection } from '@/components/conversation/ImagePreview';
+import { ImagePreview, type ImageSelection } from '@/components/conversation/ImagePreview';
 import { COLUMN } from '@/components/conversation/MessageList';
 import { ResizeHandle } from '@/components/layout/ResizeHandle';
-import { Attachment } from '@/components/ui/attachment';
+import {
+  Attachment, AttachmentAction, AttachmentActions, AttachmentContent, AttachmentDescription,
+  AttachmentGroup, AttachmentMedia, AttachmentTitle, AttachmentTrigger,
+} from '@/components/ui/attachment';
 import { Badge } from '@/components/ui/badge';
 import { ModeSwitcher } from './ModeSwitcher';
 import { ModelSwitcher, useModelList } from './ModelSwitcher';
@@ -64,24 +67,68 @@ const SLASH: SlashItem[] = [
 
 export const commandsKey = (sessionId: string) => ['commands', sessionId] as const;
 
-interface Img {
+const MIB = 1024 * 1024;
+const NATIVE_IMAGE_TYPES = new Set(['image/png', 'image/jpeg', 'image/gif', 'image/webp']);
+
+interface DraftAttachment {
+  id: string;
   name: string;
+  size: number;
   media_type: string;
   data_b64: string;
-  url: string;
+  url?: string;
 }
 
-async function toImg(f: File): Promise<Img> {
+async function readAttachment(f: File): Promise<DraftAttachment> {
   const bytes = new Uint8Array(await f.arrayBuffer());
   let bin = '';
   for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
-  return { name: f.name || 'image.png', media_type: f.type, data_b64: btoa(bin), url: URL.createObjectURL(f) };
+  const isImage = NATIVE_IMAGE_TYPES.has(f.type) && f.size > 0;
+  return {
+    id: crypto.randomUUID(),
+    name: f.name || (isImage ? 'image' : 'attachment'),
+    size: f.size,
+    media_type: f.type,
+    data_b64: btoa(bin),
+    url: isImage ? URL.createObjectURL(f) : undefined,
+  };
+}
+
+function DraftAttachmentItem({ image, onSelect, onRemove }: {
+  image: DraftAttachment;
+  onSelect: (image: ImageSelection) => void;
+  onRemove: () => void;
+}) {
+  const [failed, setFailed] = useState(false);
+  const { url, name } = image;
+  return (
+    <Attachment size="xs" state={failed ? 'error' : 'done'} className="max-w-[min(100%,16rem)] flex-nowrap">
+      <AttachmentMedia variant={url && !failed ? 'image' : 'icon'}>
+        {!url ? <FileIcon aria-hidden="true" /> : failed ? <ImageIcon aria-hidden="true" /> : <img src={url} alt="" onError={() => setFailed(true)} />}
+      </AttachmentMedia>
+      <AttachmentContent>
+        <AttachmentTitle>{name}</AttachmentTitle>
+        {failed && <AttachmentDescription>Image unavailable</AttachmentDescription>}
+      </AttachmentContent>
+      <AttachmentActions>
+        <AttachmentAction aria-label={`Remove ${name}`} onClick={onRemove}>
+          <X />
+        </AttachmentAction>
+      </AttachmentActions>
+      {url && !failed && (
+        <AttachmentTrigger
+          aria-label={`View ${name}`}
+          onClick={(event) => onSelect({ src: url, label: name, trigger: event.currentTarget })}
+        />
+      )}
+    </Attachment>
+  );
 }
 
 // Unsent drafts survive switching conversations (in memory, per session).
 interface Draft {
   text: string;
-  images: Img[];
+  images: DraftAttachment[];
 }
 
 const drafts = new Map<string, Draft>();
@@ -110,10 +157,11 @@ export function Composer({
     (modelList && model === (modelList.current ?? modelList.default_model) ? modelList.context_window ?? undefined : undefined);
   const qc = useQueryClient();
   const [text, setText] = useState(() => drafts.get(session.id)?.text ?? '');
-  const [images, setImages] = useState<Img[]>(() => drafts.get(session.id)?.images ?? []);
+  const [images, setImages] = useState<DraftAttachment[]>(() => drafts.get(session.id)?.images ?? []);
   const [preview, setPreview] = useState<ImageSelection | null>(null);
   const draftOwner = useRef(session.id);
   const [sending, setSending] = useState(false);
+  const [readingAttachments, setReadingAttachments] = useState(0);
   const [stopping, setStopping] = useState(false);
   const sendInFlight = useRef(false);
   const [slashOpen, setSlashOpen] = useState(false);
@@ -207,7 +255,12 @@ export function Composer({
 
   async function send(compact = false) {
     const body = compact ? '/compact' : text.trim();
-    if (!body || disabled || sendInFlight.current || (!compact && changingReasoning)) return;
+    if (!body || disabled || sendInFlight.current || (!compact && (changingReasoning || readingAttachments))) return;
+    if (!compact && !clearCommand &&
+        (images.length > 100 || images.reduce((total, file) => total + file.size, 0) > 20 * MIB)) {
+      toast('A message supports up to 100 attachments and 20 MiB in total.', 'error');
+      return;
+    }
     sendInFlight.current = true;
     setSending(true);
     try {
@@ -220,14 +273,20 @@ export function Composer({
         }
       } else {
         if (onNeedResume) await onNeedResume();
-        const attachments = compact ? [] : images.map(({ media_type, data_b64 }) => ({ media_type, data_b64 }));
-        if (body === '/compact' && !attachments.length) {
-          await api.sessionPrompt(session.id, body, attachments);
+        const imageInputs = compact ? [] : images.filter((file) => file.url)
+          .map(({ name, media_type, data_b64 }) => ({ name, media_type, data_b64 }));
+        const files = compact ? [] : images.filter((file) => !file.url)
+          .map(({ name, data_b64 }) => ({ name, data_b64 }));
+        if (body === '/compact' && !imageInputs.length && !files.length) {
+          await api.sessionPrompt(session.id, body, imageInputs);
         } else {
           const previous = queuedDrafts.get(session.id);
           const id = previous?.text === body && previous.images === images ? previous.id : crypto.randomUUID();
           queuedDrafts.set(session.id, { text: body, images, id });
-          await api.sessionPromptQueue(session.id, { kind: 'enqueue', message_id: id, text: body, images: attachments });
+          await api.sessionPromptQueue(session.id, {
+            kind: 'enqueue', message_id: id, text: body, images: imageInputs,
+            ...(files.length > 0 && { files }),
+          });
           queuedDrafts.delete(session.id);
         }
         qc.invalidateQueries({ queryKey: qk.sessions(session.workspace_id) });
@@ -279,10 +338,27 @@ export function Composer({
   }
 
   async function addFiles(files: File[]) {
-    const imgs = files.filter((f) => f.type.startsWith('image/'));
-    for (const f of imgs) {
-      const img = await toImg(f);
-      setImages((cur) => [...cur, img]);
+    if (disabled) return;
+    setReadingAttachments((count) => count + 1);
+    try {
+      for (const file of files) {
+        if (file.size > 15 * MIB) {
+          toast(`${file.name} exceeds the 15 MiB attachment limit.`, 'error');
+          continue;
+        }
+        try {
+          const attachment = await readAttachment(file);
+          if (draftOwner.current === session.id && ta.current) {
+            setImages((current) => [...current, attachment]);
+          } else if (attachment.url) {
+            URL.revokeObjectURL(attachment.url);
+          }
+        } catch {
+          toast(`Could not read ${file.name || 'the attachment'}.`, 'error');
+        }
+      }
+    } finally {
+      setReadingAttachments((count) => count - 1);
     }
   }
 
@@ -331,7 +407,36 @@ export function Composer({
           </div>
         </div>
       ) : null}
-      <PromptInput onSubmit={(event) => { event.preventDefault(); void send(); }}>
+      <PromptInput
+        onSubmit={(event) => { event.preventDefault(); void send(); }}
+        onDragOver={(event) => {
+          if (!event.dataTransfer.types.includes('Files')) return;
+          event.preventDefault();
+          event.dataTransfer.dropEffect = disabled ? 'none' : 'copy';
+        }}
+        onDrop={(event) => {
+          const transfer = event.dataTransfer;
+          if (!transfer.files.length && !transfer.types.includes('Files')) return;
+          event.preventDefault();
+          if (disabled) return;
+          if (transfer.items?.length) {
+            const files: File[] = [];
+            for (const item of Array.from(transfer.items)) {
+              if (item.kind !== 'file') continue;
+              const entry = item.webkitGetAsEntry?.();
+              if (entry?.isDirectory) {
+                toast(`Could not attach ${entry.name}. Choose individual files.`, 'error');
+                continue;
+              }
+              const file = item.getAsFile();
+              if (file) files.push(file);
+            }
+            void addFiles(files);
+          } else {
+            void addFiles(Array.from(transfer.files));
+          }
+        }}
+      >
         {expanded ? (
           <ResizeHandle
             orientation="horizontal"
@@ -348,27 +453,16 @@ export function Composer({
           onCompact={session.engine === 'claude' || session.engine === 'codex' ? () => void send(true) : undefined}
           compactDisabled={disabled || working || sending} />
         {images.length ? (
-          <div className="flex flex-wrap gap-1.5">
-            {images.map((img, i) => (
-              <Attachment key={img.url} size="xs" className="h-7 min-w-0 flex-nowrap gap-1.5 rounded-md border-border bg-surface pr-0.5">
-                <ImageThumbnail
-                  src={img.url}
-                  label={img.name}
-                  caption={img.name}
-                  className="h-full items-center gap-1.5 pl-1"
-                  onSelect={setPreview}
-                />
-                <button
-                  type="button"
-                  className="flex size-6 cursor-pointer items-center justify-center rounded text-muted-foreground hover:bg-accent hover:text-foreground"
-                  onClick={() => setImages((c) => c.filter((_, j) => j !== i))}
-                  aria-label={`Remove ${img.name}`}
-                >
-                  <X className="size-3" />
-                </button>
-              </Attachment>
+          <AttachmentGroup aria-label="Attachments" role="group">
+            {images.map((img) => (
+              <DraftAttachmentItem
+                key={img.id}
+                image={img}
+                onSelect={setPreview}
+                onRemove={() => setImages((current) => current.filter((item) => item !== img))}
+              />
             ))}
-          </div>
+          </AttachmentGroup>
         ) : null}
         <ImagePreview image={preview} onClose={() => setPreview(null)} />
         <label htmlFor={`composer-${session.id}`} className="sr-only">
@@ -429,7 +523,6 @@ export function Composer({
             <input
               ref={fileRef}
               type="file"
-              accept="image/*"
               multiple
               hidden
               onChange={(e) => {
@@ -437,8 +530,8 @@ export function Composer({
                 e.target.value = '';
               }}
             />
-            <Tooltip content="Attach image (or paste with ⌘V)">
-              <Button variant="ghost" size="icon-sm" className="shrink-0" aria-label="Attach image" onClick={() => fileRef.current?.click()} disabled={disabled}>
+            <Tooltip content="Attach files, drop files, or paste an image">
+              <Button variant="ghost" size="icon-sm" className="shrink-0" aria-label="Attach files" onClick={() => fileRef.current?.click()} disabled={disabled}>
                 <Paperclip />
               </Button>
             </Tooltip>
@@ -476,7 +569,7 @@ export function Composer({
             variant={working ? 'destructive' : 'default'}
             type={working ? 'button' : 'submit'}
             onClick={working ? interrupt : undefined}
-            disabled={disabled || (working ? stopping : !text.trim() || sending || changingReasoning)}
+            disabled={disabled || (working ? stopping : !text.trim() || sending || changingReasoning || readingAttachments > 0)}
             aria-label={working ? 'Stop' : queueOnSend ? 'Queue message' : 'Send'}
             title={working ? 'Stop' : queueOnSend ? 'Queue message' : 'Send'}
           >

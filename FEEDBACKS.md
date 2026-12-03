@@ -1,4 +1,4 @@
-- [ ] Chưa có kéo thả file vào ô input chat
+- [x] Chưa có kéo thả file vào ô input chat
 - [ ] AskUserQuestion đang show hết tất cả câu hỏi, cần phải chia câu hỏi thành từng page
 - [ ] Chạy subagent không chuyển qua xem được subagent đang chạy như thế nào
 - [ ] Không dừng được đoạn hội thoại nếu có sub agent đang chạy

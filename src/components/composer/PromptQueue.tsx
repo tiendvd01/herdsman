@@ -4,7 +4,7 @@ import { ChevronDown, ListTodo, X } from 'lucide-react';
 import { ConfirmDialog } from '@/components/ui/alert-dialog';
 import { Button } from '@/components/ui/button';
 import { Trace, TraceIcon, TraceLine, TraceTitle } from '@/components/ui/trace';
-import { HistoryImage } from '@/components/conversation/MessageList';
+import { HistoryAttachment } from '@/components/conversation/MessageList';
 import type { ImageSelection } from '@/components/conversation/ImagePreview';
 import type { PromptQueueAction } from '@/lib/api';
 import type { PromptQueue as Queue } from '@/lib/types';
@@ -64,7 +64,7 @@ export function PromptQueue({ queue, sessionId, blocked, updating, updateQueue, 
                 {!!entry.attachments.length && (
                   <div className="flex flex-wrap gap-1">
                     {entry.attachments.map((image, imageIndex) => (
-                      <HistoryImage key={image.attachment_id} sessionId={sessionId} image={image}
+                      <HistoryAttachment key={image.attachment_id} sessionId={sessionId} image={image}
                         label={`Queued message ${index + 1} image ${imageIndex + 1}`} onSelect={onSelect} />
                     ))}
                   </div>

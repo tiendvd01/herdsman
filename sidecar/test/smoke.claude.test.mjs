@@ -9,10 +9,14 @@ import path from 'node:path';
 import { CLAUDE_SMOKE_MODEL, Client, startSidecar, tmpDataDir } from './helpers.mjs';
 
 // Smoke tests talk to real Claude; the cheapest model keeps them affordable.
-test('Claude Agent SDK trả lời từng lượt và gửi tiếp tin đang chờ', { skip: process.env.HERDSMAN_SKIP_SMOKE === '1', timeout: 120000 }, async () => {
-  const sc = await startSidecar({ dataDir: tmpDataDir(), engine: 'claude', model: CLAUDE_SMOKE_MODEL });
+test('Claude Agent SDK đọc tệp đính kèm của tin đang chờ', { skip: process.env.HERDSMAN_SKIP_SMOKE === '1', timeout: 120000 }, async () => {
+  const dataDir = tmpDataDir();
+  const cwd = path.join(dataDir, 'workspace');
+  fs.mkdirSync(cwd);
+  const sc = await startSidecar({ dataDir, cwd, engine: 'claude', model: CLAUDE_SMOKE_MODEL });
+  let c;
   try {
-    const c = await Client.connect(sc.sock);
+    c = await Client.connect(sc.sock);
     await c.hello();
     await c.subscribe(0);
     c.send({ cmd: 'list_models', req: 100 });
@@ -21,7 +25,13 @@ test('Claude Agent SDK trả lời từng lượt và gửi tiếp tin đang ch�
     c.send({ cmd: 'claude_prompt_with_effort', reasoning_effort: 'low', text: 'Chỉ trả lời đúng một chữ: OK' });
     await c.waitFor((e) => e.type === 'user_message');
     const queued = randomUUID();
-    c.send({ cmd: 'queue_prompt', id: queued, text: 'Chỉ trả lời chữ SECOND', reasoning_effort: 'low', req: 101 });
+    const marker = randomUUID();
+    c.send({
+      cmd: 'queue_prompt_with_files', id: queued,
+      text: 'Use Read on the attached file and reply with its exact contents.',
+      files: [{ name: 'marker.txt', data_b64: Buffer.from(marker).toString('base64') }],
+      reasoning_effort: 'low', req: 101,
+    });
     assert.equal((await c.waitFor((e) => e.req === 101)).type, 'ack');
     const end = await c.waitFor((e) => e.type === 'turn_end' || e.type === 'error', 110000);
     assert.equal(end.type, 'turn_end', JSON.stringify(c.events.filter((e) => e.type === 'error')));
@@ -35,13 +45,23 @@ test('Claude Agent SDK trả lời từng lượt và gửi tiếp tin đang ch�
     assert.ok(c.events.some((e) => e.type === 'delta'), 'có stream delta');
     const followUp = await c.waitFor((e) => e.type === 'user_message' && e.submission_id === queued, 15000);
     assert.ok(followUp.seq > end.seq);
-    const secondEnd = await c.waitFor((e) => e.type === 'turn_end' && e.seq > followUp.seq, 30000);
+    assert.equal(followUp.files[0].name, 'marker.txt');
+    const result = await c.waitFor((e) => e.seq > followUp.seq &&
+      (e.type === 'turn_end' || (e.type === 'permission_request' && e.tool === 'Read')), 30000);
+    if (result.type === 'permission_request') {
+      c.send({ cmd: 'permission_response', id: result.id, decision: 'allow' });
+    }
+    const secondEnd = result.type === 'turn_end' ? result :
+      await c.waitFor((e) => e.type === 'turn_end' && e.seq > followUp.seq, 30000);
     assert.equal(secondEnd.is_error, false);
+    const replies = c.events.filter((e) => e.type === 'assistant_message' && e.seq > followUp.seq);
+    assert.ok(replies.some((e) => e.blocks.some((block) => block.kind === 'text' && block.text.includes(marker))));
     const usage = await c.waitFor((e) => e.type === 'usage_snapshot' && e.seq > end.seq && e.context_tokens?.used > 0);
     assert.ok(usage.context_tokens.max > 0);
-    c.close();
   } finally {
+    c?.close();
     await sc.stop();
+    fs.rmSync(dataDir, { recursive: true, force: true });
   }
 });
 

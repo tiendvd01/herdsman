@@ -52,7 +52,10 @@ test('Stop pauses queued messages and restart preserves them until resume', asyn
     await command(client, { cmd: 'prompt', text: 'slow first' });
     const id = randomUUID();
     const image = { media_type: 'image/png', data_b64: 'aW1hZ2U=' };
-    const enqueue = { cmd: 'queue_prompt', id, text: 'after restart', images: [image] };
+    const bytes = Buffer.from([0, 255, 4]);
+    const file = { name: 'README', data_b64: bytes.toString('base64') };
+    const empty = { name: 'empty', data_b64: '' };
+    const enqueue = { cmd: 'queue_prompt_with_files', id, text: 'after restart', images: [image], files: [file, empty] };
     // The sending client leaves before it can observe a command reply.
     client.send({ ...enqueue, req: 'lost-reply' });
     client.close();
@@ -67,13 +70,20 @@ test('Stop pauses queued messages and restart preserves them until resume', asyn
     client = await connect(sidecar);
     const restored = await client.waitFor((event) => event.type === 'prompt_queue' && event.reason === 'Session restarted.');
     assert.deepEqual(restored.entries.map((entry) => [entry.id, entry.text, entry.state]), [[id, 'after restart', 'waiting']]);
-    const [attachment] = restored.entries[0].attachments;
+    const [attachment, savedFile, savedEmpty] = restored.entries[0].attachments;
     assert.equal(attachment.media_type, image.media_type);
     assert.equal(fs.readFileSync(path.join(dataDir, 'sessions', 's1', 'images', attachment.attachment_id), 'utf8'), image.data_b64);
     await command(client, enqueue);
     await command(client, { cmd: 'resume_prompt_queue' });
     const delivered = await client.waitFor((event) => event.type === 'user_message' && event.submission_id === id);
     assert.deepEqual(delivered.images, [attachment]);
+    assert.deepEqual(delivered.files, [savedFile, savedEmpty]);
+    const filePath = path.join(dataDir, 'sessions', 's1', 'files', savedFile.attachment_id, 'content');
+    assert.equal(savedFile.name, file.name);
+    assert.deepEqual(fs.readFileSync(filePath), bytes);
+    assert.equal(fs.statSync(path.join(path.dirname(path.dirname(filePath)), savedEmpty.attachment_id, 'content')).size, 0);
+    const reply = await client.waitFor((event) => event.type === 'assistant_message' && event.seq > delivered.seq);
+    assert.ok(reply.blocks[0].text.includes(JSON.stringify(filePath)));
     await command(client, enqueue);
     assert.equal(client.events.filter((event) => event.type === 'user_message' && event.submission_id === id).length, 1);
   } finally {

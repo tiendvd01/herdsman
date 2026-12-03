@@ -335,36 +335,74 @@ it('opens a draft image and closes it without changing the draft', async () => {
     fireEvent.change(box(), { target: { value: 'Look at this' } });
     const file = new File(['image'], 'example.png', { type: 'image/png' });
     fireEvent.change(container.querySelector('input[type="file"]')!, { target: { files: [file] } });
-    fireEvent.click(await screen.findByText('example.png'));
+    const preview = await screen.findByRole('button', { name: 'View example.png' });
+    fireEvent.click(preview);
     expect(screen.getByRole('img', { name: 'example.png' }).getAttribute('src')).toBe('blob:draft-image');
     fireEvent.keyDown(screen.getByRole('dialog'), { key: 'Escape' });
     expect(screen.queryByRole('dialog')).toBeNull();
+    await waitFor(() => expect(document.activeElement).toBe(preview));
     expect(box().value).toBe('Look at this');
     fireEvent.click(screen.getByRole('button', { name: 'Remove example.png' }));
-    expect(screen.queryByRole('button', { name: 'View example.png' })).toBeNull();
+    expect(screen.queryByRole('group', { name: 'Attachments' })).toBeNull();
   } finally {
     if (original) Object.defineProperty(URL, 'createObjectURL', original);
     else Reflect.deleteProperty(URL, 'createObjectURL');
   }
 });
 
-it('submits a prompt with its image exactly once', async () => {
-  const { container } = renderComposer();
+it('submits a prompt with its dropped image exactly once', async () => {
+  renderComposer();
   const original = Object.getOwnPropertyDescriptor(URL, 'createObjectURL');
   Object.defineProperty(URL, 'createObjectURL', { configurable: true, value: () => 'blob:send-image' });
   try {
     fireEvent.change(box(), { target: { value: 'Look at this' } });
     const file = new File(['image'], 'example.png', { type: 'image/png' });
-    fireEvent.change(container.querySelector('input[type="file"]')!, { target: { files: [file] } });
+    const dataTransfer = { types: ['Files'], files: [file], dropEffect: 'none' };
+    expect(fireEvent.dragOver(box(), { dataTransfer })).toBe(false);
+    expect(dataTransfer.dropEffect).toBe('copy');
+    expect(fireEvent.drop(box(), { dataTransfer })).toBe(false);
     await screen.findByText('example.png');
+    expect(api.sessionPromptQueue).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole('button', { name: 'Send' }));
     await waitFor(() => expect(api.sessionPromptQueue).toHaveBeenCalledTimes(1));
     expect(api.sessionPromptQueue).toHaveBeenCalledWith('s1', {
       kind: 'enqueue', message_id: expect.any(String), text: 'Look at this',
-      images: [{ media_type: 'image/png', data_b64: 'aW1hZ2U=' }],
+      images: [{ name: 'example.png', media_type: 'image/png', data_b64: 'aW1hZ2U=' }],
     });
   } finally {
     if (original) Object.defineProperty(URL, 'createObjectURL', original);
     else Reflect.deleteProperty(URL, 'createObjectURL');
   }
+});
+
+it('keeps distinct non-image attachments and sends their bytes after a failed submission', async () => {
+  const { container } = renderComposer();
+  fireEvent.change(box(), { target: { value: 'Inspect these files' } });
+  const files = [
+    new File([new Uint8Array([0, 255])], 'archive.zip', { type: 'application/zip' }),
+    new File(['keep'], 'README'),
+    new File(['remove'], 'README'),
+  ];
+  const input = container.querySelector<HTMLInputElement>('input[type="file"]')!;
+  expect(input.accept).toBe('');
+  fireEvent.change(input, { target: { files: files.slice(0, 1) } });
+  await screen.findByText('archive.zip');
+  fireEvent.drop(box(), { dataTransfer: { types: ['Files'], files: files.slice(1) } });
+  await waitFor(() => expect(screen.getAllByRole('button', { name: 'Remove README' })).toHaveLength(2));
+  fireEvent.click(screen.getAllByRole('button', { name: 'Remove README' })[1]);
+  vi.mocked(api.sessionPromptQueue).mockRejectedValueOnce(new Error('Storage unavailable'));
+  fireEvent.click(screen.getByRole('button', { name: 'Send' }));
+  await waitFor(() => expect(api.sessionPromptQueue).toHaveBeenCalledTimes(1));
+  await waitFor(() => expect((screen.getByRole('button', { name: 'Send' }) as HTMLButtonElement).disabled).toBe(false));
+  expect(box().value).toBe('Inspect these files');
+  expect(screen.getByText('archive.zip')).toBeTruthy();
+  fireEvent.click(screen.getByRole('button', { name: 'Send' }));
+  await waitFor(() => expect(api.sessionPromptQueue).toHaveBeenCalledTimes(2));
+  const [, request] = vi.mocked(api.sessionPromptQueue).mock.calls[0];
+  expect(request).toEqual({
+    kind: 'enqueue', message_id: expect.any(String), text: 'Inspect these files', images: [],
+    files: [{ name: 'archive.zip', data_b64: 'AP8=' }, { name: 'README', data_b64: 'a2VlcA==' }],
+  });
+  expect(vi.mocked(api.sessionPromptQueue).mock.calls[1][1]).toEqual(request);
+  await waitFor(() => expect(box().value).toBe(''));
 });

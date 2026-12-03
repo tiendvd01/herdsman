@@ -14,7 +14,7 @@ vi.mock('@/lib/api', () => ({
   errCode: (error: { code?: string }) => error.code,
   errMsg: (error: Error) => error.message,
 }));
-vi.mock('@/components/conversation/MessageList', () => ({ COLUMN: '', HistoryImage: () => null }));
+vi.mock('@/components/conversation/MessageList', () => ({ COLUMN: '', HistoryAttachment: () => null }));
 vi.mock('@/components/composer/ModeSwitcher', () => ({ ModeSwitcher: () => null }));
 vi.mock('@/components/composer/UsageIndicators', () => ({ UsageIndicators: () => null }));
 

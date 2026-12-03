@@ -192,6 +192,8 @@ export interface AccountUsageSnapshot {
 }
 
 export interface ChatAttachment {
+  kind?: 'file';
+  name?: string;
   media_type: string;
   attachment_id?: string;
 }
@@ -230,7 +232,7 @@ export type AgentEvent = Base &
     | { type: 'history_checkpoint' }
     | { type: 'session_started'; engine: string; model: string | null; cwd: string; permission_mode: PermissionMode; resumed: boolean }
     | { type: 'engine_session'; engine_session_id: string; model: string | null }
-    | { type: 'user_message'; text: string; images?: ChatAttachment[]; source: 'app' | 'hc_send'; submission_id?: string }
+    | { type: 'user_message'; text: string; images?: ChatAttachment[]; files?: ChatAttachment[]; source: 'app' | 'hc_send'; submission_id?: string }
     | { type: 'prompt_submission'; submission_id: string; status: 'rejected' | 'unknown'; message: string }
     | { type: 'delta'; message_id: string | null; text: string; parent_tool_use_id?: string | null }
     | { type: 'assistant_message'; message_id: string | null; blocks: { kind: 'text' | 'thinking'; text: string }[]; parent_tool_use_id?: string | null }

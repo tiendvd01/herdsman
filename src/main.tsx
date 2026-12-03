@@ -12,6 +12,10 @@ function HomeDirectoryProvider({ directory, children }: { directory: Promise<str
 }
 
 async function boot() {
+  // Keep files dropped outside a drop target from opening in the webview.
+  window.addEventListener('drop', (event) => {
+    if (event.dataTransfer?.files.length) event.preventDefault();
+  });
   // Dev in a browser only (no Tauri): add ?mock to preview the UI with sample data.
   if (import.meta.env.DEV && !('__TAURI_INTERNALS__' in window) && location.search.includes('mock')) {
     const { installDevMock } = await import('./lib/devMock');

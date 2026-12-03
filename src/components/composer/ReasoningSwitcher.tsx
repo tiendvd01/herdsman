@@ -59,12 +59,12 @@ export function ReasoningSwitcher({ session, disabled }: { session: Session; dis
       <DropdownMenuTrigger asChild>
         <Button variant="ghost" size="xs" disabled={disabled || isPending}
           className="shrink-0 gap-1 font-normal [&_svg]:size-[15px] @max-[34rem]/composer:w-7 @max-[34rem]/composer:px-0"
-          aria-label={`Reasoning Level: ${effortLabel(current)}`} title={`Reasoning: ${effortLabel(current)}`}>
+          aria-label={`Reasoning: ${effortLabel(current)}`} title={`Reasoning: ${effortLabel(current)}`}>
           {isPending
             ? <Loader2 className="animate-spin" aria-hidden />
-            : <BrainCircuit className="hidden @max-[34rem]/composer:block" aria-hidden />}
+            : <BrainCircuit aria-hidden />}
           <span className="@max-[34rem]/composer:hidden">
-            <span className="@max-[40rem]/composer:hidden">Reasoning: </span>{effortLabel(current)}
+            {effortLabel(current)}
           </span>
           <ChevronDown className="@max-[34rem]/composer:hidden" aria-hidden />
         </Button>

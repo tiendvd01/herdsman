@@ -2,10 +2,11 @@
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { skipToken, useQuery } from '@tanstack/react-query';
 import { useVirtualizer } from '@tanstack/react-virtual';
-import { AlertCircle, ArrowUp, Info, Terminal } from 'lucide-react';
+import { AlertCircle, ArrowUp, FileIcon, Info, Terminal } from 'lucide-react';
 import { useSessionStore, type Item } from '@/stores/useSessionStore';
 import { api, errMsg } from '@/lib/api';
 import { toast } from '@/components/ui/toast';
+import { Attachment, AttachmentContent, AttachmentDescription, AttachmentMedia, AttachmentTitle } from '@/components/ui/attachment';
 import { Bubble, BubbleContent } from '@/components/ui/bubble';
 import { Message, MessageContent } from '@/components/ui/message';
 import { MessageScroller, MessageScrollerButton, MessageScrollerViewport, useMessageScroller } from './MessageScroller';
@@ -30,6 +31,11 @@ const activityStatusLabel = {
   stopped: 'Stopped',
   unknown: 'Status unknown',
 };
+
+function attachmentCountLabel(attachments: ChatAttachment[]) {
+  const name = attachments.some(({ kind }) => kind === 'file') ? 'attachment' : 'image';
+  return `${attachments.length} ${name}${attachments.length === 1 ? '' : 's'}`;
+}
 
 export function MessageList({ sessionId, working, agentName }: { sessionId: string; working: boolean; agentName: string }) {
   const items = useSessionStore((s) => s.sessions[sessionId]?.items);
@@ -155,7 +161,7 @@ export function MessageList({ sessionId, working, agentName }: { sessionId: stri
             <ArrowUp aria-hidden="true" data-icon="inline-start" />
             <span className="sr-only">Jump to user message:</span>
             <span className="truncate">{pinnedMessage.text.trim() || (pinnedMessage.images.length
-              ? `${pinnedMessage.images.length} ${pinnedMessage.images.length === 1 ? 'image' : 'images'}`
+              ? attachmentCountLabel(pinnedMessage.images)
               : 'User message')}</span>
           </Button>
         </div>
@@ -260,7 +266,7 @@ function ItemView({ item, sessionId, onSelect, openFile }: {
           {item.images.length > 0 && (
             <div className="flex flex-wrap justify-end gap-2">
               {item.images.map((image, index) => (
-                <HistoryImage
+                <HistoryAttachment
                   key={image.attachment_id ?? index}
                   sessionId={sessionId}
                   image={image}
@@ -443,6 +449,35 @@ function StreamRow({ sessionId, show, working, agentName, openFile }: {
   );
 }
 
+export function HistoryAttachment({ sessionId, image, label, onSelect }: {
+  sessionId: string;
+  image: ChatAttachment;
+  label: string;
+  onSelect: (image: ImageSelection) => void;
+}) {
+  if (image.kind === 'file') return <HistoryFile sessionId={sessionId} file={image} />;
+  return <HistoryImage sessionId={sessionId} image={image} label={image.name ?? label} onSelect={onSelect} />;
+}
+
+function HistoryFile({ sessionId, file }: { sessionId: string; file: ChatAttachment }) {
+  const id = file.attachment_id;
+  const availability = useQuery({
+    queryKey: ['session-attachment-available', sessionId, id],
+    queryFn: id ? () => api.sessionAttachmentAvailable(sessionId, id) : skipToken,
+    retry: false,
+  });
+  const unavailable = !id || availability.isError || availability.data === false;
+  return (
+    <Attachment size="xs" state={unavailable ? 'error' : 'done'} className="max-w-64">
+      <AttachmentMedia variant="icon"><FileIcon aria-hidden="true" /></AttachmentMedia>
+      <AttachmentContent>
+        <AttachmentTitle>{file.name}</AttachmentTitle>
+        {unavailable && <AttachmentDescription>File unavailable</AttachmentDescription>}
+      </AttachmentContent>
+    </Attachment>
+  );
+}
+
 export function HistoryImage({ sessionId, image, label, onSelect }: {
   sessionId: string;
   image: ChatAttachment;
@@ -461,5 +496,10 @@ export function HistoryImage({ sessionId, image, label, onSelect }: {
   if (!id || !supported || query.isError) return <UnavailableImage label={label} />;
   if (query.isPending) return <span role="status" className="text-xs text-muted-foreground">Loading {label}…</span>;
   if (!query.data) return <UnavailableImage label={label} />;
-  return <ImageThumbnail src={`data:${mediaType};base64,${query.data}`} label={label} className="size-16 hover:outline-foreground" onSelect={onSelect} />;
+  return (
+    <div className="flex max-w-32 flex-col items-start gap-1">
+      <ImageThumbnail src={`data:${mediaType};base64,${query.data}`} label={label} className="size-16 hover:outline-foreground" onSelect={onSelect} />
+      {image.name && <span className="max-w-full truncate text-xs text-muted-foreground">{image.name}</span>}
+    </div>
+  );
 }

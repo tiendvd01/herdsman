@@ -284,58 +284,104 @@ const engine = args.engine === 'codex'
     })
   : args.engine === 'echo' ? createEchoEngine(ctx) : createClaudeEngine({ ...ctx, recordedClaudeTodos });
 
-function storePromptImages(images) {
+const MAX_ATTACHMENT_BYTES = 15 * 1024 * 1024;
+const MAX_MESSAGE_ATTACHMENT_BYTES = 20 * 1024 * 1024;
+function attachmentPath({ kind, attachment_id, name }) {
+  if (kind !== 'file') return path.join(sessionDir, 'images', attachment_id);
+  const extension = path.extname(name);
+  const suffix = /^\.[a-z0-9]{1,16}$/i.test(extension) ? extension : '';
+  return path.join(sessionDir, 'files', attachment_id, `content${suffix}`);
+}
+
+function discardAttachment(attachment) {
+  const file = attachmentPath(attachment);
+  try { fs.unlinkSync(file); } catch { /* The session directory may already be gone. */ }
+  if (attachment.kind === 'file') {
+    try { fs.rmdirSync(path.dirname(file)); } catch { /* The directory may already be gone. */ }
+  }
+}
+
+function storePromptAttachments(images, files = []) {
   const stored = [];
-  const discardImages = () => {
-    for (const file of stored) {
-      try { fs.unlinkSync(file); } catch { /* The session directory may already be gone. */ }
-    }
+  const discard = () => {
+    for (const attachment of stored) discardAttachment(attachment);
   };
-  let attachments;
   try {
-    const dir = path.join(sessionDir, 'images');
-    if (images.length) fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
-    attachments = images.map(({ media_type, data_b64 }) => {
-      const attachment_id = randomUUID().replaceAll('-', '');
-      const file = path.join(dir, attachment_id);
+    const attachments = [
+      ...images.map(({ media_type, name, data_b64 }) => ({ media_type, name, data_b64 })),
+      ...files.map(({ name, data_b64 }) => ({ kind: 'file', name, media_type: 'application/octet-stream', data_b64 })),
+    ].map(({ kind, name, media_type, data_b64 }) => {
+      const attachment = { media_type, attachment_id: randomUUID().replaceAll('-', '') };
+      if (name !== undefined) attachment.name = name;
+      if (kind) attachment.kind = kind;
+      const file = attachmentPath(attachment);
+      fs.mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
+      if (kind === 'file') stored.push(attachment);
       const fd = fs.openSync(file, 'wx', 0o600);
-      stored.push(file);
+      if (!kind) stored.push(attachment);
       try {
-        fs.writeFileSync(fd, data_b64);
+        fs.writeFileSync(fd, data_b64, kind === 'file' ? 'base64' : 'utf8');
       } finally {
         fs.closeSync(fd);
       }
-      return { media_type, attachment_id };
+      return attachment;
     });
+    return { attachments, discard };
   } catch {
-    discardImages();
-    throw Object.assign(new Error('Could not save the message and its images'), { code: 'message_storage' });
+    discard();
+    throw Object.assign(new Error('Could not save the message and its attachments.'), { code: 'message_storage' });
   }
-  return { attachments, discardImages };
+}
+
+function validAttachmentName(name) {
+  return typeof name === 'string' && name.length > 0 && Buffer.byteLength(name) <= 1024;
+}
+
+function validateAttachmentSizes(attachments) {
+  let total = 0;
+  for (const { name, data_b64 } of attachments) {
+    const size = Buffer.from(data_b64, 'base64').length;
+    if (size > MAX_ATTACHMENT_BYTES) {
+      throw Object.assign(new Error(`${name ?? 'Image'} exceeds the 15 MiB attachment limit.`), { code: 'invalid_prompt' });
+    }
+    total += size;
+  }
+  if (attachments.length > 100 || total > MAX_MESSAGE_ATTACHMENT_BYTES) {
+    throw Object.assign(new Error('A message supports up to 100 attachments and 20 MiB in total.'), { code: 'invalid_prompt' });
+  }
 }
 
 function submitPrompt(text, images = [], source = 'app', reasoning, queued) {
   if (metadataFailure) throw metadataFailure;
-  const { attachments, discardImages } = queued
-    ? { attachments: queued.attachments, discardImages: () => {} }
-    : storePromptImages(images);
+  const { attachments, discard } = queued
+    ? { attachments: queued.attachments, discard: () => {} }
+    : storePromptAttachments(images);
+  const files = attachments.filter(({ kind }) => kind === 'file');
+  const message = {
+    text, images: attachments.filter(({ kind }) => kind !== 'file'), source,
+    ...(files.length && { files }),
+  };
+  const engineText = files.length
+    ? `${text}\n\nAttached files (read these local copies as needed):\n${files.map((file) =>
+      `${JSON.stringify(file.name)}: ${JSON.stringify(attachmentPath(file))}`).join('\n')}`
+    : text;
   if (reasoning || (queued && args.engine === 'claude')) {
     const { id, effort } = reasoning ?? queued;
     if (!pending.size) setStatus('working');
-    engine.prompt(text, images, {
+    engine.prompt(engineText, images, {
       id, effort, model: currentModel,
       ...(queued && args.engine === 'codex' && { canStart: () => beginQueueHandoff(queued) }),
       accept: () => {
-        emit('user_message', { text, images: attachments, source, submission_id: id });
+        emit('user_message', { ...message, submission_id: id });
         if (queued) settleQueued(queued);
       },
       reject: (message) => {
-        discardImages();
+        discard();
         if (queued) settleQueued(queued, 'waiting', message);
         emit('prompt_submission', { submission_id: id, status: 'rejected', message });
       },
       unknown: (canStillStart) => {
-        if (!canStillStart) discardImages();
+        if (!canStillStart) discard();
         const message = 'Could not confirm whether the agent received this message. Check the conversation before retrying.';
         if (queued) {
           settleQueued(queued, 'uncertain', message);
@@ -346,11 +392,11 @@ function submitPrompt(text, images = [], source = 'app', reasoning, queued) {
     });
     return;
   }
-  if (!queued) emit('user_message', { text, images: attachments, source });
+  if (!queued) emit('user_message', message);
   setStatus('working');
-  engine.prompt(text, images, queued ? { id: queued.id } : undefined);
+  engine.prompt(engineText, images, queued ? { id: queued.id } : undefined);
   if (queued) {
-    emit('user_message', { text, images: attachments, source, submission_id: queued.id });
+    emit('user_message', { ...message, submission_id: queued.id });
     settleQueued(queued);
   }
 }
@@ -404,20 +450,25 @@ function shouldQueuePrompt() {
   return promptQueue.entries.length > 0 || preparingClaude || status === 'working' || status === 'blocked';
 }
 
-function enqueuePrompt({ id, text, images = [], reasoning_effort: effort, source = 'app' }) {
+function enqueuePrompt({ id, text, images = [], files = [], reasoning_effort: effort, source = 'app' }) {
   if (typeof id !== 'string' || !/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(id)
-    || typeof text !== 'string' || !text.trim() || !Array.isArray(images)
+    || typeof text !== 'string' || !text.trim() || !Array.isArray(images) || !Array.isArray(files)
+    || files.some((file) => !file || !validAttachmentName(file.name)
+      || typeof file.data_b64 !== 'string' || file.data_b64.length % 4 !== 0
+      || /[^A-Za-z0-9+/=]/.test(file.data_b64) || /=.*[^=]|={3}/.test(file.data_b64))
     || images.some((image) => !image || !/^image\/[a-z0-9][a-z0-9.+-]*$/i.test(image.media_type)
-      || typeof image.data_b64 !== 'string' || !image.data_b64)
+      || typeof image.data_b64 !== 'string' || !image.data_b64
+      || (image.name !== undefined && !validAttachmentName(image.name)))
     || (effort != null && (typeof effort !== 'string' || !effort.trim()))
     || (args.engine === 'claude' && effort != null && !['low', 'medium', 'high', 'xhigh', 'max'].includes(effort))) {
     throw Object.assign(new Error('Invalid queued message.'), { code: 'invalid_prompt' });
   }
-  if (text.trim() === '/compact' && !images.length) {
+  if (text.trim() === '/compact' && !images.length && !files.length) {
     throw Object.assign(new Error('Wait for the message queue to finish before compacting.'), { code: 'agent_busy' });
   }
   if (promptQueue.seen.includes(id)) return;
-  const { attachments, discardImages } = storePromptImages(images);
+  validateAttachmentSizes([...images, ...files]);
+  const { attachments, discard } = storePromptAttachments(images, files);
   const entry = { id, text, attachments, effort, source, state: 'waiting' };
   try {
     saveQueue({
@@ -427,7 +478,7 @@ function enqueuePrompt({ id, text, images = [], reasoning_effort: effort, source
         : status === 'error' ? 'The agent encountered an error.' : null),
     });
   } catch (error) {
-    if (!promptQueue.seen.includes(id)) discardImages();
+    if (!promptQueue.seen.includes(id)) discard();
     throw error;
   }
   void drainQueue();
@@ -445,9 +496,16 @@ async function drainQueue() {
   if (metadataFailure || shuttingDown || dispatchingPrompt || preparingClaude || status !== 'idle' || pending.size || promptQueue.reason || entry?.state !== 'waiting') return;
   dispatchingPrompt = true;
   try {
-    const images = entry.attachments.map(({ media_type, attachment_id }) => ({
-      media_type, data_b64: fs.readFileSync(path.join(sessionDir, 'images', attachment_id), 'utf8'),
-    }));
+    const images = [];
+    for (const attachment of entry.attachments) {
+      const file = attachmentPath(attachment);
+      if (attachment.kind === 'file') {
+        const fd = fs.openSync(file, 'r');
+        fs.closeSync(fd);
+      } else {
+        images.push({ media_type: attachment.media_type, data_b64: fs.readFileSync(file, 'utf8') });
+      }
+    }
     if (args.engine === 'claude') await engine.setReasoningEffort(entry.effort ?? null);
     if (args.engine !== 'codex' && !beginQueueHandoff(entry)) return;
     submitPrompt(entry.text, images, entry.source, args.engine === 'codex' ? entry : undefined, entry);
@@ -492,6 +550,7 @@ async function onCommand(cmd) {
   if (metadataFailure && !['interrupt', 'shutdown', 'permission_response'].includes(cmd.cmd)) throw metadataFailure;
   switch (cmd.cmd) {
     case 'queue_prompt':
+    case 'queue_prompt_with_files':
       enqueuePrompt(cmd);
       return;
     case 'cancel_queued_prompt': {
@@ -500,9 +559,7 @@ async function onCommand(cmd) {
       if (entry.state === 'dispatching') throw Object.assign(new Error('This message is being sent.'), { code: 'queue_changed' });
       settleQueued(entry);
       if (entry.state === 'waiting' && !entry.retried) {
-        for (const { attachment_id } of entry.attachments) {
-          try { fs.unlinkSync(path.join(sessionDir, 'images', attachment_id)); } catch {}
-        }
+        for (const attachment of entry.attachments) discardAttachment(attachment);
       }
       return;
     }

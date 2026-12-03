@@ -204,7 +204,7 @@ readline.createInterface({ input: process.stdin }).on('line', (line) => {
       } else if (text === 'approve edit') {
         notify('item/started', { item: { type: 'fileChange', id: itemId, changes: [{ path: 'demo.md', diff: '-before\\n+after' }] } });
         send({ id: 'edit', method: 'item/fileChange/requestApproval', params: { threadId: thread.id, itemId } });
-      } else if (text === 'show permissions' || hasSkill) {
+      } else if (text === 'show permissions' || text.startsWith('show permissions\\n\\n') || hasSkill) {
         notify('item/completed', { item: { type: 'agentMessage', id: itemId, text: JSON.stringify({ ...msg.params, reasoningEffort, serverPid: process.pid }) } });
         complete('completed');
       } else if (text === 'interrupt' || text === 'hold usage') {
@@ -786,7 +786,8 @@ test('Codex queue waits for approval, preserves attachments and pauses on reject
     const next = '00000000-0000-4000-8000-000000000102';
     client.send({ cmd: 'queue_prompt', id: rejected, text: 'reject effort', reasoning_effort: 'high', req: 101 });
     client.send({
-      cmd: 'queue_prompt', id: next, text: 'show permissions', reasoning_effort: 'high', req: 102,
+      cmd: 'queue_prompt_with_files', id: next, text: 'show permissions', reasoning_effort: 'high', req: 102,
+      files: [{ name: 'archive.zip', data_b64: 'AP8=' }],
       images: [{ media_type: 'image/png', data_b64: 'YWJj' }],
     });
     assert.equal((await client.waitFor((e) => e.req === 102)).type, 'ack');
@@ -804,6 +805,11 @@ test('Codex queue waits for approval, preserves attachments and pauses on reject
     const params = JSON.parse(reply.blocks[0].text);
     assert.equal(params.effort, 'high');
     assert.equal(params.input[1].url, 'data:image/png;base64,YWJj');
+    assert.equal(user.text, 'show permissions');
+    assert.equal(user.files[0].name, 'archive.zip');
+    const filePath = path.join(dataDir, 'sessions', 's1', 'files', user.files[0].attachment_id, 'content.zip');
+    assert.ok(params.input[0].text.includes(JSON.stringify(filePath)));
+    assert.deepEqual(fs.readFileSync(filePath), Buffer.from([0, 255]));
   } finally {
     client.close();
     await sidecar.stop();

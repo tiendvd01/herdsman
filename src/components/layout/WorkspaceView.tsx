@@ -481,11 +481,6 @@ function WorkspacePane({ project, ws, visible }: { project: Project; ws?: Worksp
             </span>
             <TruncatedText className="truncate">{s.title ?? 'New session'}</TruncatedText>
             <EngineIcon engine={s.engine} />
-            {s.permission_mode === 'bypass' ? (
-              <Badge variant="warn" className="h-[18px] px-1.5 text-xs">
-                bypass
-              </Badge>
-            ) : null}
           </Button>
           <Button
             variant="muted"
