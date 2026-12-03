@@ -1,0 +1,7 @@
+[
+  {"valid":true,"text":"{\"engine_session_id\":\"thread-1\"}"},
+  {"valid":true,"text":"{\"engine\":\"claude\"}"},
+  {"valid":true,"text":"{\"model\":null,\"extra\":true}"},
+  {"valid":false,"text":"{\"engine_session_id\":"},
+  {"valid":false,"text":"{\"engine_session_id\":7}"}
+]

@@ -73,7 +73,7 @@ async fn session_survives_app_restart_and_permission_flow() {
         let s = store::session_insert(&db, &ws.id, "echo", "ask", None).unwrap();
         (s, ws)
     };
-    let term = agent::spawn_sidecar(&st, &s, &ws).await.expect("chạy sidecar qua hc");
+    let term = agent::spawn_new_sidecar(&st, &s, &ws).await.expect("chạy sidecar qua hc");
     let hcc = st.hc().unwrap().clone();
 
     // T018: terminal có đủ label, lọc theo herdsman.app=1 thấy nó
@@ -105,7 +105,7 @@ async fn session_survives_app_restart_and_permission_flow() {
     assert!(blocked, "hc phải thấy blocked");
 
     let named = store::session_insert(&st.db.lock(), &ws.id, &s.engine, "ask", Some("Sửa bộ lọc")).unwrap();
-    let named_term = agent::spawn_sidecar(&st, &named, &ws).await.unwrap();
+    let named_term = agent::spawn_new_sidecar(&st, &named, &ws).await.unwrap();
     wait_for(&data_dir, &named.id, |e| e["type"] == "session_started", 10).await;
     assert!(!read_log(&data_dir, &named.id).iter().any(|e| e["type"] == "user_message"));
 
@@ -241,7 +241,7 @@ async fn hc_send_and_agent_tree() {
         let s = store::session_insert(&db, &ws.id, "echo", "ask", None).unwrap();
         (s, ws)
     };
-    let term = agent::spawn_sidecar(&st, &s, &ws).await.unwrap();
+    let term = agent::spawn_new_sidecar(&st, &s, &ws).await.unwrap();
     wait_for(&data_dir, &s.id, |e| e["type"] == "session_started", 10).await;
     let hc_bin = st.hc().unwrap().bin.clone();
 
@@ -291,7 +291,7 @@ async fn model_change_survives_app_restart() {
         let s = store::session_insert(&db, &ws.id, "echo", "ask", None).unwrap();
         (s, ws)
     };
-    let term = agent::spawn_sidecar(&st, &s, &ws).await.unwrap();
+    let term = agent::spawn_new_sidecar(&st, &s, &ws).await.unwrap();
     wait_for(&data_dir, &s.id, |e| e["type"] == "session_started", 10).await;
 
     let list = agent::command(&st, &s.id, json!({"cmd": "list_models"})).await.unwrap();
@@ -340,7 +340,7 @@ async fn close_session_kills_idle_terminal() {
         let s = store::session_insert(&db, &ws.id, "echo", "ask", None).unwrap();
         (s, ws)
     };
-    let term = agent::spawn_sidecar(&st, &s, &ws).await.expect("chạy sidecar qua hc");
+    let term = agent::spawn_new_sidecar(&st, &s, &ws).await.expect("chạy sidecar qua hc");
     let hcc = st.hc().unwrap().clone();
     assert_eq!(hcc.get(&term.address).await.unwrap().state, "live");
 
@@ -357,4 +357,42 @@ async fn close_session_kills_idle_terminal() {
     assert!(gone, "terminal hc phải bị tắt sau khi đóng session");
     assert!(hcc.list(&[("herdsman.session", &s.id)], true).await.unwrap().is_empty(), "session chưa chat bị rm hẳn");
     assert!(store::session_get(&st.db.lock(), &s.id).is_err(), "session chưa chat bị xoá khỏi DB");
+}
+
+#[tokio::test]
+async fn metadata_recovery_restarts_the_same_agent_session() {
+    let tmp = tempfile::Builder::new().prefix("hsf-").tempdir_in("/tmp").unwrap();
+    let data_dir = tmp.path().to_path_buf();
+    let Some(env) = make_state(&data_dir, store::open(&data_dir.join("test.db")).unwrap()) else {
+        eprintln!("skipped: hc or node unavailable");
+        return;
+    };
+    let st = env.st;
+    let work = tempfile::tempdir().unwrap();
+    let (session, workspace) = {
+        let db = st.db.lock();
+        let project = store::project_add(&db, "recovery", work.path().to_str().unwrap()).unwrap();
+        let workspace = store::workspace_insert(
+            &db, &store::new_id(), &project.id, None, "project", &project.path, None, None,
+        ).unwrap();
+        let session = store::session_insert(&db, &workspace.id, "echo", "ask", None).unwrap();
+        (session, workspace)
+    };
+    let hc = st.hc().unwrap();
+    let first = agent::spawn_new_sidecar(&st, &session, &workspace).await.unwrap();
+    let original = wait_for(&data_dir, &session.id, |event| event["type"] == "engine_session", 10).await;
+    hc.kill(&first.address).await.unwrap();
+    let metadata = st.session_dir(&session.id).join("meta.json");
+    std::fs::write(&metadata, b"{\"engine_session_id\":").unwrap();
+    let resumed = agent::spawn_sidecar(&st, &session, &workspace).await.unwrap();
+    wait_for(&data_dir, &session.id, |event| {
+        event["type"] == "session_notice" && event["message"].as_str().is_some_and(|message| message.contains("metadata was recovered"))
+    }, 10).await;
+    let recovered = wait_for(&data_dir, &session.id, |event| {
+        event["type"] == "engine_session" && event["seq"].as_i64() > original["seq"].as_i64()
+    }, 10).await;
+    hc.kill(&resumed.address).await.unwrap();
+    assert_eq!(recovered["engine_session_id"], original["engine_session_id"]);
+    let saved: Value = serde_json::from_slice(&std::fs::read(&metadata).unwrap()).unwrap();
+    assert_eq!(saved["engine_session_id"], original["engine_session_id"]);
 }

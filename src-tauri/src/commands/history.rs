@@ -291,7 +291,7 @@ fn import_claude(
         let mut events = std::io::BufWriter::new(std::fs::File::create(dir.join("events.ndjson"))?);
         crate::claude_history::import_messages(&path, &mut events)?;
         std::io::Write::flush(&mut events)?;
-        std::fs::write(dir.join("meta.json"), json!({"engine_session_id": id}).to_string())?;
+        crate::session_metadata::write(&dir, &json!({"engine_session_id": id}))?;
         tx.commit()?;
         Ok(session)
     })();
@@ -387,26 +387,27 @@ pub async fn codex_open(st: St<'_>, workspace_id: String, thread_id: String) -> 
     }
     let thread = agent::codex_probe(&st, &ws.work_dir, &["read", &thread_id]).await?;
     let session = {
-        let db = st.db.lock();
+        let mut db = st.db.lock();
         if let Some(session) = linked(&db)? {
             return Ok(session);
         }
-        let session = store::session_insert(&db, &ws.id, "codex", "ask", thread["name"].as_str())?;
-        let save = (|| -> AppResult<()> {
-            let dir = st.session_dir(&session.id);
-            std::fs::create_dir_all(&dir)?;
-            std::fs::write(dir.join("meta.json"), json!({ "engine_session_id": thread_id }).to_string())?;
-            store::session_set_field(&db, &session.id, "engine_session_id", Some(&thread_id))?;
-            Ok(())
+        let tx = db.transaction()?;
+        let session = store::session_insert(&tx, &ws.id, "codex", "ask", thread["name"].as_str())?;
+        let dir = st.session_dir(&session.id);
+        let save = (|| -> AppResult<Session> {
+            store::session_set_field(&tx, &session.id, "engine_session_id", Some(&thread_id))?;
+            crate::session_metadata::write(&dir, &json!({ "engine_session_id": thread_id }))?;
+            let session = store::session_get(&tx, &session.id)?;
+            tx.commit()?;
+            Ok(session)
         })();
-        if let Err(error) = save {
-            let _ = db.execute("DELETE FROM sessions WHERE id = ?1", [&session.id]);
-            return Err(error);
+        if save.is_err() {
+            let _ = std::fs::remove_dir_all(dir);
         }
-        session
+        save?
     };
     if let Err(error) = agent::spawn_sidecar(&st, &session, &ws).await {
-        let _ = st.db.lock().execute("DELETE FROM sessions WHERE id = ?1", [&session.id]);
+        store::session_set_status(&st.db.lock(), &session.id, "error")?;
         return Err(error);
     }
     store::session_get(&st.db.lock(), &session.id)
@@ -438,11 +439,21 @@ mod retained_session_tests {
             Box::new(|_, _| {}), store::open(&db_path).unwrap(), root.path().join("app"), None, None, "sidecar".into(),
         );
         let state = open_app();
+        let sessions_dir = state.data_dir.join("sessions");
+        std::fs::create_dir_all(&state.data_dir).unwrap();
+        std::fs::write(&sessions_dir, "storage unavailable").unwrap();
+        assert!(import_claude(&state, id, None, Some(&projects)).is_err());
+        assert!(store::session_all(&state.db.lock()).unwrap().is_empty());
+        std::fs::remove_file(&sessions_dir).unwrap();
         let opened = import_claude(&state, id, None, Some(&projects)).unwrap();
         assert_eq!(opened.workspace.name.as_deref(), Some("Keep this prompt"));
         assert_eq!(opened.session.status, "done");
         assert_eq!(opened.session.updated_at, crate::claude_history::details(&source).unwrap().updated_at);
         assert_eq!(opened.session.engine_session_id.as_deref(), Some(id));
+        let metadata: Value = serde_json::from_slice(
+            &std::fs::read(state.session_dir(&opened.session.id).join("meta.json")).unwrap(),
+        ).unwrap();
+        assert_eq!(metadata, json!({"engine_session_id": id}));
         let events = std::fs::read_to_string(state.session_dir(&opened.session.id).join("events.ndjson")).unwrap();
         assert!(events.contains("Keep this prompt"));
         drop(state);

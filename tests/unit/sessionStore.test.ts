@@ -64,6 +64,18 @@ describe('applyEvent', () => {
     expect(v.model).toBe('claude-sonnet');
   });
 
+  it('shows the storage error and recovery notice in the same session', () => {
+    const v = view();
+    applyEvent(v, ev({ seq: 1, type: 'error', message: 'Could not save session metadata.' }));
+    applyEvent(v, ev({ seq: 2, type: 'status', state: 'error', kind: 'metadata_write' }));
+    expect(v.status).toBe('error');
+    applyEvent(v, ev({ seq: 3, type: 'session_notice', message: 'Session metadata was recovered.' }));
+    expect(v.items).toMatchObject([
+      { kind: 'notice', tone: 'error', text: 'Could not save session metadata.' },
+      { kind: 'notice', tone: 'info', text: 'Session metadata was recovered.' },
+    ]);
+  });
+
   it('model_changed đổi model và chèn notice một lần', () => {
     const v = view();
     applyEvent(v, ev({ seq: 1, type: 'session_started', engine: 'claude', model: 'claude-opus-5-5', cwd: '/x', permission_mode: 'ask', resumed: false }));

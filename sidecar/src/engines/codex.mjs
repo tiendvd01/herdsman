@@ -406,15 +406,18 @@ export function createCodexEngine(ctx) {
         if (!ctx.unusedCodexThread) throw error;
       }
     }
-    result ??= await rpc.request('thread/start', settings);
+    if (!result) {
+      ctx.beforeStartThread?.();
+      result = await rpc.request('thread/start', settings);
+    }
     if (!sameDirectory(result.thread.cwd, ctx.cwd)) throw new Error('This Codex thread belongs to a different workspace folder.');
     threadId = result.thread.id;
     resolvedModel = result.model;
     // A resume without an explicit model may restore the thread's saved effort.
     hasReasoningOverride = resumed && !settings.model;
     model = result.model;
-    if (!ctx.codexHistoryImported) ctx.emit('codex_history_imported');
     ctx.onEngineSession(threadId, model);
+    if (!ctx.codexHistoryImported) ctx.emit('codex_history_imported');
   });
   initialized.catch((error) => { if (!stopped) fail(error); });
 

@@ -15,6 +15,7 @@ mod pull_requests;
 pub mod claude_history;
 pub mod hc;
 mod shell_env;
+mod session_metadata;
 pub mod state;
 pub mod store;
 

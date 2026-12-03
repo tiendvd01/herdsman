@@ -7,7 +7,7 @@ import fs from 'node:fs';
 import { randomUUID } from 'node:crypto';
 import os from 'node:os';
 import { parseArgs } from 'node:util';
-import { EventLog, readMeta, writeMeta } from './eventlog.mjs';
+import { EventLog, metadataError, readMeta, writeMeta } from './eventlog.mjs';
 import { SocketServer } from './socket.mjs';
 import { reportStatus } from './osc.mjs';
 import { printEvent } from './screen.mjs';
@@ -30,6 +30,7 @@ const { values: args } = parseArgs({
     'project-skills-warning': { type: 'string' },
     'mcp-servers-file': { type: 'string' },
     'mcp-denied-file': { type: 'string' },
+    'metadata-recovered': { type: 'boolean' },
     resume: { type: 'boolean', default: false },
     path: { type: 'string' },
   },
@@ -51,8 +52,40 @@ const sid = args.session;
 const sessionDir = path.join(dataDir, 'sessions', sid);
 const sockPath = path.join(dataDir, 'sock', `${sid}.sock`);
 
-const log = new EventLog(sessionDir);
-const meta = readMeta(sessionDir);
+function failMetadataStartup(error) {
+  try { fs.writeFileSync(path.join(sessionDir, 'metadata-startup-error'), error.message, { mode: 0o600 }); } catch {}
+  console.error(error.message);
+  reportStatus('error', { kind: 'metadata_startup' });
+  process.exit(74);
+}
+
+let meta;
+try {
+  meta = readMeta(sessionDir);
+  if (meta?.engine && meta.engine !== args.engine) {
+    throw metadataError('metadata_identity', 'Session metadata belongs to a different agent. Restore it and try Resume again.');
+  }
+  if (meta?.assigning_engine_id) {
+    throw metadataError('metadata_recovery', 'The agent session could not be verified. Try Resume in Herdsman to recover it.');
+  }
+  if (!meta) {
+    let existing = false;
+    try { existing = fs.statSync(path.join(sessionDir, 'events.ndjson')).size > 0; } catch (error) {
+      if (error.code !== 'ENOENT') throw metadataError('metadata_read', 'Could not check the session history. Check storage access and try Resume again.');
+    }
+    if (args.resume || existing) throw metadataError('metadata_recovery', 'Session metadata is missing. Try Resume in Herdsman to recover it.');
+    meta = {};
+  }
+} catch (error) {
+  failMetadataStartup(error);
+}
+let log;
+try {
+  log = new EventLog(sessionDir);
+} catch (error) {
+  failMetadataStartup(error.code?.startsWith('eventlog_') ? error
+    : metadataError('metadata_read', 'Could not open session storage. Check storage access and try Resume again.'));
+}
 let mode = MODES.has(meta.permission_mode) ? meta.permission_mode : MODES.has(args['permission-mode']) ? args['permission-mode'] : 'auto';
 let status = 'idle';
 const pending = new Map(); // id → resolve
@@ -68,14 +101,34 @@ function emit(type, fields = {}, { live = false } = {}) {
 
 function setStatus(state, kind) {
   if (status === state && !kind) return;
+  if (metadataFailure && state !== 'done') return;
   status = state;
   emit('status', { state, kind: kind ?? null });
   reportStatus(state, { kind });
 }
 
+let metadataFailure;
+
 function saveMeta(patch) {
-  Object.assign(meta, patch);
-  writeMeta(sessionDir, meta);
+  if (metadataFailure) throw metadataFailure;
+  const next = { ...meta, ...patch };
+  try {
+    writeMeta(sessionDir, next);
+  } catch (error) {
+    if (!server) failMetadataStartup(error);
+    error.message = 'Could not save session metadata. Check free space and storage permissions. Stop the agent, then try Resume again.';
+    if (patch.engine_session_id) {
+      try { emit('engine_session', { engine_session_id: patch.engine_session_id }); } catch {}
+    }
+    metadataFailure = error;
+    status = 'error';
+    reportStatus('error', { kind: 'metadata_write' });
+    for (const [type, fields] of [['error', { message: error.message }], ['status', { state: 'error', kind: 'metadata_write' }]]) {
+      try { emit(type, fields); } catch { emit(type, fields, { live: true }); }
+    }
+    throw error;
+  }
+  meta = next;
 }
 
 // Request quyền còn treo từ lần chạy trước không còn promise nào chờ: đóng lại cho UI khỏi hiện hộp cũ.
@@ -148,6 +201,7 @@ const resumeId = meta.engine_session_id;
 // A stored null means the session has already fallen back to Claude's default.
 let currentModel = Object.hasOwn(meta, 'model') ? meta.model : (args.model ?? null);
 const inheritedModel = !!currentModel && (meta.inherited_model ?? (!meta.engine && args['inherited-model']));
+saveMeta({ engine: args.engine, cwd: args.cwd, permission_mode: mode, model: currentModel, inherited_model: inheritedModel });
 const ctx = {
   cwd: args.cwd,
   projectSkillsPlugin: args['project-skills-plugin'],
@@ -159,9 +213,13 @@ const ctx = {
   resumeId,
   emit,
   requestPermission,
+  beforeStartThread() {
+    saveMeta({ assigning_engine_id: true });
+  },
   onEngineSession(id, model) {
-    if (id && id !== meta.engine_session_id) saveMeta({ engine_session_id: id });
-    if (model && model !== meta.model) saveMeta({ model });
+    if ((id && (id !== meta.engine_session_id || meta.assigning_engine_id)) || (model && model !== meta.model)) {
+      saveMeta({ ...(id && { engine_session_id: id, assigning_engine_id: false }), ...(model && { model }) });
+    }
     if (model) currentModel = model;
     emit('engine_session', { engine_session_id: id, model: model ?? null });
   },
@@ -189,24 +247,42 @@ const ctx = {
     }
   },
 };
-const recordedEvents = args.engine === 'codex' || (args.engine === 'claude' && resumeId) ? log.readFrom(0) : [];
-const codexEvents = args.engine === 'codex' ? recordedEvents : [];
+const recordedCodexItems = [];
+const recordedCodexActivity = [];
+const recordedCodexTurns = [];
+let codexHistoryImported = false;
+let startedCodexThread = false;
+let usedCodexThread = false;
+let recordedClaudeTodos;
+if (args.engine === 'codex' || (args.engine === 'claude' && resumeId)) {
+  for (const event of log.readFrom()) {
+    if (args.engine === 'codex') {
+      if (event.codex_item_id) recordedCodexItems.push(event.codex_item_id);
+      if (event.message_id) recordedCodexItems.push(event.message_id);
+      if (event.type === 'tool_result' && event.tool_use_id) recordedCodexActivity.push(event.tool_use_id);
+      if (event.type === 'activity_text' && event.complete && event.activity_id) {
+        recordedCodexActivity.push(event.activity_id);
+      }
+      if (event.codex_turn_id) recordedCodexTurns.push(event.codex_turn_id);
+      if (event.type === 'codex_history_imported') codexHistoryImported = true;
+      if (event.type === 'session_started' && !event.resumed) startedCodexThread = true;
+      if (event.type === 'user_message') usedCodexThread = true;
+    } else if (event.type === 'activity_text' && event.activity_id === 'claude-todos') {
+      recordedClaudeTodos = event.checklist_items;
+    }
+  }
+}
 const engine = args.engine === 'codex'
   ? createCodexEngine({
       ...ctx,
       codexBinary: args['codex-binary'] || 'codex',
-      recordedCodexItems: codexEvents.flatMap((event) => [event.codex_item_id, event.message_id].filter(Boolean)),
-      recordedCodexActivity: codexEvents.flatMap((event) => event.type === 'tool_result' ? [event.tool_use_id]
-        : event.type === 'activity_text' && event.complete ? [event.activity_id] : []),
-      recordedCodexTurns: codexEvents.map((event) => event.codex_turn_id).filter(Boolean),
-      codexHistoryImported: codexEvents.some((event) => event.type === 'codex_history_imported'),
-      unusedCodexThread: codexEvents.some((event) => event.type === 'session_started' && !event.resumed)
-        && !codexEvents.some((event) => event.type === 'user_message'),
+      recordedCodexItems,
+      recordedCodexActivity,
+      recordedCodexTurns,
+      codexHistoryImported,
+      unusedCodexThread: !meta.recovered_identity && startedCodexThread && !usedCodexThread,
     })
-  : args.engine === 'echo' ? createEchoEngine(ctx) : createClaudeEngine({
-      ...ctx,
-      recordedClaudeTodos: recordedEvents.findLast((event) => event.type === 'activity_text' && event.activity_id === 'claude-todos')?.checklist_items,
-    });
+  : args.engine === 'echo' ? createEchoEngine(ctx) : createClaudeEngine({ ...ctx, recordedClaudeTodos });
 
 function storePromptImages(images) {
   const stored = [];
@@ -239,6 +315,7 @@ function storePromptImages(images) {
 }
 
 function submitPrompt(text, images = [], source = 'app', reasoning, queued) {
+  if (metadataFailure) throw metadataFailure;
   const { attachments, discardImages } = queued
     ? { attachments: queued.attachments, discardImages: () => {} }
     : storePromptImages(images);
@@ -344,7 +421,7 @@ function enqueuePrompt({ id, text, images = [], reasoning_effort: effort, source
 
 async function drainQueue() {
   const entry = promptQueue.entries[0];
-  if (shuttingDown || dispatchingPrompt || preparingClaude || status !== 'idle' || pending.size || promptQueue.reason || entry?.state !== 'waiting') return;
+  if (metadataFailure || shuttingDown || dispatchingPrompt || preparingClaude || status !== 'idle' || pending.size || promptQueue.reason || entry?.state !== 'waiting') return;
   dispatchingPrompt = true;
   let handedOff = false;
   try {
@@ -388,6 +465,7 @@ function shutdown(code = 0) {
 let claudePrompts = Promise.resolve();
 
 async function onCommand(cmd) {
+  if (metadataFailure && !['interrupt', 'shutdown', 'permission_response'].includes(cmd.cmd)) throw metadataFailure;
   switch (cmd.cmd) {
     case 'queue_prompt':
       enqueuePrompt(cmd);
@@ -479,8 +557,8 @@ async function onCommand(cmd) {
     case 'set_permission_mode':
       if (!MODES.has(cmd.mode)) throw Object.assign(new Error('invalid mode'), { code: 'bad_mode' });
       await engine.setPermissionMode(cmd.mode);
+      saveMeta({ permission_mode: cmd.mode });
       mode = cmd.mode;
-      saveMeta({ permission_mode: mode });
       emit('permission_mode_changed', { mode });
       return;
     case 'list_models': {
@@ -521,8 +599,8 @@ async function onCommand(cmd) {
         throw Object.assign(new Error(String(err?.message || err)), { code: 'engine' });
       }
       const previous = currentModel;
-      currentModel = model;
       saveMeta({ model, inherited_model: false });
+      currentModel = model;
       emit('model_changed', { model, previous });
       return;
     }
@@ -539,8 +617,11 @@ server = new SocketServer(sockPath, {
   info: () => ({ session_id: sid, engine: args.engine, status, permission_mode: mode, engine_session_id: meta.engine_session_id ?? null }),
   onCommand,
 });
-saveMeta({ engine: args.engine, cwd: args.cwd, permission_mode: mode, model: currentModel, inherited_model: inheritedModel });
 await server.listen();
+if (args['metadata-recovered']) {
+  emit('session_notice', { message: 'Session metadata was recovered. Review the permission mode before continuing.' });
+  emit('permission_mode_changed', { mode });
+}
 
 if (args.engine === 'claude' && args['project-skills-warning']) {
   emit('project_skills_warning', { message: args['project-skills-warning'] });
@@ -550,16 +631,20 @@ if (mcpDeniedWarning) emit('project_skills_warning', { message: mcpDeniedWarning
 emit('session_started', { hc_terminal: process.env.HC_TERMINAL_ID, engine: args.engine, model: ctx.model ?? null, cwd: args.cwd, permission_mode: mode, resumed: !!resumeId });
 reportStatus('idle');
 if (promptQueue.entries.length) {
-  const accepted = new Set(log.readFrom(0).filter((event) => event.type === 'user_message').map((event) => event.submission_id));
+  const queued = new Set(promptQueue.entries.map(({ id }) => id));
+  const accepted = new Set();
+  for (const event of log.readFrom()) {
+    if (event.type === 'user_message' && queued.has(event.submission_id)) accepted.add(event.submission_id);
+  }
   const entries = promptQueue.entries.filter(({ id }) => !accepted.has(id)).map((entry) =>
     entry.state === 'dispatching' ? { ...entry, state: 'uncertain' } : entry);
   saveQueue({ ...promptQueue, entries, reason: entries.length ? 'Session restarted.' : null });
 }
 
 listenStdin({
-  onSubmit: (text) => shouldQueuePrompt()
+  onSubmit: (text) => !metadataFailure && (shouldQueuePrompt()
     ? enqueuePrompt({ id: randomUUID(), text, source: 'hc_send' })
-    : submitPrompt(text, [], 'hc_send'),
+    : submitPrompt(text, [], 'hc_send')),
   onInterrupt: interrupt,
 });
 

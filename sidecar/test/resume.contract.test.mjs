@@ -1,6 +1,8 @@
 // contracts/sidecar-socket.md — test 4; constitution II (seq không reset khi resume)
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
 import { Client, startSidecar, tmpDataDir } from './helpers.mjs';
 
 test('sidecar chết rồi chạy lại: seq tiếp tục, engine session id giữ nguyên', async () => {
@@ -15,6 +17,7 @@ test('sidecar chết rồi chạy lại: seq tiếp tục, engine session id gi�
   const engineId = (await a.waitFor((e) => e.type === 'engine_session')).engine_session_id;
   const lastSeq = Math.max(...a.events.filter((e) => typeof e.seq === 'number').map((e) => e.seq));
   await sc.stop(); // crash
+  fs.appendFileSync(path.join(dataDir, 'sessions', 's1', 'events.ndjson'), '{"seq":' + (lastSeq + 1) + ',"type":"cut');
 
   sc = await startSidecar({ dataDir });
   try {

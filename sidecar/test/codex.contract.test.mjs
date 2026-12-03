@@ -603,7 +603,7 @@ test('Codex streams and replays transcript activity before and after reconnectin
   assert.equal(updates('tool_use', 'web')[0].input.query, 'example');
 });
 
-test('Codex can reopen a local session whose first thread was never saved', async (t) => {
+test('Codex replaces an unused thread only when its metadata was not recovered', async (t) => {
   const dataDir = tmpDataDir();
   t.after(() => fs.rmSync(dataDir, { recursive: true, force: true }));
   const binary = path.join(dataDir, 'codex-fixture');
@@ -627,6 +627,24 @@ test('Codex can reopen a local session whose first thread was never saved', asyn
   } finally {
     client?.close();
     await sidecar.stop();
+  }
+
+  fs.writeFileSync(path.join(dir, 'meta.json'), JSON.stringify({
+    engine_session_id: 'unused-thread', recovered_identity: true,
+  }));
+  fs.writeFileSync(path.join(dir, 'events.ndjson'), events.map((event) => JSON.stringify(event)).join('\n') + '\n');
+  const recovered = await startSidecar({ dataDir, codexBinary: binary, engine: 'codex' });
+  try {
+    client = await Client.connect(recovered.sock);
+    await client.hello();
+    await client.subscribe(0);
+    await client.waitFor((event) => event.type === 'turn_end' && event.is_error);
+    const snapshot = JSON.parse(fs.readFileSync(path.join(dir, 'meta.json'), 'utf8'));
+    assert.equal(snapshot.engine_session_id, 'unused-thread');
+    assert.ok(!client.events.some((event) => event.type === 'engine_session'));
+  } finally {
+    client?.close();
+    await recovered.stop();
   }
 });
 

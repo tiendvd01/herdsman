@@ -1,7 +1,9 @@
 // Server Unix socket NDJSON theo contracts/sidecar-socket.md.
+import { once } from 'node:events';
 import fs from 'node:fs';
 import net from 'node:net';
 import path from 'node:path';
+import { setImmediate } from 'node:timers/promises';
 
 export const PROTO = 1;
 
@@ -95,12 +97,40 @@ export class SocketServer {
     if (!client.hello) return reply({ type: 'error', code: 'hello_required' });
 
     if (cmd.cmd === 'subscribe') {
-      // Đọc log đồng bộ rồi bật live trong cùng một tick: không lọt event.
-      const events = this.log.readFrom(Number(cmd.from_seq) || 0);
-      for (const ev of events) send(ev);
-      if (this.turnUsage) send(this.turnUsage);
-      client.live = true;
-      return reply({ type: 'live', last_seq: this.log.seq });
+      if (client.replaying) return reply({ type: 'error', code: 'replay_in_progress' });
+      client.live = false;
+      client.replaying = true;
+      const abort = new AbortController();
+      const onClose = () => abort.abort();
+      client.sock.once('close', onClose);
+      let cursor = Number(cmd.from_seq) || 0;
+      let count = 0;
+      try {
+        for (const ev of this.log.readFrom(cursor)) {
+          if (client.sock.destroyed) return;
+          const flushed = send(ev);
+          cursor = ev.seq;
+          if (!flushed) await once(client.sock, 'drain', { signal: abort.signal });
+          if (++count % 100 === 0) await setImmediate();
+        }
+        if (client.sock.destroyed) return;
+        // The reader checks EOF again after yielding, and no event can be appended
+        // between its final EOF check and this synchronous switch to live.
+        if (this.turnUsage) send(this.turnUsage);
+        client.live = true;
+        return reply({ type: 'live', last_seq: this.log.seq });
+      } catch (error) {
+        if (!client.sock.destroyed) {
+          reply({
+            type: 'error', replay: true, code: error.code || 'eventlog_read',
+            message: error.message, last_seq: cursor,
+          });
+        }
+      } finally {
+        client.replaying = false;
+        client.sock.off('close', onClose);
+      }
+      return;
     }
 
     try {

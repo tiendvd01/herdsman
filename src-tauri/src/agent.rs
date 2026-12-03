@@ -14,10 +14,12 @@ use std::path::Path;
 use std::sync::atomic::Ordering;
 use std::sync::Arc;
 use std::time::Duration;
-use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 use tokio::net::UnixStream;
 
 pub const PROTO: u64 = 1;
+const HISTORY_BATCH_EVENTS: usize = 100;
+const HISTORY_BATCH_BYTES: usize = 8 * 1024 * 1024;
 
 /// Chạy sidecar `herdsman-agent` trong một terminal hc (contracts/hc-integration.md).
 fn codex_binary() -> AppResult<PathBuf> {
@@ -77,25 +79,39 @@ pub async fn account_usage(st: &AppState, provider: &str) -> AppResult<Value> {
     Ok(serde_json::from_slice(&output.stdout)?)
 }
 
+fn prepare_session_storage(st: &AppState, s: &Session, fresh: bool) -> AppResult<bool> {
+    let dir = st.session_dir(&s.id);
+    let recovered = crate::session_metadata::prepare(&dir, &s.engine, s.engine_session_id.as_deref(), fresh)?;
+    let startup_error = dir.join("metadata-startup-error");
+    match std::fs::remove_file(&startup_error) {
+        Ok(()) => {}
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+        Err(_) => return Err(AppError::new("metadata_write", "Could not clear the previous metadata error. Check storage access and try Resume again.")),
+    }
+    Ok(recovered)
+}
+
 pub async fn spawn_sidecar(st: &AppState, s: &Session, ws: &Workspace) -> AppResult<Terminal> {
+    let recovered = prepare_session_storage(st, s, false)?;
     let mut warnings = Vec::new();
     if s.engine == "claude" {
         warnings = crate::project_skills::prepare_missing(st, ws, &s.id).await;
         warnings.extend(crate::mcp::prepare_launch(st, ws, &s.id, false));
     }
-    spawn_with_skills(st, s, ws, warnings).await
+    spawn_with_skills(st, s, ws, warnings, false, recovered).await
 }
 
 pub async fn spawn_new_sidecar(st: &AppState, s: &Session, ws: &Workspace) -> AppResult<Terminal> {
+    let recovered = prepare_session_storage(st, s, true)?;
     let mut warnings = Vec::new();
     if s.engine == "claude" {
         warnings = crate::project_skills::prepare(st, ws, &s.id).await;
         warnings.extend(crate::mcp::prepare_launch(st, ws, &s.id, true));
     }
-    spawn_with_skills(st, s, ws, warnings).await
+    spawn_with_skills(st, s, ws, warnings, true, recovered).await
 }
 
-async fn spawn_with_skills(st: &AppState, s: &Session, ws: &Workspace, warnings: Vec<String>) -> AppResult<Terminal> {
+async fn spawn_with_skills(st: &AppState, s: &Session, ws: &Workspace, warnings: Vec<String>, fresh: bool, recovered: bool) -> AppResult<Terminal> {
     let hc = st.hc()?;
     let node = st
         .node
@@ -115,6 +131,12 @@ async fn spawn_with_skills(st: &AppState, s: &Session, ws: &Workspace, warnings:
         "--data-dir".into(),
         st.data_dir.to_string_lossy().into(),
     ];
+    if !fresh {
+        argv.push("--resume".into());
+    }
+    if recovered {
+        argv.push("--metadata-recovered".into());
+    }
     // hc starts the sidecar with the hc server's environment, not ours, so pass the login shell PATH.
     if let Ok(path) = std::env::var("PATH") {
         argv.extend(["--path".into(), path]);
@@ -172,13 +194,26 @@ async fn spawn_with_skills(st: &AppState, s: &Session, ws: &Workspace, warnings:
 
 async fn connect(st: &AppState, sid: &str, attempts: u32) -> AppResult<UnixStream> {
     let path = st.sock_path(sid);
+    let startup_error = st.session_dir(sid).join("metadata-startup-error");
     let mut last = String::new();
     for _ in 0..attempts {
         match UnixStream::connect(&path).await {
             Ok(s) => return Ok(s),
             Err(e) => last = e.to_string(),
         }
+        if let Ok(message) = tokio::fs::read_to_string(&startup_error).await {
+            if !message.is_empty() {
+                return Err(AppError::new("metadata_startup", message));
+            }
+        }
         tokio::time::sleep(Duration::from_millis(200)).await;
+    }
+    let terminal = store::session_get(&st.db.lock(), sid).ok().and_then(|session| session.hc_terminal);
+    if let (Some(hc), Some(address)) = (&st.hc, terminal) {
+        // The sidecar may be unable to write even the error marker when storage is full.
+        if hc.get(&address).await.is_ok_and(|term| term.exit_code == Some(74)) {
+            return Err(AppError::new("metadata_startup", "Could not read or save session metadata. Check storage access and free space, then try Resume again."));
+        }
     }
     Err(AppError::new("sidecar_unreachable", format!("Could not connect to the agent: {last}")))
 }
@@ -224,10 +259,12 @@ pub fn open_view(st: Arc<AppState>, sid: String) {
     let sid2 = sid.clone();
     let task = tokio::spawn(async move {
         if let Err(e) = run_view(st2.clone(), &sid2).await {
-            if e.code == "sidecar_unreachable" {
-                emit_saved_history(&st2, &sid2).await;
-            }
-            st2.emit("session:events", json!({"session_id": sid2, "events": [], "error": e}));
+            let error = if e.code == "sidecar_unreachable" {
+                emit_saved_history(&st2, &sid2).await.err().unwrap_or(e)
+            } else {
+                e
+            };
+            st2.emit("session:events", json!({"session_id": sid2, "events": [], "error": error}));
         }
         st2.views.lock().remove(&sid2);
     });
@@ -245,31 +282,79 @@ pub fn open_saved_history(st: Arc<AppState>, sid: String) {
     let state = st.clone();
     let id = sid.clone();
     let task = tokio::spawn(async move {
-        emit_saved_history(&state, &id).await;
-        state.emit("session:events", json!({"session_id": id, "events": [], "closed": true}));
+        match emit_saved_history(&state, &id).await {
+            Ok(()) => state.emit("session:events", json!({"session_id": id, "events": [], "closed": true})),
+            Err(error) => state.emit("session:events", json!({"session_id": id, "events": [], "closed": true, "error": error})),
+        }
     });
     st.views.lock().insert(sid, task.abort_handle());
 }
 
 // A stopped agent has no socket. The transcript is still available on disk.
-pub(crate) async fn emit_saved_history(st: &AppState, sid: &str) {
-    let path = st.session_dir(sid).join("events.ndjson");
-    let Ok(file) = tokio::fs::File::open(path).await else { return };
-    let mut lines = BufReader::new(file).lines();
+pub(crate) async fn emit_saved_history(st: &AppState, sid: &str) -> AppResult<()> {
+    read_saved_history(&st.session_dir(sid).join("events.ndjson"), |events| {
+        st.emit("session:events", json!({"session_id": sid, "events": events}));
+    }).await
+}
+
+async fn read_saved_history(path: &Path, mut emit: impl FnMut(Vec<Value>)) -> AppResult<()> {
+    let read_error = |_| AppError::new("eventlog_read", "Could not read session history. Check storage access and try again.");
+    let file = match tokio::fs::File::open(path).await {
+        Ok(file) => file,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(error) => return Err(read_error(error)),
+    };
+    let mut reader = BufReader::new(file);
+    let mut line = Vec::new();
     let mut events = Vec::new();
-    while let Ok(Some(line)) = lines.next_line().await {
-        let Ok(event) = serde_json::from_str::<Value>(&line) else { continue };
-        if event["type"] == "permission_request" {
+    let mut batch_bytes = 0;
+    let mut offset = 0;
+    let mut last_seq = 0;
+    let result = loop {
+        line.clear();
+        let mut bounded = (&mut reader).take((HISTORY_BATCH_BYTES + 1) as u64);
+        let bytes = match bounded.read_until(b'\n', &mut line).await {
+            Ok(0) => break Ok(()),
+            Ok(bytes) => bytes,
+            Err(error) => break Err(read_error(error)),
+        };
+        let start = offset;
+        offset += bytes;
+        let terminated = line.last() == Some(&b'\n');
+        if bytes > HISTORY_BATCH_BYTES && !terminated {
+            break Err(AppError::new("eventlog_record_too_large", format!("Session history record at byte {start} exceeds the supported size.")));
+        }
+        if line.iter().all(u8::is_ascii_whitespace) {
             continue;
         }
-        events.push(event);
-        if events.len() == 100 {
-            st.emit("session:events", json!({"session_id": sid, "events": std::mem::take(&mut events)}));
+        let corrupt = || AppError::new("eventlog_corrupt", format!("Session history contains a damaged record at byte {start}. History may be incomplete."));
+        let event = match serde_json::from_slice::<Value>(&line) {
+            Ok(event) => event,
+            Err(error) if !terminated && error.is_eof() => break Ok(()),
+            Err(_) => break Err(corrupt()),
+        };
+        let Some(seq) = event["seq"].as_u64().filter(|seq| *seq > last_seq && *seq <= 9_007_199_254_740_991) else {
+            break Err(corrupt());
+        };
+        last_seq = seq;
+        match event["type"].as_str() {
+            None => break Err(corrupt()),
+            Some("permission_request") => continue,
+            Some(_) => {}
         }
-    }
+        if events.len() == HISTORY_BATCH_EVENTS || batch_bytes + bytes > HISTORY_BATCH_BYTES {
+            if !events.is_empty() {
+                emit(std::mem::take(&mut events));
+            }
+            batch_bytes = 0;
+        }
+        events.push(event);
+        batch_bytes += bytes;
+    };
     if !events.is_empty() {
-        st.emit("session:events", json!({"session_id": sid, "events": events}));
+        emit(events);
     }
+    result
 }
 
 async fn run_view(st: Arc<AppState>, sid: &str) -> AppResult<()> {
@@ -280,45 +365,65 @@ async fn run_view(st: Arc<AppState>, sid: &str) -> AppResult<()> {
     w.write_all(format!("{}\n", json!({"cmd": "hello", "proto": PROTO})).as_bytes()).await?;
     w.write_all(format!("{}\n", json!({"cmd": "subscribe", "from_seq": 0})).as_bytes()).await?;
     let mut lines = BufReader::new(r).lines();
-    let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<Value>();
+    let (tx, mut rx) = tokio::sync::mpsc::channel::<(Value, usize)>(1);
 
     // Batch: gom event trong 30 ms rồi gửi một lần (delta chỉ re-render message đang chạy ở UI).
     let st_b = st.clone();
     let sid_b = sid.to_string();
     let batcher = tokio::spawn(async move {
-        let mut buf: Vec<Value> = Vec::new();
-        loop {
-            let first = rx.recv().await;
-            let Some(first) = first else { break };
-            buf.push(first);
+        let mut next = rx.recv().await;
+        while let Some((first, mut bytes)) = next.take() {
+            let mut events = vec![first];
             let deadline = tokio::time::sleep(Duration::from_millis(30));
             tokio::pin!(deadline);
-            loop {
-                tokio::select! {
+            while events.len() < HISTORY_BATCH_EVENTS && bytes < HISTORY_BATCH_BYTES {
+                let item = tokio::select! {
                     _ = &mut deadline => break,
-                    v = rx.recv() => match v { Some(v) => buf.push(v), None => break },
+                    item = rx.recv() => item,
+                };
+                let Some((event, size)) = item else { break };
+                if bytes + size > HISTORY_BATCH_BYTES {
+                    next = Some((event, size));
+                    break;
                 }
+                bytes += size;
+                events.push(event);
             }
-            let events = std::mem::take(&mut buf);
             persist_events(&st_b, &sid_b, &events);
             st_b.emit("session:events", json!({"session_id": sid_b, "events": events}));
+            if next.is_none() {
+                next = rx.recv().await;
+            }
         }
     });
 
-    while let Some(line) = lines.next_line().await? {
+    let result = loop {
+        let line = match lines.next_line().await {
+            Ok(Some(line)) => line,
+            Ok(None) => break Ok(()),
+            Err(error) => break Err(error.into()),
+        };
         let Ok(v) = serde_json::from_str::<Value>(&line) else { continue };
         match v.get("type").and_then(|t| t.as_str()) {
             Some("hello") => {
                 st.emit("session:info", json!({"session_id": sid, "info": v}));
             }
             Some("live") | Some("ack") => {}
+            Some("error") if v["replay"] == true => {
+                let code = v["code"].as_str().unwrap_or("eventlog_read");
+                let message = v["message"].as_str().unwrap_or("Could not read session history.");
+                break Err(AppError::new(code, message));
+            }
             _ => {
-                let _ = tx.send(v);
+                if tx.send((v, line.len())).await.is_err() {
+                    break Err(AppError::new("eventlog_read", "Could not display session history."));
+                }
             }
         }
-    }
+    };
     drop(tx);
     let _ = batcher.await;
+    result?;
     st.emit("session:events", json!({"session_id": sid, "events": [], "closed": true}));
     Ok(())
 }
@@ -732,6 +837,27 @@ pub async fn watch_hc(st: Arc<AppState>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn saved_history_keeps_batched_prefix_and_reports_corruption() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("events.ndjson");
+        let prefix: String = (1..=105).map(|seq| {
+            format!("{}\n", json!({"seq": seq, "type": "status"}))
+        }).collect();
+        let mut lengths = Vec::new();
+        for (tail, expected_error) in [
+            (&b"{\"seq\":106,\"type\":\"part"[..], None),
+            (&b"{\"seq\":106,\"type\":\"\xf0\x9f"[..], None),
+            (&b"invalid\n{\"seq\":107,\"type\":\"status\"}\n"[..], Some("eventlog_corrupt")),
+        ] {
+            std::fs::write(&path, [prefix.as_bytes(), tail].concat()).unwrap();
+            let result = read_saved_history(&path, |batch| lengths.push(batch.len())).await;
+            assert_eq!(result.err().as_ref().map(|e| e.code.as_str()), expected_error);
+            assert_eq!(lengths, [100, 5]);
+            lengths.clear();
+        }
+    }
 
     #[test]
     fn index_text_extracts() {

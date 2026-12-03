@@ -84,10 +84,10 @@ pub async fn session_open(st: St<'_>, id: String) -> AppResult<()> {
         return Ok(());
     }
     if matches!(session.status.as_str(), "done" | "error") {
-        let (_, resumed) = tokio::join!(
-            agent::emit_saved_history(&st, &id),
-            session_resume(st.clone(), id.clone()),
-        );
+        let resumed = match agent::emit_saved_history(&st, &id).await {
+            Ok(()) => session_resume(st.clone(), id.clone()).await,
+            Err(error) => Err(error),
+        };
         if let Err(error) = resumed {
             st.emit("session:events", json!({"session_id": id, "events": [], "closed": true, "error": error}));
             return Ok(());
@@ -350,6 +350,9 @@ pub async fn session_resume(st: St<'_>, id: String) -> AppResult<Session> {
     if let Some(t) = &s.hc_terminal {
         if let Ok(term) = hc.get(t).await {
             if term.state == "live" {
+                if term.status.as_ref().and_then(|status| status.kind.as_deref()) == Some("metadata_write") {
+                    return Err(AppError::new("metadata_write", "Could not save session metadata. Check free space and storage permissions. Stop the agent, then try Resume again."));
+                }
                 return Ok(s);
             }
             let _ = hc.rm(t).await;
