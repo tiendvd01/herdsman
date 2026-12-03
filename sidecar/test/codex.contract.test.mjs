@@ -105,7 +105,19 @@ readline.createInterface({ input: process.stdin }).on('line', (line) => {
       }
       break;
     }
-    case 'thread/read': result({ thread: msg.params.threadId === outside.id ? outside : thread }); break;
+    case 'thread/read':
+      if (msg.params.threadId === 'child-thread') {
+        result({ thread: { id: 'child-thread', turns: [{ id: 'child-turn', status: 'inProgress', items: [
+          { type: 'agentMessage', text: 'Child progress' },
+        ] }] } });
+      } else result({ thread: msg.params.threadId === outside.id ? outside : thread });
+      break;
+    case 'turn/steer':
+      if (msg.params.threadId !== 'child-thread' || msg.params.expectedTurnId !== 'child-turn' ||
+          msg.params.input[0].text !== 'Check the tests') {
+        send({ id: msg.id, error: { code: -32602, message: 'Wrong steer target' } });
+      } else result({ turnId: 'child-turn' });
+      break;
     case 'model/list': {
       const model = (name, efforts) => ({ model: name, displayName: name, contextWindow: name === 'test-model' ? 1000 : undefined, supportedReasoningEfforts: efforts.map((effort) => ({
         reasoningEffort: effort, description: effort + ' reasoning',
@@ -152,6 +164,13 @@ readline.createInterface({ input: process.stdin }).on('line', (line) => {
       } } });
       notify('turn/started', { turn: { id: String(turn) } });
       notify('item/agentMessage/delta', { itemId, delta: 'Streaming reply' });
+      if (text === 'spawn for inspection') {
+        notify('item/completed', { item: {
+          id: 'spawn-child', type: 'collabAgentToolCall', tool: 'spawnAgent', status: 'completed',
+          receiverThreadIds: ['child-thread'], agentsStates: { 'child-thread': { status: 'running' } },
+        } });
+        break;
+      }
       if (text === 'measure usage' || text === 'hold usage') {
         const first = { inputTokens: 450, cachedInputTokens: 300, outputTokens: 30, totalTokens: 480 };
         const last = { inputTokens: 700, cachedInputTokens: 500, outputTokens: 100, totalTokens: 800 };
@@ -400,6 +419,28 @@ test('Codex lists and invokes readable project skills by workspace and path', as
     assert.deepEqual(await commands(client), { compact: 'Compact context' });
     assert.equal(await prompt(client, 'ordinary prompt in empty workspace'), 'Final reply');
   });
+});
+
+test('Codex reads and steers a child thread identified by the parent turn', async (t) => {
+  const dataDir = tmpDataDir();
+  t.after(() => fs.rmSync(dataDir, { recursive: true, force: true }));
+  const binary = path.join(dataDir, 'codex-fixture');
+  fs.writeFileSync(binary, `#!/bin/sh\nexec "${process.execPath}" "${binary}.mjs" "$@"\n`, { mode: 0o700 });
+  fs.writeFileSync(binary + '.mjs', fixture);
+  const sidecar = await startSidecar({ dataDir, codexBinary: binary, engine: 'codex' });
+  t.after(() => sidecar.stop());
+  const client = await Client.connect(sidecar.sock);
+  t.after(() => client.close());
+  await client.hello();
+  await client.subscribe(0);
+  client.send({ cmd: 'prompt', text: 'spawn for inspection' });
+  await client.waitFor((e) => e.type === 'activity_status' && e.agent_id === 'child-thread' && e.status === 'running');
+  client.send({ req: 11, cmd: 'read_subagent_output', target: 'child-thread' });
+  assert.equal((await client.waitFor((e) => e.req === 11)).text, 'Child progress');
+  client.send({ req: 12, cmd: 'send_subagent_message', target: 'child-thread', message: 'Check the tests' });
+  assert.equal((await client.waitFor((e) => e.req === 12)).type, 'ack');
+  client.send({ req: 13, cmd: 'read_subagent_output', target: 'other' });
+  assert.equal((await client.waitFor((e) => e.req === 13)).type, 'error');
 });
 
 test('Codex history, live turns, approval reconnect and interrupt use the existing sidecar socket', async (t) => {

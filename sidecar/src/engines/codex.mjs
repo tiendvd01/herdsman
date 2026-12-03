@@ -203,6 +203,22 @@ export function createCodexEngine(ctx) {
   let stopped = false;
   const activity = createCodexActivity(ctx.emit, ctx.recordedCodexActivity);
   const approvals = new Map();
+  const subagents = new Map();
+
+  function updateSubagent(id, status, label) {
+    if (typeof id !== 'string' || !id || id === threadId) return;
+    const previous = subagents.get(id);
+    const name = label || previous?.label || `Subagent ${id.slice(0, 8)}`;
+    if (previous?.status === status && previous.label === name) return;
+    subagents.set(id, { status, label: name });
+    ctx.emit('activity_status', { activity_id: `codex-agent:${id}`, agent_id: id, label: name, status });
+  }
+
+  async function readSubagent(id) {
+    if (!subagents.has(id)) throw new Error('This Codex subagent is unavailable in the current connection.');
+    const { thread } = await rpc.request('thread/read', { threadId: id, includeTurns: true });
+    return thread.turns ?? [];
+  }
   const knownSkillNames = new Set();
   const recordedItems = new Set(ctx.recordedCodexItems);
   const recordedTurns = new Set(ctx.recordedCodexTurns);
@@ -307,7 +323,29 @@ export function createCodexEngine(ctx) {
       }
       return;
     }
-    if (params?.threadId !== threadId) return;
+    if (params?.threadId !== threadId) {
+      if (subagents.has(params?.threadId) && method === 'turn/completed') {
+        const status = { completed: 'completed', failed: 'failed', interrupted: 'stopped' }[params.turn.status];
+        if (status) updateSubagent(params.threadId, status);
+      }
+      return;
+    }
+    const agentItem = params.item;
+    if (method === 'item/started' || method === 'item/completed') {
+      if (agentItem?.type === 'subAgentActivity') {
+        const status = { started: 'running', interacted: 'running', interrupted: 'stopped', completed: 'completed' }[agentItem.kind];
+        if (status) updateSubagent(agentItem.agentThreadId, status, agentItem.agentPath);
+      }
+      if (agentItem?.type === 'collabAgentToolCall' || agentItem?.type === 'collabToolCall') {
+        for (const id of agentItem.receiverThreadIds ?? []) {
+          const state = agentItem.agentsStates?.[id]?.status;
+          const status = { pendingInit: 'pending', running: 'running', completed: 'completed', errored: 'failed', interrupted: 'stopped', shutdown: 'stopped', notFound: 'unknown' }[state];
+          if (status || (agentItem.tool === 'spawnAgent' && !subagents.has(id))) {
+            updateSubagent(id, status ?? 'running');
+          }
+        }
+      }
+    }
     if (method === 'serverRequest/resolved') approvals.get(params.requestId)?.abort();
     if (method === 'thread/tokenUsage/updated') {
       const { last, modelContextWindow } = params.tokenUsage ?? {};
@@ -485,6 +523,23 @@ export function createCodexEngine(ctx) {
   }
 
   return {
+    async readSubagentOutput(id) {
+      const turns = await readSubagent(id);
+      return turns.flatMap(({ items = [] }) => items.flatMap((item) => {
+        if (item.type === 'agentMessage' || item.type === 'plan') return [item.text];
+        if (item.type === 'userMessage') return item.content.filter(({ type }) => type === 'text').map(({ text }) => text);
+        if (item.type === 'commandExecution') return [item.command, item.aggregatedOutput?.slice(-16000)];
+        return [];
+      })).filter(Boolean).join('\n\n').slice(-64000);
+    },
+    async sendSubagentMessage(id, message) {
+      const turns = await readSubagent(id);
+      const turn = turns.at(-1);
+      if (turn?.status !== 'inProgress') throw new Error('This Codex subagent has no active turn.');
+      await rpc.request('turn/steer', {
+        threadId: id, expectedTurnId: turn.id, input: [{ type: 'text', text: message, text_elements: [] }],
+      });
+    },
     async listCommands() {
       const { skills } = await workspaceSkills();
       return [

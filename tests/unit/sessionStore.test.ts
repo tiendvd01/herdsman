@@ -45,6 +45,19 @@ describe('applyEvent', () => {
     expect(v.items[0].kind === 'tool' && v.items[0].steps).toBe(1);
   });
 
+  it('keeps live output and completed text scoped to the subagent that produced it', () => {
+    const v = view();
+    applyEvent(v, ev({ seq: 1, type: 'activity_status', activity_id: 'run', status: 'running', agent_id: 'child', agent_tool_use_id: 'task' }));
+    applyEvent(v, ev({ seq: null, type: 'delta', parent_tool_use_id: 'task', message_id: 'child-message', text: 'Partial' }));
+    applyEvent(v, ev({ seq: null, type: 'delta', parent_tool_use_id: 'other', message_id: 'other-message', text: 'Parallel' }));
+    expect(v.subagents?.task.streaming?.text).toBe('Partial');
+    expect(v.streaming).toBeNull();
+    applyEvent(v, ev({ seq: 2, type: 'assistant_message', parent_tool_use_id: 'task', message_id: 'child-message', blocks: [{ kind: 'text', text: 'Completed' }] }));
+    expect(v.subagents?.task).toEqual({ entries: ['Completed'] });
+    expect(v.subagents?.other.streaming?.text).toBe('Parallel');
+    expect(v.items).toMatchObject([{ agentId: 'child', agentToolUseId: 'task', status: 'running' }]);
+  });
+
   it('chế độ quyền và trạng thái', () => {
     const v = view();
     applyEvent(v, ev({ seq: 1, type: 'session_started', engine: 'echo', model: null, cwd: '/', permission_mode: 'ask', resumed: false }));

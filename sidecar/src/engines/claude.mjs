@@ -161,6 +161,7 @@ export function createClaudeEngine(ctx, runQuery = query) {
       cwd: ctx.cwd,
       pathToClaudeCodeExecutable: resolveClaudeCodeExecutable(),
       includePartialMessages: true,
+      forwardSubagentText: true,
       permissionMode: MODE_MAP[mode] || 'default',
       allowDangerouslySkipPermissions: true,
       settingSources: ['user', 'project', 'local'],
@@ -244,7 +245,7 @@ export function createClaudeEngine(ctx, runQuery = query) {
   }
 
   async function pump(stream, shells, tasks) {
-    let currentMessageId = null;
+    const subagentMessageIds = new Map();
     let mainMessageId = null;
     let assistantError;
     let lastAssistantUsage;
@@ -298,10 +299,12 @@ export function createClaudeEngine(ctx, runQuery = query) {
         case 'stream_event': {
           const ev = msg.event;
           activity.stream(msg);
-          if (ev?.type === 'message_start') currentMessageId = ev.message?.id ?? null;
-          if (!msg.parent_tool_use_id) {
+          const parent = msg.parent_tool_use_id ?? null;
+          if (parent && ev?.type === 'message_start') subagentMessageIds.set(parent, ev.message?.id ?? null);
+          if (parent && ev?.type === 'message_stop') subagentMessageIds.delete(parent);
+          if (!parent) {
             if (ev?.type === 'message_start') {
-              mainMessageId = currentMessageId;
+              mainMessageId = ev.message?.id ?? null;
               updateOutputTokens(mainMessageId, ev.message?.usage?.output_tokens);
             }
             if (ev?.type === 'message_delta') updateOutputTokens(mainMessageId, ev.usage?.output_tokens);
@@ -310,7 +313,7 @@ export function createClaudeEngine(ctx, runQuery = query) {
           if (ev?.type === 'content_block_delta' && ev.delta?.type === 'thinking_delta' && ev.delta.thinking && initial?.prompt) initial.hasOutput = true;
           if (ev?.type === 'content_block_delta' && ev.delta?.type === 'text_delta') {
             if (initial?.prompt && ev.delta.text) initial.hasOutput = true;
-            ctx.emit('delta', { message_id: currentMessageId, text: ev.delta.text, parent_tool_use_id: msg.parent_tool_use_id ?? null }, { live: true });
+            ctx.emit('delta', { message_id: parent ? subagentMessageIds.get(parent) ?? null : mainMessageId, text: ev.delta.text, parent_tool_use_id: msg.parent_tool_use_id ?? null }, { live: true });
           }
           break;
         }
@@ -445,6 +448,11 @@ export function createClaudeEngine(ctx, runQuery = query) {
       }
       if (initial) initial.prompt = message;
       input.push(message);
+    },
+    async sendSubagentMessage(taskId, message) {
+      if (!q || typeof q.request !== 'function') throw new Error('This Claude session does not support direct subagent messages.');
+      // The pinned SDK uses this control transport for task commands.
+      await q.request({ subtype: 'send_task_message', task_id: taskId, message });
     },
     async interrupt() {
       if (q) {

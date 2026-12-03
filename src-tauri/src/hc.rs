@@ -197,6 +197,10 @@ impl Hc {
         self.call(&args).await.map(|_| ())
     }
 
+    pub async fn send(&self, t: &str, text: &str) -> AppResult<()> {
+        self.call(&["send".into(), "--".into(), t.into(), text.into()]).await.map(|_| ())
+    }
+
     pub async fn read(&self, t: &str, lines: u32) -> AppResult<String> {
         self.read_output(t, lines).await.map(|(text, _)| text)
     }

@@ -341,6 +341,8 @@ pub fn run() {
             hc_output::hc_output_target,
             hc_output::hc_output_read,
             commands::agent_output::agent_tree,
+            commands::agent_output::subagent_send,
+            commands::agent_output::subagent_output,
             commands::files::git_history,
             commands::files::git_commit_changes,
             commands::files::git_commit_file_diff,

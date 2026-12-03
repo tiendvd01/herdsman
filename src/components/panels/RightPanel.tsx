@@ -23,6 +23,8 @@ import { StatusDot, STATUS_LABEL } from '@/components/ui/status-dot';
 import { filePanelHeader, fileRow, gitStatusMarker, gitStatusPresentation, selectedFileRow } from '@/components/files/fileRows';
 import { materialFileIcon } from '@/components/files/materialFileIcons';
 import { useFileStore } from '@/stores/useFileStore';
+import { useSessionStore } from '@/stores/useSessionStore';
+import { SubagentDetail } from './SubagentDetail';
 import { HcOutputPanel } from './HcOutputPanel';
 
 const TABS: { id: RightTab; label: string; Icon: typeof Bot }[] = [
@@ -93,7 +95,7 @@ export function RightPanel() {
               {wide ? <Minimize2 className="size-[15px]" /> : <Maximize2 className="size-[15px]" />}
             </Button>
           </div>
-          <TabsContent value="agents" className="min-h-0 flex-1 overflow-y-auto">{tab === 'agents' && <AgentsPanel sessionId={sessionId} />}</TabsContent>
+          <TabsContent value="agents" className="min-h-0 flex-1 overflow-y-auto">{tab === 'agents' && <AgentsPanel key={sessionId} sessionId={sessionId} />}</TabsContent>
           <TabsContent value="files" className="flex min-h-0 flex-1 flex-col overflow-hidden data-[state=inactive]:hidden">{tab === 'files' && <GitPanel projectId={projectId} workspaceId={workspaceId} graphRatio={graphRatio} setGraphRatio={setGraphRatio} />}</TabsContent>
           <TabsContent value="project-files" className="flex min-h-0 flex-1 flex-col overflow-y-auto data-[state=inactive]:hidden">
             {tab === 'project-files' && (
@@ -175,11 +177,33 @@ function AgentsPanel({ sessionId }: { sessionId?: string }) {
   });
   const workspaceId = useUiStore((s) => s.workspaceId);
   const { data: sessions = [] } = useSessions(workspaceId);
-  const title = sessions.find((s) => s.id === sessionId)?.title ?? 'This session';
+  const session = sessions.find((s) => s.id === sessionId);
+  const title = session?.title ?? 'This session';
+  const items = useSessionStore((s) => sessionId ? s.sessions[sessionId]?.items : undefined);
+  const [selected, setSelected] = useState<string>();
+  const subagents = items?.filter((item) => item.kind === 'activity_status').filter((item) => item.agentId).reverse();
+
+  const toggle = (id: string) => setSelected((value) => value === id ? undefined : id);
+
   return (
     <section aria-label="Agents" className="flex min-w-0 flex-col gap-3 p-4">
       <SectionHead title="Agents" desc="Main session and the sub-agents it delegates to" />
-      {sessionId && <HcOutputPanel key={sessionId} sessionId={sessionId} />}
+      {sessionId && subagents?.map((agent) => (
+        <div key={agent.key} className="flex min-w-0 flex-col gap-2">
+          <Button variant="outline" size="sm" className="w-full justify-between"
+            aria-expanded={selected === agent.key} onClick={() => toggle(agent.key)}>
+            <span className="min-w-0 truncate">{agent.label}</span>
+            <span className="shrink-0 capitalize text-muted-foreground">{agent.status}</span>
+          </Button>
+          {selected === agent.key && (
+            <>
+              {agent.detail && <p className="break-words text-xs text-muted-foreground">{agent.detail}</p>}
+              <SubagentDetail sessionId={sessionId} target={agent.agentId} toolUseId={agent.agentToolUseId} codex={session?.engine === 'codex'}
+                running={agent.status === 'running'} />
+            </>
+          )}
+        </div>
+      ))}
       {!sessionId ? (
         <Empty>Pick a session to see its agent tree.</Empty>
       ) : isLoading ? (
@@ -187,7 +211,7 @@ function AgentsPanel({ sessionId }: { sessionId?: string }) {
       ) : error && data === undefined ? (
         <LoadError error={error} />
       ) : !data ? (
-        <Empty>This session is not running in hc yet.</Empty>
+        subagents?.length ? null : <Empty>No subagents yet.</Empty>
       ) : (
         <>
           <div className="flex items-center gap-2 text-xs">
@@ -198,7 +222,7 @@ function AgentsPanel({ sessionId }: { sessionId?: string }) {
           {data.children.length ? (
             <div className="ml-0.5 flex flex-col gap-3 border-l border-border pl-3">
               {data.children.map((c) => (
-                <AgentRow key={c.terminal} node={c} />
+                <AgentRow key={c.terminal} node={c} sessionId={sessionId} selected={selected} toggle={toggle} />
               ))}
             </div>
           ) : (
@@ -208,6 +232,7 @@ function AgentsPanel({ sessionId }: { sessionId?: string }) {
           )}
         </>
       )}
+      {sessionId && <HcOutputPanel key={sessionId} sessionId={sessionId} />}
     </section>
   );
 }
@@ -217,16 +242,25 @@ function agentStatus(n: AgentNode): SessionStatus {
   return (['working', 'blocked', 'error', 'done'].includes(n.status ?? '') ? n.status : 'idle') as SessionStatus;
 }
 
-function AgentRow({ node }: { node: AgentNode }) {
+function AgentRow({ node, sessionId, selected, toggle }: {
+  node: AgentNode;
+  sessionId: string;
+  selected?: string;
+  toggle: (id: string) => void;
+}) {
   const st = agentStatus(node);
   const pct = node.progress ?? (st === 'done' ? 100 : null);
   return (
     <div className="flex flex-col gap-1.5">
-      <div className="flex items-center gap-2 text-xs">
+      <Button size="sm" variant="ghost" className="justify-start gap-2"
+        aria-expanded={selected === node.terminal} onClick={() => toggle(node.terminal)}>
         <StatusDot status={st} />
         <TruncatedText className="min-w-0 flex-1 truncate font-mono">{node.title}</TruncatedText>
         <span className="shrink-0 text-xs text-muted-foreground">{node.progress != null && st !== 'done' ? `${node.progress}%` : STATUS_LABEL[st]}</span>
-      </div>
+      </Button>
+      {selected === node.terminal && (
+        <SubagentDetail sessionId={sessionId} target={node.terminal} terminal running={node.state === 'live'} />
+      )}
       {pct != null ? (
         <div aria-hidden="true" className="h-1.5 overflow-hidden rounded-full bg-muted">
           <div className="h-full rounded-full bg-primary" style={{ width: `${pct}%` }} />
@@ -236,7 +270,7 @@ function AgentRow({ node }: { node: AgentNode }) {
       {node.children.length ? (
         <div className="ml-0.5 mt-1 flex flex-col gap-3 border-l border-border pl-3">
           {node.children.map((c) => (
-            <AgentRow key={c.terminal} node={c} />
+            <AgentRow key={c.terminal} node={c} sessionId={sessionId} selected={selected} toggle={toggle} />
           ))}
         </div>
       ) : null}

@@ -9,7 +9,7 @@ export type Item =
   | { kind: 'user'; key: string; text: string; images: ChatAttachment[]; source: string; ts: number }
   | { kind: 'assistant'; key: string; blocks: { kind: 'text' | 'thinking'; text: string }[]; ts: number }
   | { kind: 'activity'; key: string; activity: ActivityKind; sections: string[]; steps?: ActivityStep[]; ts: number }
-  | { kind: 'activity_status'; key: string; label: string; status: ActivityStatus; detail?: string; background?: boolean; ts: number }
+  | { kind: 'activity_status'; key: string; label: string; status: ActivityStatus; detail?: string; background?: boolean; agentId?: string; agentToolUseId?: string; ts: number }
   | {
       kind: 'tool';
       key: string;
@@ -40,6 +40,7 @@ export interface SessionView {
   toolIndex: Record<string, number>;
   activityIndex?: Record<string, number>;
   streaming: { message_id: string | null; text: string } | null;
+  subagents?: Record<string, { entries: string[]; streaming?: { id: string | null; text: string } }>;
   pending: PermissionReq[];
   mode: PermissionMode | null;
   status: SessionStatus | null;
@@ -156,12 +157,20 @@ export function applyEvent(v: SessionView, ev: AgentEvent) {
       v.submissions[ev.submission_id] = { status: ev.status, message: ev.message };
       break;
     case 'delta':
-      if (ev.parent_tool_use_id) break;
+      if (ev.parent_tool_use_id) {
+        const child = ((v.subagents ??= {})[ev.parent_tool_use_id] ??= { entries: [] });
+        if (!child.streaming || child.streaming.id !== ev.message_id) child.streaming = { id: ev.message_id, text: '' };
+        child.streaming.text += ev.text;
+        break;
+      }
       if (!v.streaming || v.streaming.message_id !== ev.message_id) v.streaming = { message_id: ev.message_id, text: '' };
       v.streaming.text += ev.text;
       break;
     case 'assistant_message': {
       if (ev.parent_tool_use_id) {
+        const child = ((v.subagents ??= {})[ev.parent_tool_use_id] ??= { entries: [] });
+        if (child.streaming?.id === ev.message_id || ev.message_id == null) delete child.streaming;
+        child.entries.push(...ev.blocks.map(({ text }) => text).filter(Boolean));
         const i = v.toolIndex[ev.parent_tool_use_id];
         const it = i != null ? v.items[i] : undefined;
         if (it?.kind === 'tool') it.steps += 1;
@@ -199,6 +208,8 @@ export function applyEvent(v: SessionView, ev: AgentEvent) {
       }
       const item = v.items[index[id]];
       if (item.kind !== 'activity_status') break;
+      if (ev.agent_id) item.agentId = ev.agent_id;
+      if (ev.agent_tool_use_id) item.agentToolUseId = ev.agent_tool_use_id;
       if (ev.label) item.label = ev.label;
       if (ev.status) item.status = ev.status;
       if (ev.detail !== undefined) item.detail = ev.detail;
@@ -210,6 +221,8 @@ export function applyEvent(v: SessionView, ev: AgentEvent) {
         const i = v.toolIndex[ev.parent_tool_use_id];
         const it = i != null ? v.items[i] : undefined;
         if (it?.kind === 'tool') it.steps += 1;
+        const child = ((v.subagents ??= {})[ev.parent_tool_use_id] ??= { entries: [] });
+        child.entries.push(`Tool: ${ev.tool}`);
         if (!ev.live_shell) break;
       } else {
         v.streaming = null;

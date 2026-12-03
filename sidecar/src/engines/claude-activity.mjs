@@ -231,6 +231,8 @@ export function trackClaudeTasks(emit) {
     if (msg.ambient || msg.skip_transcript || msg.task_type === 'local_bash') task.hidden = true;
     if (task.hidden) return;
     const patch = msg.patch ?? {};
+    if (msg.task_type === 'local_agent') task.agent = true;
+    if (msg.tool_use_id) task.toolUseId ??= msg.tool_use_id;
     const starting = msg.subtype === 'task_started';
     const finished = msg.subtype === 'task_notification';
     const status = taskStatus[finished ? msg.status : patch.status] ?? (starting && !task.status ? 'running' : undefined);
@@ -242,6 +244,7 @@ export function trackClaudeTasks(emit) {
     task.status = status ?? task.status ?? 'running';
     emit('activity_status', {
       activity_id: task.id, label, status, background,
+      ...(task.agent && { agent_id: msg.task_id, agent_tool_use_id: task.toolUseId }),
       ...(detail && { detail }),
     });
   }

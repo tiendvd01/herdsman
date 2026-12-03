@@ -1,8 +1,9 @@
 // Keep streaming after the tab is first shown, until its panel is removed.
 import { useEffect, useState } from 'react';
-import { RotateCcw } from 'lucide-react';
+import { Bot, RotateCcw } from 'lucide-react';
 import { api, errMsg } from '@/lib/api';
 import type { Session, Workspace } from '@/lib/types';
+import { useUiStore } from '@/stores/useUiStore';
 import { useSessionStore } from '@/stores/useSessionStore';
 import { useQueryClient } from '@tanstack/react-query';
 import { qk } from '@/lib/queries';
@@ -97,6 +98,13 @@ export function SessionView({ session, ws }: { session: Session; ws: Workspace }
       {view?.pending.map((p) => p.tool === 'UserQuestion'
         ? <QuestionCard key={`${session.id}:${p.id}`} sessionId={session.id} requestId={p.id} questions={p.input.questions as UserQuestion[]} agentName={agentName} />
         : <PermissionCard key={`${session.id}:${p.id}`} sessionId={session.id} req={p} agentName={agentName} />)}
+      {view?.loaded && (
+        <div className={`${COLUMN} flex shrink-0 justify-end pb-1`}>
+          <Button size="xs" variant="ghost" onClick={() => useUiStore.getState().setRightTab('agents')}>
+            <Bot /> Agents
+          </Button>
+        </div>
+      )}
       {!historyOnly && <Composer
         session={session}
         status={status}

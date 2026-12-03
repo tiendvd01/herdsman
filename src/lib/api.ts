@@ -293,6 +293,10 @@ export const api = {
   hcOutputRead: (sessionId: string, toolId: string, target: string) =>
     invoke<{ terminal: { address: string; name?: string; state: string; exit_code?: number }; text: string; complete: boolean }>('hc_output_read', { sessionId, toolId, target }),
   terminalRead: (terminal: string, lines = 2000) => invoke<string>('terminal_read', { terminal, lines }),
+  subagentOutput: (sessionId: string, target: string) =>
+    invoke<string>('subagent_output', { sessionId, target }),
+  subagentSend: (sessionId: string, target: string, message: string, terminal: boolean) =>
+    invoke<void>('subagent_send', { sessionId, target, message, terminal }),
   agentTree: (sessionId: string) => invoke<AgentNode | null>('agent_tree', { sessionId }),
   gitHistory: (workspaceId: string) => invoke<GitHistory | null>('git_history', { workspaceId }),
   commitChanges: (workspaceId: string, commit: string) =>

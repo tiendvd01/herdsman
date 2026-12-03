@@ -549,6 +549,16 @@ let claudePrompts = Promise.resolve();
 async function onCommand(cmd) {
   if (metadataFailure && !['interrupt', 'shutdown', 'permission_response'].includes(cmd.cmd)) throw metadataFailure;
   switch (cmd.cmd) {
+    case 'read_subagent_output':
+      if (!engine.readSubagentOutput) throw new Error('This session does not support reading subagent threads.');
+      return { type: 'subagent_output', text: await engine.readSubagentOutput(cmd.target) };
+    case 'send_subagent_message':
+      if (!engine.sendSubagentMessage) throw new Error('This session does not support direct subagent messages.');
+      if (typeof cmd.target !== 'string' || !cmd.target || typeof cmd.message !== 'string' || !cmd.message.trim()) {
+        throw new Error('Choose a subagent and enter a message.');
+      }
+      await engine.sendSubagentMessage(cmd.target, cmd.message);
+      return;
     case 'queue_prompt':
     case 'queue_prompt_with_files':
       enqueuePrompt(cmd);

@@ -1,5 +1,6 @@
 use super::St;
-use crate::error::AppResult;
+use crate::error::{AppError, AppResult};
+use serde_json::json;
 use crate::hc::Terminal;
 use crate::store;
 use serde::Serialize;
@@ -52,4 +53,43 @@ pub async fn agent_tree(st: St<'_>, session_id: String) -> AppResult<Option<Agen
     let Some(root) = s.hc_terminal else { return Ok(None) };
     let all = st.hc()?.list(&[], true).await?;
     Ok(build_tree(&root, &all, 0))
+}
+
+#[tauri::command]
+pub async fn subagent_send(
+    st: St<'_>,
+    session_id: String,
+    target: String,
+    message: String,
+    terminal: bool,
+) -> AppResult<()> {
+    if target.is_empty() || message.trim().is_empty() {
+        return Err(AppError::new("invalid_input", "Choose a subagent and enter a message."));
+    }
+    if terminal {
+        let session = store::session_get(&st.db.lock(), &session_id)?;
+        let hc = st.hc()?;
+        let all = hc.list(&[], true).await?;
+        let mut parent = all.iter().find(|node| node.address == target && node.state == "live")
+            .and_then(|node| node.parent.as_deref());
+        for _ in 0..=6 {
+            let Some(address) = parent else { break };
+            if session.hc_terminal.as_deref() == Some(address) && target != address {
+                return hc.send(&target, &message).await;
+            }
+            parent = all.iter().find(|node| node.address == address).and_then(|node| node.parent.as_deref());
+        }
+        return Err(AppError::new("subagent_unavailable", "This subagent terminal is unavailable."));
+    }
+    crate::agent::command(&st, &session_id, json!({
+        "cmd": "send_subagent_message", "target": target, "message": message,
+    })).await.map(|_| ())
+}
+
+#[tauri::command]
+pub async fn subagent_output(st: St<'_>, session_id: String, target: String) -> AppResult<String> {
+    let reply = crate::agent::command(&st, &session_id, json!({
+        "cmd": "read_subagent_output", "target": target,
+    })).await?;
+    Ok(reply.get("text").and_then(|text| text.as_str()).unwrap_or_default().to_owned())
 }

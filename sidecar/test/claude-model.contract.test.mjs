@@ -77,6 +77,18 @@ test('Claude uses the inherited model before submitting the first prompt', { tim
   assert.equal(s.events.find((event) => event.type === 'turn_end').model, 'claude-sonnet');
 });
 
+test('Claude routes a direct subagent message without submitting a main prompt', { timeout: 3000 }, async (t) => {
+  const requests = [];
+  const s = fixture(t, undefined, () => [result()], {
+    async request(control) { requests.push(control); },
+  });
+  s.engine.prompt('first');
+  await s.waitForTurns(1);
+  await s.engine.sendSubagentMessage('agent-task', 'Check the test result');
+  assert.deepEqual(requests, [{ subtype: 'send_task_message', task_id: 'agent-task', message: 'Check the test result' }]);
+  assert.deepEqual(s.requests, ['first']);
+});
+
 test('Claude confirms only matching queued submissions and reports missing evidence', { timeout: 3000 }, async (t) => {
   const observations = [];
   const s = fixture(t, undefined, (_model, turn) => turn === 1 ? [
