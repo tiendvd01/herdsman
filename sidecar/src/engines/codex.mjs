@@ -1,6 +1,8 @@
 import { spawn } from 'node:child_process';
 import { createInterface } from 'node:readline';
-import { realpathSync } from 'node:fs';
+import { realpathSync, readFileSync } from 'node:fs';
+import { homedir } from 'node:os';
+import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { userQuestions } from './user-question.mjs';
 import { listCodexWorkspaceSkills } from './codex-skills.mjs';
@@ -227,8 +229,13 @@ export function createCodexEngine(ctx) {
   let previousTotal;
   let usageBaseline;
   let activeUsage;
-  function publishContext(percentage) {
-    ctx.emit('usage_snapshot', { provider: 'codex', context_pct: percentage, limits: null });
+  function publishContext(used, max) {
+    ctx.emit('usage_snapshot', {
+      provider: 'codex',
+      context_pct: used != null && max > 0 ? used / max * 100 : null,
+      context_tokens: used == null ? null : { used, max: max > 0 ? max : null },
+      limits: null,
+    });
   }
 
   function turnTiming(turn) {
@@ -302,6 +309,11 @@ export function createCodexEngine(ctx) {
     }
     if (params?.threadId !== threadId) return;
     if (method === 'serverRequest/resolved') approvals.get(params.requestId)?.abort();
+    if (method === 'thread/tokenUsage/updated') {
+      const { last, modelContextWindow } = params.tokenUsage ?? {};
+      const used = last?.totalTokens ?? (last?.inputTokens + (last?.outputTokens ?? 0));
+      if (Number.isFinite(used)) publishContext(used, modelContextWindow);
+    }
     if (!active) return;
     const { item, turn } = params;
     if (method === 'turn/started') {
@@ -318,7 +330,7 @@ export function createCodexEngine(ctx) {
     }
     if (turnId && (params.turnId ?? turn?.id) && (params.turnId ?? turn?.id) !== turnId) return;
     if (method === 'thread/tokenUsage/updated') {
-      const { last, total, modelContextWindow } = params.tokenUsage ?? {};
+      const { last, total } = params.tokenUsage ?? {};
       if (last && total) {
         // A resumed thread can report cumulative usage from before this connection.
         usageBaseline ??= Object.fromEntries(
@@ -329,7 +341,6 @@ export function createCodexEngine(ctx) {
           ctx.emit('turn_usage', { output_tokens: activeUsage.output_tokens }, { live: true });
         }
         previousTotal = total;
-        publishContext(modelContextWindow > 0 ? last.totalTokens / modelContextWindow * 100 : null);
       }
     }
     if (method === 'item/agentMessage/delta') {
@@ -433,20 +444,30 @@ export function createCodexEngine(ctx) {
   }
 
   async function listModels(includeHidden = false) {
+    let cachedModels = [];
+    try {
+      const home = process.env.CODEX_HOME || join(homedir(), '.codex');
+      const cache = JSON.parse(readFileSync(join(home, 'models_cache.json'), 'utf8'));
+      if (Array.isArray(cache.models)) cachedModels = cache.models;
+    } catch {}
     const connection = rpc;
     await connection.ready;
     const models = [];
     let cursor;
     do {
       const page = await connection.request('model/list', { cursor, ...(includeHidden ? { includeHidden: true } : {}) });
-      models.push(...page.data.map((row) => ({
-        value: row.model,
-        display_name: row.displayName,
-        description: row.description,
-        ...(Array.isArray(row.supportedReasoningEfforts) ? {
-          reasoning_efforts: row.supportedReasoningEfforts.map(({ reasoningEffort, description }) => ({ value: reasoningEffort, description })),
-        } : {}),
-      })));
+      models.push(...page.data.map((row) => {
+        const contextWindow = row.contextWindow ?? cachedModels.find((entry) => entry.slug === row.model)?.context_window;
+        return {
+          value: row.model,
+          display_name: row.displayName,
+          description: row.description,
+          ...(contextWindow > 0 ? { context_window: contextWindow } : {}),
+          ...(Array.isArray(row.supportedReasoningEfforts) ? {
+            reasoning_efforts: row.supportedReasoningEfforts.map(({ reasoningEffort, description }) => ({ value: reasoningEffort, description })),
+          } : {}),
+        };
+      }));
       cursor = page.nextCursor;
     } while (cursor);
     return models;

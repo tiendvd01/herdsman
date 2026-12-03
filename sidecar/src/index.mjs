@@ -493,7 +493,11 @@ async function onCommand(cmd) {
       }
       const def = all.find((m) => m.value === 'default');
       const models = all.filter((m) => m.value !== 'default');
-      return { type: 'models', models, current: currentModel, default_model: def?.resolved_model ?? null };
+      const contextWindow = await engine.getContextWindow?.();
+      return {
+        type: 'models', models, current: currentModel, default_model: def?.resolved_model ?? null,
+        ...(contextWindow > 0 ? { context_window: contextWindow } : {}),
+      };
     }
     case 'check_reasoning':
       if (!engine.checkReasoning) throw Object.assign(new Error('This engine does not support reasoning levels.'), { code: 'unsupported' });

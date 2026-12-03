@@ -214,19 +214,36 @@ export function createClaudeEngine(ctx, runQuery = query) {
     });
   }
 
-  async function emitContextUsage(stream) {
+  async function emitContextUsage(stream, usage, max) {
+    const usageModel = model;
+    let used;
+    let percentage;
     try {
       const c = await stream.getContextUsage({ detail: 'summary' });
-      if (stream === q && Number.isFinite(c?.percentage)) {
-        ctx.emit('usage_snapshot', { context_pct: c.percentage, limits: null });
-      }
+      used = c?.totalTokens;
+      max = c?.rawMaxTokens ?? c?.maxTokens ?? max;
+      percentage = c?.percentage;
     } catch {}
+    if (stream !== q || model !== usageModel) return;
+    if (!Number.isFinite(used) && Number.isFinite(usage?.input_tokens)) {
+      used = usage.input_tokens + (usage.cache_read_input_tokens ?? 0) +
+        (usage.cache_creation_input_tokens ?? 0) + (usage.output_tokens ?? 0);
+      percentage = undefined;
+    }
+    if (Number.isFinite(used)) {
+      ctx.emit('usage_snapshot', {
+        context_pct: percentage ?? (max > 0 ? used / max * 100 : null),
+        context_tokens: { used, max: max > 0 ? max : null },
+        limits: null,
+      });
+    }
   }
 
   async function pump(stream, shells, tasks) {
     let currentMessageId = null;
     let mainMessageId = null;
     let assistantError;
+    let lastAssistantUsage;
     let outputTokens = 0;
     const messageOutputTokens = new Map();
     function updateOutputTokens(id, tokens) {
@@ -301,7 +318,10 @@ export function createClaudeEngine(ctx, runQuery = query) {
           }
           if (!msg.parent_tool_use_id) {
             if (msg.error) assistantError = msg.error;
-            else updateOutputTokens(msg.message?.id, msg.message?.usage?.output_tokens);
+            else {
+              lastAssistantUsage = msg.message?.usage ?? lastAssistantUsage;
+              updateOutputTokens(msg.message?.id, msg.message?.usage?.output_tokens);
+            }
           }
           if (initial?.prompt && msg.message?.content?.length) initial.hasOutput = true;
           const blocks = [];
@@ -350,6 +370,8 @@ export function createClaudeEngine(ctx, runQuery = query) {
           if (queuedPromptId && msg.user_message_uuids?.length && !msg.user_message_uuids.includes(queuedPromptId)) break;
           lastResultId = msg.uuid;
           activity.endTurn();
+          const contextUsage = lastAssistantUsage ?? msg.usage;
+          lastAssistantUsage = undefined;
           outputTokens = 0;
           messageOutputTokens.clear();
           mainMessageId = null;
@@ -376,7 +398,8 @@ export function createClaudeEngine(ctx, runQuery = query) {
           });
           const completed = !interrupted && !isError;
           interrupted = false;
-          void emitContextUsage(stream);
+          const window = msg.modelUsage?.[lastTurnModel ?? model]?.contextWindow;
+          void emitContextUsage(stream, contextUsage, window);
           ctx.onTurnState(isError && msg.subtype !== 'success' ? 'error' : 'idle', completed ? 'turn_complete' : undefined);
           break;
         }
@@ -446,6 +469,13 @@ export function createClaudeEngine(ctx, runQuery = query) {
       if (!option?.reasoning_efforts?.some(({ value }) => value === effort)) {
         throw Object.assign(new Error('Choose a reasoning level supported by the current model.'), { code: 'invalid_reasoning_effort' });
       }
+    },
+    async getContextWindow() {
+      try {
+        const context = await q?.getContextUsage({ detail: 'summary' });
+        const max = context?.rawMaxTokens ?? context?.maxTokens;
+        if (max > 0) return max;
+      } catch {}
     },
     /** Danh sách model của Claude Code. Chưa có query thì khởi động query rỗng (chưa gửi tin nào, không tốn token). */
     async listModels() {

@@ -15,6 +15,9 @@ test('Claude Agent SDK trả lời từng lượt và gửi tiếp tin đang ch�
     const c = await Client.connect(sc.sock);
     await c.hello();
     await c.subscribe(0);
+    c.send({ cmd: 'list_models', req: 100 });
+    const models = await c.waitFor((e) => e.req === 100);
+    assert.ok(models.context_window > 0, 'context window is available before the first prompt');
     c.send({ cmd: 'claude_prompt_with_effort', reasoning_effort: 'low', text: 'Chỉ trả lời đúng một chữ: OK' });
     await c.waitFor((e) => e.type === 'user_message');
     const queued = randomUUID();
@@ -34,6 +37,8 @@ test('Claude Agent SDK trả lời từng lượt và gửi tiếp tin đang ch�
     assert.ok(followUp.seq > end.seq);
     const secondEnd = await c.waitFor((e) => e.type === 'turn_end' && e.seq > followUp.seq, 30000);
     assert.equal(secondEnd.is_error, false);
+    const usage = await c.waitFor((e) => e.type === 'usage_snapshot' && e.seq > end.seq && e.context_tokens?.used > 0);
+    assert.ok(usage.context_tokens.max > 0);
     c.close();
   } finally {
     await sc.stop();

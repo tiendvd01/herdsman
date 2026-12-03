@@ -13,7 +13,8 @@ import { api } from '@/lib/api';
 vi.mock('@tauri-apps/api/core', () => ({ isTauri: vi.fn(() => false), invoke: vi.fn() }));
 
 const snap = (ts: number, context_pct: number | null, limits: unknown) => ({ seq: ts, ts, type: 'usage_snapshot', context_pct, limits }) as Extract<AgentEvent, { type: 'usage_snapshot' }>;
-const show = (sid = 's1') => render(<TooltipProvider><UsageIndicators sessionId={sid} /></TooltipProvider>);
+const show = (props: Partial<React.ComponentProps<typeof UsageIndicators>> = {}) =>
+  render(<TooltipProvider delayDuration={0}><UsageIndicators sessionId="s1" {...props} /></TooltipProvider>);
 const future = (h: number) => new Date(Date.now() + h * 3600e3).toISOString();
 const showAccount = (children?: ReactNode) => {
   const client = new QueryClient();
@@ -26,11 +27,49 @@ const showAccount = (children?: ReactNode) => {
 beforeEach(() => useSessionStore.setState({ sessions: {}, limits: {} }));
 
 describe('UsageIndicators', () => {
-  it('session mới: Context — và không có hạn mức', () => {
-    show();
-    expect(screen.getByRole('status', { name: /Context usage unavailable/ }).contains(screen.getByText('—'))).toBe(true);
+  it('shows 0% context usage for a new session', async () => {
+    show({ contextWindow: 200_000 });
+    const indicator = screen.getByRole('status', { name: /^Context used 0%/ });
+    fireEvent.pointerMove(indicator, { pointerType: 'mouse' });
+    expect((await screen.findByRole('tooltip')).textContent).toBe('ctx 0%');
     expect(screen.queryByText(/5h/)).toBeNull();
-    expect(screen.queryByRole('progressbar')).toBeNull();
+    expect(screen.getByText('0 / 200K')).toBeTruthy();
+  });
+
+  it('shows context percentage on hover and updates the bar through the usage stages', async () => {
+    useSessionStore.getState().applyEvents('s1', [snap(1, 42, null)]);
+    show();
+    const indicator = screen.getByRole('status', { name: /^Context used 42%/ });
+    expect(screen.queryByText(/42%/)).toBeNull();
+    expect(indicator.getAttribute('data-level')).toBe('normal');
+    fireEvent.pointerMove(indicator, { pointerType: 'mouse' });
+    expect((await screen.findByRole('tooltip')).textContent).toBe('ctx 42%');
+    act(() => useSessionStore.getState().applyEvents('s1', [{
+      ...snap(2, 80, null), context_tokens: { used: 800_000, max: 1_000_000 },
+    }]));
+    expect(screen.getByText('800K / 1M')).toBeTruthy();
+    expect(indicator.querySelector<HTMLElement>('[style]')?.style.width).toBe('80%');
+    expect(indicator.getAttribute('data-level')).toBe('warn');
+    act(() => useSessionStore.getState().applyEvents('s1', [snap(3, 95, null)]));
+    expect(indicator.getAttribute('data-level')).toBe('danger');
+    expect(screen.getByRole('tooltip').textContent).toBe('ctx 95%');
+    act(() => useSessionStore.getState().applyEvents('s1', [{
+      ...snap(4, null, null), context_tokens: null,
+    }]));
+    expect(screen.getByText('0 / —')).toBeTruthy();
+  });
+
+  it('keeps used tokens and updates the denominator when switching models', () => {
+    useSessionStore.getState().applyEvents('s1', [{
+      ...snap(1, 50, null), context_tokens: { used: 100_000, max: 200_000 },
+    }]);
+    show({ contextWindow: 500_000 });
+    expect(screen.getByText('100K / 200K')).toBeTruthy();
+    act(() => useSessionStore.getState().applyEvents('s1', [{
+      type: 'model_changed', model: 'new-model', previous: null, seq: 2, ts: 2,
+    }]));
+    expect(screen.getByText('100K / 500K')).toBeTruthy();
+    expect(screen.getByRole('status', { name: /^Context used 20%/ })).toBeTruthy();
   });
 
   it('keeps only context in chat, and shows the shared limits in the status bar on focus', async () => {
@@ -43,7 +82,7 @@ describe('UsageIndicators', () => {
       five_hour: { pct: 41, resets_at: future(3) },
     } });
     showAccount(<UsageIndicators sessionId="s1" />);
-    expect(screen.getByRole('status', { name: 'Context used 42%' }).getAttribute('data-level')).toBe('normal');
+    expect(screen.getByRole('status', { name: /^Context used 42%/ }).getAttribute('data-level')).toBe('normal');
     expect(screen.queryByText('83%')).toBeNull();
     const claude = screen.getByRole('button', { name: 'Claude usage 96% 7d' });
     const codex = screen.getByRole('button', { name: 'Codex usage — 7d' });
@@ -91,7 +130,7 @@ describe('UsageIndicators', () => {
   it('offers Compact at the context warning threshold', () => {
     const onCompact = vi.fn();
     useSessionStore.getState().applyEvents('s1', [snap(1, 79, null)]);
-    render(<UsageIndicators sessionId="s1" onCompact={onCompact} />);
+    show({ onCompact });
     expect(screen.queryByRole('button', { name: 'Compact' })).toBeNull();
     fireEvent.click(screen.getByRole('status'));
     expect(onCompact).not.toHaveBeenCalled();
@@ -100,10 +139,10 @@ describe('UsageIndicators', () => {
   it('fires Compact from the context indicator when usage is high', () => {
     const onCompact = vi.fn();
     useSessionStore.getState().applyEvents('s1', [snap(1, 80, null)]);
-    const { rerender } = render(<UsageIndicators sessionId="s1" onCompact={onCompact} />);
+    const { rerender } = show({ onCompact });
     fireEvent.click(screen.getByRole('button', { name: 'Compact' }));
     expect(onCompact).toHaveBeenCalledOnce();
-    rerender(<UsageIndicators sessionId="s1" onCompact={onCompact} compactDisabled />);
+    rerender(<TooltipProvider><UsageIndicators sessionId="s1" onCompact={onCompact} compactDisabled /></TooltipProvider>);
     expect((screen.getByRole('button', { name: 'Compact' }) as HTMLButtonElement).disabled).toBe(true);
   });
 
@@ -150,7 +189,7 @@ describe('UsageIndicators', () => {
       fireEvent.focus(screen.getByRole('button', { name: 'Claude usage — 7d' }));
       expect(await screen.findByRole('button', { name: 'Claude usage 22% 7d' })).toBeTruthy();
       expect(screen.getByRole('tooltip').textContent).toContain('38%');
-      expect(screen.getByRole('status', { name: 'Context used 40%' })).toBeTruthy();
+      expect(screen.getByRole('status', { name: /^Context used 40%/ })).toBeTruthy();
       client.setQueryData(['account-usage', 'codex'], null, { updatedAt: Date.now() - 6000 });
       fireEvent.focus(window);
       expect(request.mock.calls).toEqual([['claude'], ['codex'], ['claude'], ['codex']]);

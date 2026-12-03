@@ -24,7 +24,7 @@ vi.mock('@/lib/api', () => ({
 }));
 vi.mock('@/components/conversation/MessageList', () => ({ COLUMN: '' }));
 vi.mock('@/components/composer/ModeSwitcher', () => ({ ModeSwitcher: () => null }));
-vi.mock('@/components/composer/ModelSwitcher', () => ({ ModelSwitcher: () => null }));
+vi.mock('@/components/composer/ModelSwitcher', () => ({ ModelSwitcher: () => null, useModelList: () => ({}) }));
 vi.mock('@/components/composer/ReasoningSwitcher', () => ({ ReasoningSwitcher: () => null }));
 
 import { api } from '@/lib/api';

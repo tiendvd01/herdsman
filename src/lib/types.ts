@@ -151,6 +151,7 @@ export interface ModelOption {
   display_name: string;
   description: string;
   resolved_model?: string;
+  context_window?: number;
   reasoning_efforts?: { value: string; description?: string }[];
 }
 export interface ModelList {
@@ -158,6 +159,7 @@ export interface ModelList {
   current: string | null;
   /** The model the engine uses when the session has none set (resolved from its "default" alias). */
   default_model?: string | null;
+  context_window?: number | null;
 }
 
 // ── Slash commands (engine-reported: built-in + skills + custom commands) ──
@@ -221,6 +223,8 @@ export interface PromptQueue {
   }[];
 }
 
+export type ContextTokens = { used: number; max: number | null };
+
 export type AgentEvent = Base &
   (
     | { type: 'session_started'; engine: string; model: string | null; cwd: string; permission_mode: PermissionMode; resumed: boolean }
@@ -243,7 +247,7 @@ export type AgentEvent = Base &
     | { type: 'model_changed'; model: string; previous: string | null }
     | ({ type: 'prompt_queue' } & PromptQueue)
     | { type: 'status'; state: SessionStatus; kind: string | null }
-    | { type: 'usage_snapshot'; provider?: UsageProvider; context_pct?: number | null; limits: UsageLimits | null }
+    | { type: 'usage_snapshot'; provider?: UsageProvider; context_pct?: number | null; context_tokens?: ContextTokens | null; limits: UsageLimits | null }
     | { type: 'turn_usage'; output_tokens: number }
     | { type: 'turn_end'; interrupted: boolean; is_error?: boolean; usage?: { input_tokens: number; output_tokens: number; cache_read_input_tokens?: number; cache_creation_input_tokens?: number } | null; cost_usd?: number | null; duration_ms?: number | null; completed_at?: number; cost_scope?: 'session'; model?: string }
     | { type: 'project_skills_warning'; message: string }

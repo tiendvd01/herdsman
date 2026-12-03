@@ -121,6 +121,39 @@ test('Claude accumulates cumulative output usage once per top-level message and 
   assert.deepEqual(s.events.filter((e) => e.type === 'turn_usage').map((e) => e.output_tokens), [2, 10, 30, 3, 7]);
 });
 
+test('Claude reports context tokens against the window used for its percentage', { timeout: 3000 }, async (t) => {
+  let resolveUsage;
+  const usage = new Promise((resolve) => { resolveUsage = resolve; });
+  const s = fixture(t, undefined, () => [result()], {
+    async getContextUsage() {
+      resolveUsage();
+      return { percentage: 80, totalTokens: 800, rawMaxTokens: 1000, maxTokens: 2000 };
+    },
+  });
+  s.engine.prompt('measure usage');
+  await usage;
+  await Promise.resolve();
+  assert.deepEqual(s.events.find((event) => event.type === 'usage_snapshot'), {
+    type: 'usage_snapshot', context_pct: 80, context_tokens: { used: 800, max: 1000 }, limits: null,
+  });
+});
+
+test('Claude falls back to the last main-loop response when context usage is unavailable', async (t) => {
+  const model = 'claude-default';
+  const s = fixture(t, undefined, () => [
+    { type: 'assistant', message: { model, content: [], usage: {
+      input_tokens: 100, cache_read_input_tokens: 200, cache_creation_input_tokens: 50, output_tokens: 25,
+    } } },
+    { ...result(), modelUsage: { [model]: { contextWindow: 1000 } } },
+  ], {
+    async getContextUsage() { throw new Error('Unsupported'); },
+  });
+  s.engine.prompt('measure usage');
+  await s.waitForTurns(1);
+  await Promise.resolve();
+  assert.deepEqual(s.events.find((event) => event.type === 'usage_snapshot')?.context_tokens, { used: 375, max: 1000 });
+});
+
 test('Claude probes account limits without submitting or persisting a conversation', async () => {
   let closedPrompt;
   const snapshot = await probeClaudeUsage('/tmp', ({ prompt, options }) => {

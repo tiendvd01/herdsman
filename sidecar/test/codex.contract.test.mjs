@@ -105,7 +105,7 @@ readline.createInterface({ input: process.stdin }).on('line', (line) => {
     }
     case 'thread/read': result({ thread: msg.params.threadId === outside.id ? outside : thread }); break;
     case 'model/list': {
-      const model = (name, efforts) => ({ model: name, displayName: name, supportedReasoningEfforts: efforts.map((effort) => ({
+      const model = (name, efforts) => ({ model: name, displayName: name, contextWindow: name === 'test-model' ? 1000 : undefined, supportedReasoningEfforts: efforts.map((effort) => ({
         reasoningEffort: effort, description: effort + ' reasoning',
       })) });
       result(msg.params.cursor ? { data: [model('limited-model', [])] }
@@ -501,6 +501,7 @@ test('Codex history, live turns, approval reconnect and interrupt use the existi
 
     client.send({ cmd: 'prompt', text: 'measure usage' });
     const snapshot = await client.waitFor((e) => e.type === 'usage_snapshot' && e.context_pct === 80);
+    assert.deepEqual(snapshot.context_tokens, { used: 800, max: 1000 });
     const measured = await client.waitFor((e) => e.type === 'turn_end' && e.seq > snapshot.seq);
     assert.deepEqual(client.events.filter((e) => e.type === 'turn_usage').map((e) => [e.seq, e.output_tokens]), [
       [null, 30], [null, 130],
@@ -514,6 +515,7 @@ test('Codex history, live turns, approval reconnect and interrupt use the existi
     client.send({ cmd: 'prompt', text: '/compact' });
     const compacted = await client.waitFor((e) => e.type === 'usage_snapshot' && e.seq > measured.seq
       && e.context_pct === null && e.limits === null);
+    assert.equal(compacted.context_tokens, null);
     const compactTurn = await client.waitFor((e) => e.type === 'turn_end' && e.seq > compacted.seq && !e.is_error);
     assert.ok(Number.isInteger(compactTurn.duration_ms) && compactTurn.duration_ms >= 0);
 
@@ -634,7 +636,12 @@ test('Codex applies the selected effort, resets to workspace defaults, and rejec
   const binary = path.join(dataDir, 'codex-fixture');
   fs.writeFileSync(binary, `#!/bin/sh\nexec "${process.execPath}" "${binary}.mjs" "$@"\n`, { mode: 0o700 });
   fs.writeFileSync(binary + '.mjs', fixture);
-  const sidecar = await startSidecar({ dataDir, sid: 'reasoning', codexBinary: binary, engine: 'codex' });
+  fs.writeFileSync(path.join(dataDir, 'models_cache.json'), JSON.stringify({
+    models: [{ slug: 'limited-model', context_window: 2000 }],
+  }));
+  const sidecar = await startSidecar({
+    dataDir, sid: 'reasoning', codexBinary: binary, engine: 'codex', env: { ...process.env, CODEX_HOME: dataDir },
+  });
   t.after(() => sidecar.stop());
   const client = await Client.connect(sidecar.sock);
   t.after(() => client.close());
@@ -649,6 +656,7 @@ test('Codex applies the selected effort, resets to workspace defaults, and rejec
     return client.waitFor((e) => e.req === id);
   }
   const models = await command('list_models');
+  assert.deepEqual(models.models.map((row) => row.context_window), [1000, 2000]);
   assert.deepEqual(models.models.map((row) => row.reasoning_efforts.map((option) => option.value)), [['medium', 'high'], []]);
   assert.equal((await command('check_reasoning', { effort: 'high', model: 'test-model' })).type, 'ack');
 

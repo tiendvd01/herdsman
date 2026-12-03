@@ -2,7 +2,7 @@
 import { create } from 'zustand';
 import { immer } from 'zustand/middleware/immer';
 import { subscribeWithSelector } from 'zustand/middleware';
-import type { AccountUsageSnapshot, ActivityKind, ActivityStatus, ActivityStep, AgentEvent, ChatAttachment, LimitWindow, UsageLimits, UsageProvider, PromptQueue, PermissionMode, SessionStatus, ShellUpdate } from '@/lib/types';
+import type { AccountUsageSnapshot, ActivityKind, ActivityStatus, ActivityStep, AgentEvent, ChatAttachment, ContextTokens, LimitWindow, UsageLimits, UsageProvider, PromptQueue, PermissionMode, SessionStatus, ShellUpdate } from '@/lib/types';
 import { modelLabel } from '@/lib/model';
 
 export type Item =
@@ -47,6 +47,7 @@ export interface SessionView {
   turnOutputTokens?: number;
   lastSeq: number;
   ctxPct: number | null;
+  contextTokens?: ContextTokens | null;
   model: string | null | undefined;
   promptQueue?: PromptQueue;
   submissions: Record<string, { status: 'accepted' | 'rejected' | 'unknown'; message?: string }>;
@@ -132,6 +133,8 @@ export function applyEvent(v: SessionView, ev: AgentEvent) {
       break;
     case 'model_changed':
       v.model = ev.model;
+      if (v.contextTokens) v.contextTokens = { ...v.contextTokens, max: null };
+      v.ctxPct = null;
       v.items.push({ kind: 'notice', key, tone: 'info', text: `Switched model to ${modelLabel(ev.model)}`, ts: ev.ts });
       break;
     case 'user_message':
@@ -265,6 +268,7 @@ export function applyEvent(v: SessionView, ev: AgentEvent) {
       break;
     case 'usage_snapshot':
       if (ev.context_pct !== undefined) v.ctxPct = ev.context_pct;
+      if (ev.context_tokens !== undefined) v.contextTokens = ev.context_tokens;
       break;
     case 'turn_end': {
       delete v.turnOutputTokens;

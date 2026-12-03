@@ -20,7 +20,8 @@ import { COLUMN, HistoryImage } from '@/components/conversation/MessageList';
 import { ResizeHandle } from '@/components/layout/ResizeHandle';
 import { Badge } from '@/components/ui/badge';
 import { ModeSwitcher } from './ModeSwitcher';
-import { ModelSwitcher } from './ModelSwitcher';
+import { ModelSwitcher, useModelList } from './ModelSwitcher';
+import { findModel } from '@/lib/model';
 import { ReasoningSwitcher } from './ReasoningSwitcher';
 import { UsageIndicators } from './UsageIndicators';
 
@@ -107,6 +108,11 @@ export function Composer({
   agentName?: string;
   firstPrompt?: boolean;
 }) {
+  const modelList = useModelList(session.id).data;
+  const reportedModel = useSessionStore((s) => s.sessions[session.id]?.model);
+  const model = (reportedModel === undefined ? session.model : reportedModel) ?? modelList?.current ?? modelList?.default_model;
+  const contextWindow = findModel(model, modelList?.models)?.context_window ??
+    (modelList && model === (modelList.current ?? modelList.default_model) ? modelList.context_window ?? undefined : undefined);
   const qc = useQueryClient();
   const [text, setText] = useState(() => drafts.get(session.id)?.text ?? '');
   const [images, setImages] = useState<Img[]>(() => drafts.get(session.id)?.images ?? []);
@@ -408,6 +414,9 @@ export function Composer({
             onReset={() => setComposerHeight(COMPOSER.def)}
           />
         ) : null}
+        <UsageIndicators sessionId={session.id} contextWindow={contextWindow}
+          onCompact={session.engine === 'claude' || session.engine === 'codex' ? () => void send(true) : undefined}
+          compactDisabled={disabled || working || sending} />
         {images.length ? (
           <div className="flex flex-wrap gap-1.5">
             {images.map((img, i) => (
@@ -530,11 +539,6 @@ export function Composer({
             <ModeSwitcher session={session} mode={mode} />
             <ModelSwitcher session={session} disabled={disabled || !!onNeedResume} />
             {(session.engine === 'codex' || session.engine === 'claude') && <ReasoningSwitcher session={session} disabled={!!disabled || !!onNeedResume || working || sending || draftPending} />}
-            <div className="ml-auto flex shrink-0 items-center gap-0.5 pl-0.5">
-              <UsageIndicators sessionId={session.id}
-                onCompact={session.engine === 'claude' || session.engine === 'codex' ? () => void send(true) : undefined}
-                compactDisabled={disabled || working || sending} />
-            </div>
           </div>
           <Button
             size="icon-sm"
