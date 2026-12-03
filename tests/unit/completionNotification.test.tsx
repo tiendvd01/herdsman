@@ -3,13 +3,15 @@ import { act, renderHook, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import type { PropsWithChildren } from 'react';
 import { useBackendEvents } from '@/lib/events';
+import { useSessionStore } from '@/stores/useSessionStore';
 import { useUiStore } from '@/stores/useUiStore';
 
-const { listeners, send, granted, request } = vi.hoisted(() => ({
+const { listeners, send, granted, request, ack } = vi.hoisted(() => ({
   listeners: new Map<string, (event: { payload: unknown }) => void>(),
   send: vi.fn(),
   granted: vi.fn(),
   request: vi.fn(),
+  ack: vi.fn(),
 }));
 
 vi.mock('@tauri-apps/api/event', () => ({
@@ -23,7 +25,7 @@ vi.mock('@tauri-apps/plugin-notification', () => ({
   requestPermission: request,
   sendNotification: send,
 }));
-vi.mock('@/lib/api', () => ({ api: { sessionGet: async () => ({ title: 'Build project' }) } }));
+vi.mock('@/lib/api', () => ({ api: { sessionGet: async () => ({ title: 'Build project' }), sessionAckEvents: ack } }));
 vi.mock('@/lib/platform', () => ({ IS_MAC: true }));
 
 function mountEvents() {
@@ -115,4 +117,22 @@ it('applies live preferences without replaying muted completions or suppressing 
   });
   await waitFor(() => expect(send).toHaveBeenCalledTimes(3));
   expect(send).toHaveBeenLastCalledWith({ title: 'Agent finished', body: 'Build project' });
+});
+
+it('acknowledges a delivery after its events have been applied', async () => {
+  ack.mockImplementationOnce(async (id: string) => {
+    expect(useSessionStore.getState().sessions[id]?.lastSeq).toBe(4);
+  });
+  mountEvents();
+  act(() => {
+    listeners.get('session:events')?.({
+      payload: {
+        session_id: 'slow-session',
+        delivery_id: 'delivery-1',
+        events: [{ seq: 4, ts: Date.now(), type: 'status', state: 'working' }],
+      },
+    });
+  });
+  expect(ack).toHaveBeenCalledExactlyOnceWith('slow-session', 'delivery-1');
+  await expect(ack.mock.results[0].value).resolves.toBeUndefined();
 });

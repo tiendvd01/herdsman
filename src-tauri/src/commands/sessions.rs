@@ -84,12 +84,15 @@ pub async fn session_open(st: St<'_>, id: String) -> AppResult<()> {
         return Ok(());
     }
     if matches!(session.status.as_str(), "done" | "error") {
+        agent::close_view(&st, &id);
         let resumed = match agent::emit_saved_history(&st, &id).await {
             Ok(()) => session_resume(st.clone(), id.clone()).await,
             Err(error) => Err(error),
         };
         if let Err(error) = resumed {
-            st.emit("session:events", json!({"session_id": id, "events": [], "closed": true, "error": error}));
+            if error.code != "view_replaced" {
+                st.emit("session:events", json!({"session_id": id, "events": [], "closed": true, "error": error}));
+            }
             return Ok(());
         }
     }
@@ -100,6 +103,11 @@ pub async fn session_open(st: St<'_>, id: String) -> AppResult<()> {
 #[tauri::command]
 pub fn session_close_view(st: St<'_>, id: String) {
     agent::close_view(&st, &id);
+}
+
+#[tauri::command]
+pub fn session_ack_events(st: St<'_>, id: String, delivery_id: String) {
+    agent::ack_events(&st, &id, &delivery_id);
 }
 
 #[derive(Deserialize)]

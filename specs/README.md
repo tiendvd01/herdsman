@@ -31,6 +31,7 @@ Khi chạy script tạo feature trực tiếp, truyền `--module <module>` vào
 - [041 · Cài đặt thông báo hoàn thành](agent-sessions/041-notification-settings/spec.md)
 - [048 · Session Codex trong Herdsman](agent-sessions/048-codex-sessions/spec.md)
 - [049 · Xác nhận đã xem khi focus tab agent](agent-sessions/049-acknowledge-agent-completion/spec.md)
+- [110 · Giới hạn tài nguyên cho client chậm](agent-sessions/110-limit-slow-clients/spec.md)
 
 ## Hội thoại và soạn tin
 

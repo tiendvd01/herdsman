@@ -6,6 +6,10 @@ import path from 'node:path';
 import { setImmediate } from 'node:timers/promises';
 
 export const PROTO = 1;
+export const MAX_COMMAND_BYTES = 32 * 1024 * 1024;
+const MAX_PENDING_BYTES = 16 * 1024 * 1024 + 1;
+const DRAIN_TIMEOUT_MS = 5_000;
+const MAX_IN_FLIGHT_COMMANDS = 8;
 
 export class SocketServer {
   /**
@@ -51,34 +55,82 @@ export class SocketServer {
         (event.type === 'status' && !['working', 'blocked'].includes(event.state))) {
       this.turnUsage = undefined;
     }
-    const line = JSON.stringify(event) + '\n';
-    for (const c of this.clients) if (c.live) c.sock.write(line);
+    const frame = Buffer.from(JSON.stringify(event) + '\n');
+    for (const c of this.clients) if (c.live) this.#send(c, frame);
+  }
+
+  #send(client, frame) {
+    const { sock } = client;
+    if (sock.destroyed || sock.writableEnded) return false;
+    if (sock.writableLength + frame.length > MAX_PENDING_BYTES) {
+      sock.destroy();
+      return false;
+    }
+    const flushed = sock.write(frame);
+    if (!flushed && !client.drainTimer) {
+      client.drainTimer = setTimeout(() => sock.destroy(), DRAIN_TIMEOUT_MS);
+    }
+    return flushed;
   }
 
   #accept(sock) {
-    const client = { sock, live: false, hello: false };
+    const client = { sock, live: false, hello: false, active: 0 };
     this.clients.add(client);
-    let buf = '';
-    sock.setEncoding('utf8');
+    let buffer = Buffer.alloc(0);
+    let size = 0;
     sock.on('data', (chunk) => {
-      buf += chunk;
-      let idx;
-      while ((idx = buf.indexOf('\n')) >= 0) {
-        const line = buf.slice(0, idx).trim();
-        buf = buf.slice(idx + 1);
-        if (line) this.#handle(client, line);
+      let start = 0;
+      while (start < chunk.length && !sock.destroyed && !sock.writableEnded) {
+        const newline = chunk.indexOf(10, start);
+        const end = newline === -1 ? chunk.length : newline;
+        const needed = size + end - start;
+        if (needed > MAX_COMMAND_BYTES) {
+          sock.destroy();
+          return;
+        }
+        if (newline === -1 || size > 0) {
+          if (needed > buffer.length) {
+            const next = Buffer.allocUnsafe(Math.min(MAX_COMMAND_BYTES, Math.max(needed, buffer.length * 2)));
+            buffer.copy(next, 0, 0, size);
+            buffer = next;
+          }
+          chunk.copy(buffer, size, start, end);
+          size = needed;
+          if (newline === -1) return;
+        }
+        const line = (size ? buffer.subarray(0, size) : chunk.subarray(start, end)).toString('utf8').trim();
+        buffer = Buffer.alloc(0);
+        size = 0;
+        start = end + 1;
+        if (!line) continue;
+        if (client.active >= MAX_IN_FLIGHT_COMMANDS) {
+          sock.destroy();
+          return;
+        }
+        client.active++;
+        this.#handle(client, line)
+          .catch(() => sock.destroy())
+          .finally(() => client.active--);
       }
     });
-    const drop = () => this.clients.delete(client);
-    sock.on('close', drop);
-    sock.on('error', drop);
+    const clearDrainTimer = () => {
+      clearTimeout(client.drainTimer);
+      client.drainTimer = undefined;
+    };
+    sock.on('drain', clearDrainTimer);
+    sock.on('close', () => {
+      clearDrainTimer();
+      this.clients.delete(client);
+    });
+    sock.on('error', () => sock.destroy());
   }
 
   async #handle(client, line) {
-    const send = (obj) => client.sock.write(JSON.stringify(obj) + '\n');
+    const send = (obj) => this.#send(client, Buffer.from(JSON.stringify(obj) + '\n'));
     let cmd;
     try {
       cmd = JSON.parse(line);
+      if (!cmd || typeof cmd !== 'object' || Array.isArray(cmd)) throw new Error();
     } catch {
       return send({ type: 'error', code: 'bad_json' });
     }
@@ -110,6 +162,7 @@ export class SocketServer {
           if (client.sock.destroyed) return;
           const flushed = send(ev);
           cursor = ev.seq;
+          if (client.sock.destroyed) return;
           if (!flushed) await once(client.sock, 'drain', { signal: abort.signal });
           if (++count % 100 === 0) await setImmediate();
         }

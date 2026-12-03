@@ -7,6 +7,8 @@ use std::path::PathBuf;
 use std::sync::atomic::AtomicBool;
 use std::sync::Arc;
 
+type PendingAcks = HashMap<String, (String, tokio::sync::oneshot::Sender<()>)>;
+
 pub struct AppState {
     /// Phát event lên UI (Tauri) — tách ra để test được không cần cửa sổ.
     pub emitter: Box<dyn Fn(&str, serde_json::Value) + Send + Sync>,
@@ -17,6 +19,7 @@ pub struct AppState {
     pub sidecar: PathBuf,
     /// Kết nối socket đang hiển thị trong UI, theo session id.
     pub views: Mutex<HashMap<String, tokio::task::AbortHandle>>,
+    pub deliveries: Mutex<PendingAcks>,
     /// Ảnh chụp terminal hc có label herdsman.app=1, theo địa chỉ.
     pub terminals: Mutex<HashMap<String, Terminal>>,
     pub hc_connected: AtomicBool,
@@ -42,6 +45,7 @@ impl AppState {
             node,
             sidecar,
             views: Mutex::new(HashMap::new()),
+            deliveries: Mutex::new(HashMap::new()),
             terminals: Mutex::new(HashMap::new()),
             hc_connected: AtomicBool::new(false),
             hc_version: Mutex::new(None),

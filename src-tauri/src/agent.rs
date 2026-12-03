@@ -11,7 +11,7 @@ use std::time::SystemTime;
 use std::fs::File;
 use std::io::{BufRead, BufReader as FileReader, Read, Seek, SeekFrom};
 use std::path::Path;
-use std::sync::atomic::Ordering;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
@@ -20,6 +20,10 @@ use tokio::net::UnixStream;
 pub const PROTO: u64 = 1;
 const HISTORY_BATCH_EVENTS: usize = 100;
 const HISTORY_BATCH_BYTES: usize = 8 * 1024 * 1024;
+const MAX_COMMAND_BYTES: usize = 32 * 1024 * 1024;
+const MAX_SOCKET_FRAME_BYTES: usize = 16 * 1024 * 1024;
+const GUI_ACK_TIMEOUT: Duration = Duration::from_secs(5);
+static NEXT_DELIVERY: AtomicU64 = AtomicU64::new(1);
 
 /// Chạy sidecar `herdsman-agent` trong một terminal hc (contracts/hc-integration.md).
 fn codex_binary() -> AppResult<PathBuf> {
@@ -223,16 +227,42 @@ pub async fn command(st: &AppState, sid: &str, cmd: Value) -> AppResult<Value> {
     send_command(connect(st, sid, 25).await?, cmd).await
 }
 
+async fn read_socket_frame(
+    reader: &mut (impl tokio::io::AsyncBufRead + Unpin),
+    frame: &mut Vec<u8>,
+) -> AppResult<bool> {
+    frame.clear();
+    let bytes = reader
+        .take((MAX_SOCKET_FRAME_BYTES + 1) as u64)
+        .read_until(b'\n', frame)
+        .await?;
+    if frame.last() == Some(&b'\n') {
+        return Ok(true);
+    }
+    if bytes > MAX_SOCKET_FRAME_BYTES {
+        return Err(AppError::new("agent_frame_too_large", "The agent sent a message that exceeds the supported size."));
+    }
+    // A connection can be dropped partway through a frame. Replay recovers it.
+    Ok(false)
+}
+
 async fn send_command(stream: UnixStream, mut cmd: Value) -> AppResult<Value> {
     let (r, mut w) = stream.into_split();
-    let mut lines = BufReader::new(r).lines();
+    let mut reader = BufReader::new(r);
     let hello = json!({"cmd": "hello", "proto": PROTO, "req": 0});
-    w.write_all(format!("{hello}\n").as_bytes()).await?;
     cmd["req"] = json!(1);
-    w.write_all(format!("{cmd}\n").as_bytes()).await?;
+    let mut frame = serde_json::to_vec(&cmd)?;
+    if frame.len() > MAX_COMMAND_BYTES {
+        return Err(AppError::new("agent_command_too_large", "The message is too large. Reduce its text or attachments and try again."));
+    }
+    frame.push(b'\n');
+    drop(cmd);
     let wait = async {
-        while let Some(line) = lines.next_line().await? {
-            let v: Value = serde_json::from_str(&line).unwrap_or(Value::Null);
+        w.write_all(format!("{hello}\n").as_bytes()).await?;
+        w.write_all(&frame).await?;
+        frame = Vec::new();
+        while read_socket_frame(&mut reader, &mut frame).await? {
+            let v: Value = serde_json::from_slice(&frame).unwrap_or(Value::Null);
             if v.get("req") == Some(&json!(0)) && v.get("type") == Some(&json!("error")) {
                 return Err(AppError::new("proto_mismatch", "Agent protocol version mismatch"));
             }
@@ -257,6 +287,7 @@ pub fn open_view(st: Arc<AppState>, sid: String) {
     close_view(&st, &sid);
     let st2 = st.clone();
     let sid2 = sid.clone();
+    let mut views = st.views.lock();
     let task = tokio::spawn(async move {
         if let Err(e) = run_view(st2.clone(), &sid2).await {
             let error = if e.code == "sidecar_unreachable" {
@@ -264,17 +295,23 @@ pub fn open_view(st: Arc<AppState>, sid: String) {
             } else {
                 e
             };
-            st2.emit("session:events", json!({"session_id": sid2, "events": [], "error": error}));
+            if error.code != "view_replaced" {
+                st2.emit("session:events", json!({"session_id": sid2, "events": [], "closed": true, "error": error}));
+            }
         }
-        st2.views.lock().remove(&sid2);
+        let mut views = st2.views.lock();
+        if views.get(&sid2).is_some_and(|handle| handle.id() == tokio::task::id()) {
+            views.remove(&sid2);
+        }
     });
-    st.views.lock().insert(sid, task.abort_handle());
+    views.insert(sid, task.abort_handle());
 }
 
 pub fn close_view(st: &AppState, sid: &str) {
     if let Some(h) = st.views.lock().remove(sid) {
         h.abort();
     }
+    st.deliveries.lock().remove(sid);
 }
 
 pub fn open_saved_history(st: Arc<AppState>, sid: String) {
@@ -284,20 +321,71 @@ pub fn open_saved_history(st: Arc<AppState>, sid: String) {
     let task = tokio::spawn(async move {
         match emit_saved_history(&state, &id).await {
             Ok(()) => state.emit("session:events", json!({"session_id": id, "events": [], "closed": true})),
-            Err(error) => state.emit("session:events", json!({"session_id": id, "events": [], "closed": true, "error": error})),
+            Err(error) if error.code != "view_replaced" => {
+                state.emit("session:events", json!({"session_id": id, "events": [], "closed": true, "error": error}));
+            }
+            Err(_) => {}
         }
     });
     st.views.lock().insert(sid, task.abort_handle());
 }
 
-// A stopped agent has no socket. The transcript is still available on disk.
-pub(crate) async fn emit_saved_history(st: &AppState, sid: &str) -> AppResult<()> {
-    read_saved_history(&st.session_dir(sid).join("events.ndjson"), |events| {
-        st.emit("session:events", json!({"session_id": sid, "events": events}));
-    }).await
+pub(crate) fn ack_events(st: &AppState, sid: &str, token: &str) {
+    let mut deliveries = st.deliveries.lock();
+    if deliveries.get(sid).is_some_and(|(pending, _)| pending == token) {
+        if let Some((_, ack)) = deliveries.remove(sid) {
+            let _ = ack.send(());
+        }
+    }
 }
 
-async fn read_saved_history(path: &Path, mut emit: impl FnMut(Vec<Value>)) -> AppResult<()> {
+// Also removes the pending acknowledgement when its delivery future is cancelled.
+struct PendingDelivery<'a> {
+    st: &'a AppState,
+    sid: &'a str,
+    token: String,
+}
+
+impl Drop for PendingDelivery<'_> {
+    fn drop(&mut self) {
+        ack_events(self.st, self.sid, &self.token);
+    }
+}
+
+async fn deliver_events(
+    st: &AppState,
+    sid: &str,
+    events: Vec<Value>,
+    stalled: Option<&tokio::sync::Notify>,
+) -> AppResult<()> {
+    let token = NEXT_DELIVERY.fetch_add(1, Ordering::Relaxed).to_string();
+    let (send, mut ack) = tokio::sync::oneshot::channel();
+    let delivery = PendingDelivery { st, sid, token };
+    st.deliveries.lock().insert(sid.to_string(), (delivery.token.clone(), send));
+    st.emit("session:events", json!({"session_id": sid, "events": events, "delivery_id": delivery.token}));
+    if let Some(stalled) = stalled {
+        // Disconnect the socket on timeout. Keep this single batch pending until
+        // the GUI returns, so retries cannot enqueue more batches into the webview.
+        match tokio::time::timeout(GUI_ACK_TIMEOUT, &mut ack).await {
+            Ok(result) => return result.map_err(|_| AppError::new("view_replaced", "The session view was replaced.")),
+            Err(_) => stalled.notify_one(),
+        }
+    }
+    ack.await.map_err(|_| AppError::new("view_replaced", "The session view was replaced."))
+}
+
+// A stopped agent has no socket. The transcript is still available on disk.
+pub(crate) async fn emit_saved_history(st: &AppState, sid: &str) -> AppResult<()> {
+    read_saved_history(&st.session_dir(sid).join("events.ndjson"), |events| deliver_events(st, sid, events, None)).await
+}
+
+async fn read_saved_history<F>(
+    path: &Path,
+    mut emit: impl FnMut(Vec<Value>) -> F,
+) -> AppResult<()>
+where
+    F: std::future::Future<Output = AppResult<()>>,
+{
     let read_error = |_| AppError::new("eventlog_read", "Could not read session history. Check storage access and try again.");
     let file = match tokio::fs::File::open(path).await {
         Ok(file) => file,
@@ -344,7 +432,7 @@ async fn read_saved_history(path: &Path, mut emit: impl FnMut(Vec<Value>)) -> Ap
         }
         if events.len() == HISTORY_BATCH_EVENTS || batch_bytes + bytes > HISTORY_BATCH_BYTES {
             if !events.is_empty() {
-                emit(std::mem::take(&mut events));
+                emit(std::mem::take(&mut events)).await?;
             }
             batch_bytes = 0;
         }
@@ -352,25 +440,61 @@ async fn read_saved_history(path: &Path, mut emit: impl FnMut(Vec<Value>)) -> Ap
         batch_bytes += bytes;
     };
     if !events.is_empty() {
-        emit(events);
+        emit(events).await?;
     }
     result
 }
 
 async fn run_view(st: Arc<AppState>, sid: &str) -> AppResult<()> {
-    let stopped = store::session_get(&st.db.lock(), sid)
-        .is_ok_and(|s| matches!(s.status.as_str(), "done" | "error"));
-    let stream = connect(&st, sid, if stopped { 1 } else { 50 }).await?;
-    let (r, mut w) = stream.into_split();
-    w.write_all(format!("{}\n", json!({"cmd": "hello", "proto": PROTO})).as_bytes()).await?;
-    w.write_all(format!("{}\n", json!({"cmd": "subscribe", "from_seq": 0})).as_bytes()).await?;
-    let mut lines = BufReader::new(r).lines();
-    let (tx, mut rx) = tokio::sync::mpsc::channel::<(Value, usize)>(1);
+    let mut cursor = 0;
+    loop {
+        let stopped = store::session_get(&st.db.lock(), sid)
+            .is_ok_and(|s| matches!(s.status.as_str(), "done" | "error"));
+        let stream = connect(&st, sid, if stopped { 1 } else { 50 }).await?;
+        stream_view(&st, sid, stream, &mut cursor).await?;
+        tokio::time::sleep(Duration::from_millis(250)).await;
+    }
+}
 
-    // Batch: gom event trong 30 ms rồi gửi một lần (delta chỉ re-render message đang chạy ở UI).
-    let st_b = st.clone();
-    let sid_b = sid.to_string();
-    let batcher = tokio::spawn(async move {
+async fn stream_view(st: &AppState, sid: &str, stream: UnixStream, cursor: &mut u64) -> AppResult<()> {
+    let from_seq = *cursor;
+    let stalled = tokio::sync::Notify::new();
+    let (tx, mut rx) = tokio::sync::mpsc::channel::<(Value, usize)>(1);
+    let read = async move {
+        let (r, mut w) = stream.into_split();
+        let mut reader = BufReader::new(r);
+        let mut frame = Vec::new();
+        w.write_all(format!("{}\n", json!({"cmd": "hello", "proto": PROTO})).as_bytes()).await?;
+        w.write_all(format!("{}\n", json!({"cmd": "subscribe", "from_seq": from_seq})).as_bytes()).await?;
+        while read_socket_frame(&mut reader, &mut frame).await? {
+            let Ok(v) = serde_json::from_slice::<Value>(&frame) else { continue };
+            match v.get("type").and_then(|t| t.as_str()) {
+                Some("hello") => st.emit("session:info", json!({"session_id": sid, "info": v})),
+                Some("live") | Some("ack") => {}
+                Some("error") if v["replay"] == true || v["code"] == "proto_mismatch" => {
+                    let code = v["code"].as_str().unwrap_or("eventlog_read");
+                    let message = v["message"].as_str().unwrap_or("Could not read session history.");
+                    return Err(AppError::new(code, message));
+                }
+                _ => {
+                    if tx.send((v, frame.len())).await.is_err() {
+                        break;
+                    }
+                }
+            }
+        }
+        Ok(())
+    };
+    let read_connection = async {
+        // Cancelling the reader drops the sender and both stream halves.
+        let result = tokio::select! {
+            _ = stalled.notified() => Ok(()),
+            result = read => result,
+        };
+        Ok::<_, AppError>(result)
+    };
+
+    let batch = async {
         let mut next = rx.recv().await;
         while let Some((first, mut bytes)) = next.take() {
             let mut events = vec![first];
@@ -389,43 +513,23 @@ async fn run_view(st: Arc<AppState>, sid: &str) -> AppResult<()> {
                 bytes += size;
                 events.push(event);
             }
-            persist_events(&st_b, &sid_b, &events);
-            st_b.emit("session:events", json!({"session_id": sid_b, "events": events}));
+            let last = events.iter().filter_map(|event| event["seq"].as_u64()).max();
+            persist_events(st, sid, &events);
+            deliver_events(st, sid, events, Some(&stalled)).await?;
+            if let Some(seq) = last {
+                *cursor = (*cursor).max(seq);
+            }
             if next.is_none() {
                 next = rx.recv().await;
             }
         }
-    });
-
-    let result = loop {
-        let line = match lines.next_line().await {
-            Ok(Some(line)) => line,
-            Ok(None) => break Ok(()),
-            Err(error) => break Err(error.into()),
-        };
-        let Ok(v) = serde_json::from_str::<Value>(&line) else { continue };
-        match v.get("type").and_then(|t| t.as_str()) {
-            Some("hello") => {
-                st.emit("session:info", json!({"session_id": sid, "info": v}));
-            }
-            Some("live") | Some("ack") => {}
-            Some("error") if v["replay"] == true => {
-                let code = v["code"].as_str().unwrap_or("eventlog_read");
-                let message = v["message"].as_str().unwrap_or("Could not read session history.");
-                break Err(AppError::new(code, message));
-            }
-            _ => {
-                if tx.send((v, line.len())).await.is_err() {
-                    break Err(AppError::new("eventlog_read", "Could not display session history."));
-                }
-            }
-        }
+        Ok::<(), AppError>(())
     };
-    drop(tx);
-    let _ = batcher.await;
-    result?;
-    st.emit("session:events", json!({"session_id": sid, "events": [], "closed": true}));
-    Ok(())
+    let (read_result, ()) = tokio::try_join!(read_connection, batch)?;
+    match read_result {
+        Err(error) if error.code == "io" => Ok(()),
+        result => result,
+    }
 }
 
 /// Ghi lại những gì cần bền vững từ event: trạng thái, id engine, chỉ mục tìm kiếm, last_seen_seq.
@@ -839,6 +943,96 @@ mod tests {
     use super::*;
 
     #[tokio::test]
+    async fn socket_frame_limit_counts_bytes_and_allows_a_split_utf8_character() {
+        let mut input = vec![b'x'; MAX_SOCKET_FRAME_BYTES - 2];
+        input.extend_from_slice("é\n".as_bytes());
+        input.resize(input.len() + MAX_SOCKET_FRAME_BYTES + 1, b'x');
+        let mut reader = BufReader::with_capacity(8191, input.as_slice());
+        let mut frame = Vec::new();
+        assert!(read_socket_frame(&mut reader, &mut frame).await.unwrap());
+        assert_eq!(frame.len(), MAX_SOCKET_FRAME_BYTES + 1);
+        assert!(std::str::from_utf8(&frame).is_ok());
+        assert_eq!(
+            read_socket_frame(&mut reader, &mut frame).await.unwrap_err().code,
+            "agent_frame_too_large"
+        );
+        assert_eq!(frame.len(), MAX_SOCKET_FRAME_BYTES + 1);
+    }
+
+    #[tokio::test]
+    async fn oversized_command_is_rejected_before_sending_any_bytes() {
+        let (bridge, mut peer) = UnixStream::pair().unwrap();
+        let message = json!({"cmd": "prompt", "text": "x".repeat(MAX_COMMAND_BYTES)});
+        assert_eq!(
+            send_command(bridge, message).await.unwrap_err().code,
+            "agent_command_too_large"
+        );
+        assert_eq!(peer.read(&mut [0; 1]).await.unwrap(), 0);
+    }
+
+    #[tokio::test]
+    async fn slow_gui_disconnects_and_replay_uses_the_acknowledged_cursor() {
+        let dir = tempfile::tempdir().unwrap();
+        let (delivery_tx, mut delivery_rx) = tokio::sync::mpsc::unbounded_channel();
+        let st = AppState::new(
+            Box::new(move |event, payload| {
+                if event == "session:events" {
+                    delivery_tx.send(payload).unwrap();
+                }
+            }),
+            rusqlite::Connection::open_in_memory().unwrap(),
+            dir.path().into(),
+            None,
+            None,
+            dir.path().join("sidecar"),
+        );
+        let (bridge, peer) = UnixStream::pair().unwrap();
+        let mut cursor = 0;
+        let check = async {
+            let (read, mut write) = peer.into_split();
+            let mut commands = BufReader::new(read).lines();
+            commands.next_line().await.unwrap().unwrap();
+            assert_eq!(commands.next_line().await.unwrap().unwrap(), r#"{"cmd":"subscribe","from_seq":0}"#);
+            write.write_all(b"{\"type\":\"status\",\"seq\":1}\n").await.unwrap();
+            let first = delivery_rx.recv().await.unwrap();
+            write.write_all(b"{\"type\":\"status\",\"seq\":2}\n").await.unwrap();
+            ack_events(&st, "another-session", first["delivery_id"].as_str().unwrap());
+            ack_events(&st, "test", "old-delivery");
+            // EOF occurs without a GUI acknowledgement. The GUI has only one batch.
+            assert!(commands.next_line().await.unwrap().is_none());
+            assert!(delivery_rx.try_recv().is_err());
+            ack_events(&st, "test", first["delivery_id"].as_str().unwrap());
+            let second = delivery_rx.recv().await.unwrap();
+            assert_eq!(second["events"][0]["seq"], 2);
+            ack_events(&st, "test", second["delivery_id"].as_str().unwrap());
+        };
+        let (result, ()) = tokio::time::timeout(
+            Duration::from_secs(10),
+            async { tokio::join!(stream_view(&st, "test", bridge, &mut cursor), check) },
+        ).await.unwrap();
+        result.unwrap();
+        assert_eq!(cursor, 2);
+
+        let (bridge, peer) = UnixStream::pair().unwrap();
+        let check_reconnect = async {
+            let (read, mut write) = peer.into_split();
+            let mut commands = BufReader::new(read).lines();
+            commands.next_line().await.unwrap().unwrap();
+            assert_eq!(commands.next_line().await.unwrap().unwrap(), r#"{"cmd":"subscribe","from_seq":2}"#);
+            write.write_all(b"{\"type\":\"status\",\"seq\":3}\n").await.unwrap();
+            let replay = delivery_rx.recv().await.unwrap();
+            assert_eq!(replay["events"][0]["seq"], 3);
+            ack_events(&st, "test", replay["delivery_id"].as_str().unwrap());
+        };
+        let (result, ()) = tokio::time::timeout(
+            Duration::from_secs(5),
+            async { tokio::join!(stream_view(&st, "test", bridge, &mut cursor), check_reconnect) },
+        ).await.unwrap();
+        result.unwrap();
+        assert_eq!(cursor, 3);
+    }
+
+    #[tokio::test]
     async fn saved_history_keeps_batched_prefix_and_reports_corruption() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("events.ndjson");
@@ -852,7 +1046,10 @@ mod tests {
             (&b"invalid\n{\"seq\":107,\"type\":\"status\"}\n"[..], Some("eventlog_corrupt")),
         ] {
             std::fs::write(&path, [prefix.as_bytes(), tail].concat()).unwrap();
-            let result = read_saved_history(&path, |batch| lengths.push(batch.len())).await;
+            let result = read_saved_history(&path, |batch| {
+                lengths.push(batch.len());
+                std::future::ready(Ok(()))
+            }).await;
             assert_eq!(result.err().as_ref().map(|e| e.code.as_str()), expected_error);
             assert_eq!(lengths, [100, 5]);
             lengths.clear();
