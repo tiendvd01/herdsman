@@ -45,12 +45,6 @@ fn find_node() -> Option<PathBuf> {
     if let Ok(p) = std::env::var("HERDSMAN_NODE") {
         return Some(PathBuf::from(p));
     }
-    if let Ok(executable) = std::env::current_exe() {
-        let bundled = executable.with_file_name("herdsman-node");
-        if bundled.is_file() {
-            return Some(bundled);
-        }
-    }
     if let Some(p) = &shell_env::probe().node {
         return Some(PathBuf::from(p));
     }
