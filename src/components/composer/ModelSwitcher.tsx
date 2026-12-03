@@ -10,7 +10,7 @@ import { qk } from '@/lib/queries';
 import type { ModelOption, Session } from '@/lib/types';
 import { useSessionStore } from '@/stores/useSessionStore';
 import { Button } from '@/components/ui/button';
-import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
 import { Tooltip } from '@/components/ui/tooltip';
 import { toast } from '@/components/ui/toast';
 
@@ -117,21 +117,24 @@ export function ModelSwitcher({ session, disabled }: { session: Session; disable
             </DropdownMenuItem>
           </>
         ) : (
-          options.map((o) => (
-            <DropdownMenuItem
-              key={o.value}
-              onSelect={() => pick(o)}
-              className="items-start"
-              data-current={isCurrent(o) ? '' : undefined}
-            >
-              {/* shrink-0: a two-line description must not squeeze the check column */}
-              <Check className={isCurrent(o) ? 'mt-0.5 shrink-0' : 'mt-0.5 shrink-0 invisible'} />
-              <div className="flex min-w-0 flex-col gap-0.5">
-                <span className="font-medium [overflow-wrap:anywhere]">{o.display_name}</span>
-                {o.description ? <span className="text-xs text-muted-foreground">{o.description}</span> : null}
-              </div>
-            </DropdownMenuItem>
-          ))
+          <DropdownMenuRadioGroup value={options.find(isCurrent)?.value ?? ''} aria-label="Model">
+            {options.map((o) => (
+              <DropdownMenuRadioItem
+                key={o.value}
+                value={o.value}
+                onSelect={() => pick(o)}
+                className="items-start"
+                data-current={isCurrent(o) ? '' : undefined}
+              >
+                {/* shrink-0: a two-line description must not squeeze the check column */}
+                <Check className={isCurrent(o) ? 'mt-0.5 shrink-0' : 'mt-0.5 shrink-0 invisible'} />
+                <div className="flex min-w-0 flex-col gap-0.5">
+                  <span className="font-medium [overflow-wrap:anywhere]">{o.display_name}</span>
+                  {o.description ? <span className="text-xs text-muted-foreground">{o.description}</span> : null}
+                </div>
+              </DropdownMenuRadioItem>
+            ))}
+          </DropdownMenuRadioGroup>
         )}
       </DropdownMenuContent>
     </DropdownMenu>

@@ -16,13 +16,16 @@ import { Button } from '@/components/ui/button';
 import { Tooltip } from '@/components/ui/tooltip';
 import { toast } from '@/components/ui/toast';
 import { ImagePreview, ImageThumbnail, type ImageSelection } from '@/components/conversation/ImagePreview';
-import { COLUMN, HistoryImage } from '@/components/conversation/MessageList';
+import { COLUMN } from '@/components/conversation/MessageList';
 import { ResizeHandle } from '@/components/layout/ResizeHandle';
+import { Attachment } from '@/components/ui/attachment';
 import { Badge } from '@/components/ui/badge';
 import { ModeSwitcher } from './ModeSwitcher';
 import { ModelSwitcher, useModelList } from './ModelSwitcher';
 import { findModel } from '@/lib/model';
 import { ReasoningSwitcher } from './ReasoningSwitcher';
+import { PromptQueue } from './PromptQueue';
+import { PromptInput, PromptInputTextarea, PromptInputFooter } from './PromptInput';
 import { UsageIndicators } from './UsageIndicators';
 
 interface SlashItem {
@@ -332,48 +335,9 @@ export function Composer({
   return (
     <div className={cn(COLUMN, 'flex flex-col gap-1.5 pb-6', expanded ? 'min-h-0 shrink' : 'shrink-0')}>
       {!!queue?.entries.length && (
-        <section aria-label="Message queue" className="rounded-lg border border-border bg-surface px-3 py-2">
-          <div className="flex items-center justify-between gap-2">
-            <span role="status" className="text-xs font-medium text-content">
-              {queue.entries.length} queued{queue.reason ? ' · Paused' : ''}
-            </span>
-            {queue.reason && (
-              <Button size="sm" variant="outline"
-                disabled={working || stopping || queueUpdating || queue.entries[0]?.state !== 'waiting'}
-                onClick={() => void updateQueue({ kind: 'resume' })}>
-                Resume queue
-              </Button>
-            )}
-          </div>
-          {queue.reason && <p className="mt-1 text-xs text-muted-foreground">{queue.reason}</p>}
-          <ol className="mt-1 max-h-36 space-y-1 overflow-y-auto">
-            {queue.entries.map((entry, index) => (
-              <li key={entry.id} className="rounded border border-border px-2 py-1">
-                <div className="flex items-center gap-2">
-                  <span className="min-w-0 flex-1 truncate text-sm text-content" title={entry.text}>{entry.text}</span>
-                  {entry.state !== 'waiting' && (
-                    <span className="text-xs text-muted-foreground">
-                      {entry.state === 'dispatching' ? 'Sending…' : 'Delivery unconfirmed'}
-                    </span>
-                  )}
-                  <Button size="sm" variant="ghost" disabled={entry.state === 'dispatching' || queueUpdating}
-                    aria-label={`Remove queued message ${index + 1}`}
-                    onClick={() => void updateQueue({ kind: 'cancel', message_id: entry.id })}>
-                    <X aria-hidden="true" />
-                  </Button>
-                </div>
-                {!!entry.attachments.length && (
-                  <div className="flex flex-wrap gap-1">
-                    {entry.attachments.map((image, imageIndex) => (
-                      <HistoryImage key={image.attachment_id} sessionId={session.id} image={image}
-                        label={`Queued message ${index + 1} image ${imageIndex + 1}`} onSelect={setPreview} />
-                    ))}
-                  </div>
-                )}
-              </li>
-            ))}
-          </ol>
-        </section>
+        <PromptQueue key={session.id} queue={queue} sessionId={session.id}
+          blocked={working || stopping || queueUpdating} updating={queueUpdating}
+          updateQueue={updateQueue} onSelect={setPreview} />
       )}
       {slash.length ? (
         <div className="flex max-h-72 flex-col rounded-lg border border-border bg-surface p-1">
@@ -401,7 +365,7 @@ export function Composer({
           </div>
         </div>
       ) : null}
-      <div className="relative flex min-h-0 flex-col gap-1 rounded-xl border border-input bg-surface p-2 focus-within:ring-2 focus-within:ring-ring">
+      <PromptInput onSubmit={(event) => { event.preventDefault(); void send(); }}>
         {expanded ? (
           <ResizeHandle
             orientation="horizontal"
@@ -420,7 +384,7 @@ export function Composer({
         {images.length ? (
           <div className="flex flex-wrap gap-1.5">
             {images.map((img, i) => (
-              <span key={img.url} className="inline-flex h-7 items-center gap-1.5 rounded-md border border-border bg-surface pr-0.5 text-xs transition-colors duration-150 hover:border-input hover:bg-accent motion-reduce:transition-none">
+              <Attachment key={img.url} size="xs" className="h-7 min-w-0 flex-nowrap gap-1.5 rounded-md border-border bg-surface pr-0.5">
                 <ImageThumbnail
                   src={img.url}
                   label={img.name}
@@ -436,7 +400,7 @@ export function Composer({
                 >
                   <X className="size-3" />
                 </button>
-              </span>
+              </Attachment>
             ))}
           </div>
         ) : null}
@@ -444,7 +408,7 @@ export function Composer({
         <label htmlFor={`composer-${session.id}`} className="sr-only">
           Message the agent
         </label>
-        <textarea
+        <PromptInputTextarea
           id={`composer-${session.id}`}
           ref={ta}
           rows={2}
@@ -494,7 +458,7 @@ export function Composer({
           )}
           style={expanded ? { height: editorHeight } : undefined}
         />
-        <div className="@container/composer flex min-w-0 items-center gap-1">
+        <PromptInputFooter>
           <div className="-my-1 -ml-1 flex min-w-0 flex-1 items-center gap-0.5 overflow-x-auto px-1 py-1 [scrollbar-width:none]">
             <input
               ref={fileRef}
@@ -544,15 +508,16 @@ export function Composer({
             size="icon-sm"
             className="shrink-0"
             variant={working ? 'destructive' : 'default'}
-            onClick={working ? interrupt : () => void send()}
+            type={working ? 'button' : 'submit'}
+            onClick={working ? interrupt : undefined}
             disabled={disabled || (working ? stopping : !text.trim() || sending || draftPending || changingReasoning)}
             aria-label={working ? 'Stop' : queueOnSend ? 'Queue message' : 'Send'}
             title={working ? 'Stop' : queueOnSend ? 'Queue message' : 'Send'}
           >
             {working ? <Square aria-hidden="true" fill="currentColor" /> : <ArrowUp aria-hidden="true" />}
           </Button>
-        </div>
-      </div>
+        </PromptInputFooter>
+      </PromptInput>
     </div>
   );
 }

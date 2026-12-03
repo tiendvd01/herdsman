@@ -32,12 +32,11 @@ const status = (idx: number, dark: string, light: string) => (b: Base) => b.ansi
 function ignoredFileForeground(_base: Base, color: (key: string) => string): string {
   const background = color('background');
   const foreground = color('foreground');
-  const slate = '#737994';
   // Rows sit on the panel, muted groups, or an accent hover fill.
   const backgrounds = [background, color('surface'), color('muted'), color('accent')];
-  for (let weight = 12; weight < 100; weight++) {
-    const tinted = mix(slate, foreground, weight);
-    if (backgrounds.every((bg) => contrast(tinted, bg) >= 4.6)) return tinted;
+  for (let opacity = 60; opacity < 100; opacity++) {
+    const blended = mix(background, foreground, opacity);
+    if (backgrounds.every((bg) => contrast(blended, bg) >= 4.5)) return blended;
   }
   return foreground;
 }

@@ -1,10 +1,12 @@
+// Confirmation composition adapted from shadcn/ui AI Elements (MIT).
 import { usePathLabel } from '@/lib/homePath';
 import { TruncatedText } from '@/components/ui/truncated-text';
 // Allow/Deny card (FR-021): diff for Edit/Write, the full command for Bash. Never expires on its own (FR-023).
-import { useMemo, useState } from 'react';
+import { useMemo, useRef, useState } from 'react';
 import { ShieldAlert } from 'lucide-react';
 import { api, errMsg } from '@/lib/api';
 import type { PermissionReq } from '@/stores/useSessionStore';
+import { ItemActions, ItemContent, ItemTitle } from '@/components/ui/item';
 import { Button } from '@/components/ui/button';
 import { toast } from '@/components/ui/toast';
 import { Diff } from '@/components/conversation/Diff';
@@ -21,29 +23,33 @@ function askTitle(agent: string, tool: string) {
 
 export function PermissionCard({ sessionId, req, agentName = 'Agent' }: { sessionId: string; req: PermissionReq; agentName?: string }) {
   const [busy, setBusy] = useState<'allow' | 'deny' | null>(null);
+  const deciding = useRef(false);
   const diff = useMemo(() => toolDiff(req.tool, req.input), [req.tool, req.input]);
   const command = typeof req.input.command === 'string' ? req.input.command : null;
   const pathLabel = usePathLabel();
   const where = pathLabel(diff?.file || req.cwd || '');
 
   async function decide(decision: 'allow' | 'deny') {
+    if (deciding.current) return;
+    deciding.current = true;
     setBusy(decision);
     try {
       await api.sessionPermission(sessionId, req.id, decision);
     } catch (e) {
       toast(errMsg(e), 'error');
+      deciding.current = false;
       setBusy(null);
     }
   }
 
   return (
     <div className={`${COLUMN} pb-3`} role="alertdialog" aria-label={askTitle(agentName, req.tool)}>
-      <div className="flex flex-col gap-3 rounded-xl border border-warn-border bg-warn-bg p-4">
-        <div className="flex flex-wrap items-center gap-2">
+      <div data-slot="confirmation" className="flex flex-col gap-3 rounded-xl border border-warn-border bg-warn-bg p-4">
+        <ItemContent className="flex-row flex-wrap items-center gap-2">
           <ShieldAlert className="size-4 shrink-0 text-warn-icon" />
-          <span className="flex-1 text-sm font-medium">{askTitle(agentName, req.tool)}</span>
+          <ItemTitle className="flex-1 text-sm">{askTitle(agentName, req.tool)}</ItemTitle>
           <TruncatedText className="max-w-full truncate font-mono text-xs text-muted-foreground">{where}</TruncatedText>
-        </div>
+        </ItemContent>
         {diff ? (
           <div className="overflow-hidden rounded-md border border-border bg-background">
             <Diff file={diff.file} lines={diff.lines} maxHeight={280} bare />
@@ -58,14 +64,14 @@ export function PermissionCard({ sessionId, req, agentName = 'Agent' }: { sessio
             {JSON.stringify(req.input, null, 2)}
           </pre>
         )}
-        <div className="flex flex-wrap gap-2">
+        <ItemActions className="flex-wrap">
           <Button onClick={() => decide('allow')} disabled={!!busy}>
             {busy === 'allow' ? 'Allowing…' : 'Allow'}
           </Button>
           <Button variant="ghost" onClick={() => decide('deny')} disabled={!!busy}>
             {busy === 'deny' ? 'Denying…' : 'Deny'}
           </Button>
-        </div>
+        </ItemActions>
       </div>
     </div>
   );

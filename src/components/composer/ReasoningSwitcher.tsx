@@ -7,7 +7,7 @@ import { qk } from '@/lib/queries';
 import type { Session } from '@/lib/types';
 import { useSessionStore } from '@/stores/useSessionStore';
 import { Button } from '@/components/ui/button';
-import { DropdownMenu, DropdownMenuContent, DropdownMenuGroup, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
+import { DropdownMenu, DropdownMenuContent, DropdownMenuGroup, DropdownMenuItem, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
 import { toast } from '@/components/ui/toast';
 import { useModelList } from './ModelSwitcher';
 
@@ -70,9 +70,9 @@ export function ReasoningSwitcher({ session, disabled }: { session: Session; dis
         </Button>
       </DropdownMenuTrigger>
       <DropdownMenuContent side="top">
-        <DropdownMenuGroup aria-label="Reasoning Level">
+        <DropdownMenuRadioGroup value={current ?? ''} aria-label="Reasoning Level">
           {choices.map(({ value, description }) => (
-            <DropdownMenuItem key={value ?? ''} role="menuitemradio" aria-checked={current === value}
+            <DropdownMenuRadioItem key={value ?? ''} value={value ?? ''}
               disabled={value !== null && list.isFetching}
               onSelect={() => {
                 if (value !== current) mutate({ effort: value });
@@ -82,9 +82,9 @@ export function ReasoningSwitcher({ session, disabled }: { session: Session; dis
                 <span>{effortLabel(value)}</span>
                 {description && <span className="text-muted-foreground">{description}</span>}
               </div>
-            </DropdownMenuItem>
+            </DropdownMenuRadioItem>
           ))}
-        </DropdownMenuGroup>
+        </DropdownMenuRadioGroup>
         {list.isFetching && !options ? (
           <p role="status" className="px-2 py-1.5 text-xs text-muted-foreground">Loading reasoning levels…</p>
         ) : !options ? (

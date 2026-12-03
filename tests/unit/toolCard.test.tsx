@@ -109,3 +109,16 @@ it('shows elapsed progress before a Claude tool completes and keeps it in the ex
   expect(screen.getByText('Elapsed: 31 s')).toBeTruthy();
   expect(screen.getByText('Read successfully')).toBeTruthy();
 });
+
+it('collapses completed edit details and lets the user inspect the diff', () => {
+  render(<ToolCard item={{
+    kind: 'tool', key: 'edit', tool_use_id: 'edit', tool: 'Edit', steps: 0, ts: 0,
+    input: { file_path: 'file.ts', old_string: 'before', new_string: 'after' },
+    result: { content: '', is_error: false },
+  }} />, { wrapper: TooltipProvider });
+  const toggle = screen.getByRole('button');
+  expect(toggle.getAttribute('aria-expanded')).toBe('false');
+  expect(screen.queryByTestId('diff')).toBeNull();
+  fireEvent.click(toggle);
+  expect(screen.getByTestId('diff').textContent).toContain('after');
+});

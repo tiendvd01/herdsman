@@ -1,0 +1,61 @@
+// React 18 viewport composition adapted from shadcn/ui Message Scroller (MIT).
+import { forwardRef, useRef, useState, type ComponentPropsWithoutRef, type RefObject } from 'react';
+import { ArrowDown } from 'lucide-react';
+import { Button } from '@/components/ui/button';
+
+export function useMessageScroller(viewport: RefObject<HTMLDivElement>) {
+  const stick = useRef(true);
+  const lastScrollTop = useRef(0);
+  const [awayFromLatest, setAwayFromLatest] = useState(false);
+
+  function updateScroll(element: HTMLDivElement) {
+    const nearBottom = element.scrollHeight - element.scrollTop - element.clientHeight < 80;
+    const scrollingDown = element.scrollTop > lastScrollTop.current;
+    lastScrollTop.current = element.scrollTop;
+    stick.current = (stick.current || scrollingDown) && nearBottom;
+    setAwayFromLatest(!nearBottom);
+  }
+
+  function followLatest() {
+    stick.current = true;
+    viewport.current?.focus({ preventScroll: true });
+    setAwayFromLatest(false);
+  }
+
+  return { stick, awayFromLatest, updateScroll, followLatest };
+}
+
+export function MessageScroller(props: ComponentPropsWithoutRef<'div'>) {
+  return <div data-slot="message-scroller" className="relative flex min-h-0 flex-1 flex-col" {...props} />;
+}
+
+export const MessageScrollerViewport = forwardRef<HTMLDivElement, ComponentPropsWithoutRef<'div'>>(
+  function MessageScrollerViewport(props, ref) {
+    return (
+      <div
+        ref={ref}
+        data-slot="message-scroller-viewport"
+        role="region"
+        aria-label="Conversation"
+        tabIndex={-1}
+        className="min-h-0 flex-1 overflow-y-auto [overflow-anchor:none] [scrollbar-gutter:stable_both-edges]"
+        {...props}
+      />
+    );
+  },
+);
+
+export function MessageScrollerButton({ onClick }: { onClick: () => void }) {
+  return (
+    <Button
+      data-slot="message-scroller-button"
+      className="absolute bottom-3 left-1/2 -translate-x-1/2 rounded-full"
+      variant="outline"
+      size="icon"
+      aria-label="Jump to latest"
+      onClick={onClick}
+    >
+      <ArrowDown aria-hidden="true" />
+    </Button>
+  );
+}

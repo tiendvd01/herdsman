@@ -6,6 +6,10 @@ import { AlertCircle, ArrowUp, Info, Terminal } from 'lucide-react';
 import { useSessionStore, type Item } from '@/stores/useSessionStore';
 import { api, errMsg } from '@/lib/api';
 import { toast } from '@/components/ui/toast';
+import { Bubble, BubbleContent } from '@/components/ui/bubble';
+import { Message, MessageContent } from '@/components/ui/message';
+import { MessageScroller, MessageScrollerButton, MessageScrollerViewport, useMessageScroller } from './MessageScroller';
+import { Reasoning } from './Reasoning';
 import { Button } from '@/components/ui/button';
 import { useFileStore } from '@/stores/useFileStore';
 import { useUiStore } from '@/stores/useUiStore';
@@ -39,8 +43,7 @@ export function MessageList({ sessionId, working, agentName }: { sessionId: stri
   }, [items]);
   const hasStream = useSessionStore((s) => !!s.sessions[sessionId]?.streaming);
   const parentRef = useRef<HTMLDivElement>(null);
-  const stick = useRef(true);
-  const lastScrollTop = useRef(0);
+  const { stick, awayFromLatest, updateScroll, followLatest } = useMessageScroller(parentRef);
   const [selection, setSelection] = useState<ImageSelection | null>(null);
   const fileRequest = useRef(0);
   useEffect(() => () => { fileRequest.current += 1; }, [sessionId]);
@@ -96,12 +99,18 @@ export function MessageList({ sessionId, working, agentName }: { sessionId: stri
 
   const rows = v.getVirtualItems();
   const [hiddenMessageIndex, setHiddenMessageIndex] = useState<number | null>(null);
+  const lastPreviewIndex = useRef<number | null>(null);
+  function showPreview(index: number | null) {
+    if (lastPreviewIndex.current === index) return;
+    lastPreviewIndex.current = index;
+    setHiddenMessageIndex(index);
+  }
   function updatePreview() {
     const viewport = parentRef.current;
     const firstRow = rows[0];
     const lastRow = rows[rows.length - 1];
     if (!viewport || !firstRow || !lastRow) {
-      setHiddenMessageIndex(null);
+      showPreview(null);
       return;
     }
 
@@ -110,36 +119,36 @@ export function MessageList({ sessionId, working, agentName }: { sessionId: stri
       const index = userMessageIndices[position];
       if (index > lastRow.index) continue;
       if (index < firstRow.index) {
-        setHiddenMessageIndex(index);
+        showPreview(index);
         return;
       }
 
       const rect = innerRef.current?.querySelector(`[data-index="${index}"]`)?.getBoundingClientRect();
       if (!rect || rect.top > viewportTop) continue;
-      setHiddenMessageIndex(rect.bottom <= viewportTop ? index : null);
+      showPreview(rect.bottom <= viewportTop ? index : null);
       return;
     }
-    setHiddenMessageIndex(null);
+    showPreview(null);
   }
   useLayoutEffect(updatePreview);
   const pinnedMessage = hiddenMessageIndex === null ? null : items?.[hiddenMessageIndex];
 
   return (
-    <>
+    <MessageScroller>
       {pinnedMessage?.kind === 'user' && hiddenMessageIndex !== null && (
-        <div className={`${COLUMN} shrink-0 py-1.5`}>
+        <div className={`${COLUMN} pointer-events-none absolute inset-x-0 top-0 z-10 py-1.5`}>
           <Button
             variant="outline"
             size="sm"
-            className="w-full justify-start"
+            className="pointer-events-auto w-full justify-start"
             title="Jump to user message"
             onClick={() => {
-              stick.current = false;
               const el = parentRef.current;
               if (el) {
-                lastScrollTop.current = el.scrollTop;
+                updateScroll(el);
                 el.focus({ preventScroll: true });
               }
+              stick.current = false;
               v.scrollToIndex(hiddenMessageIndex, { align: 'start' });
             }}
           >
@@ -151,20 +160,11 @@ export function MessageList({ sessionId, working, agentName }: { sessionId: stri
           </Button>
         </div>
       )}
-      <div
+      <MessageScrollerViewport
         ref={parentRef}
-        role="region"
-        aria-label="Conversation"
-        tabIndex={-1}
-        className="min-h-0 flex-1 overflow-y-auto [scrollbar-gutter:stable_both-edges]"
         onScroll={(e) => {
           updatePreview();
-          const el = e.currentTarget;
-          if (previewScrollTop.current !== null) return;
-          const scrollingDown = el.scrollTop > lastScrollTop.current;
-          lastScrollTop.current = el.scrollTop;
-          stick.current = (stick.current || scrollingDown)
-            && el.scrollHeight - el.scrollTop - el.clientHeight < 80;
+          if (previewScrollTop.current === null) updateScroll(e.currentTarget);
         }}
       >
         <div ref={innerRef} style={{ height: v.getTotalSize(), position: 'relative' }}>
@@ -179,15 +179,25 @@ export function MessageList({ sessionId, working, agentName }: { sessionId: stri
                 {row.index < count ? (
                   <Row sessionId={sessionId} index={row.index} onSelect={selectImage} openFile={openFile} />
                 ) : (
-                  <StreamRow sessionId={sessionId} show={hasStream || working} working={working} agentName={agentName} openFile={openFile} />
+                  <Message>
+                    <MessageContent>
+                      <StreamRow sessionId={sessionId} show={hasStream || working} working={working} agentName={agentName} openFile={openFile} />
+                    </MessageContent>
+                  </Message>
                 )}
               </div>
             </div>
           ))}
         </div>
         <ImagePreview image={selection} onClose={closeImage} />
-      </div>
-    </>
+      </MessageScrollerViewport>
+      {awayFromLatest && (
+        <MessageScrollerButton onClick={() => {
+          followLatest();
+          v.scrollToIndex(total - 1, { align: 'end' });
+        }} />
+      )}
+    </MessageScroller>
   );
 }
 
@@ -205,7 +215,11 @@ const Row = memo(function Row({ sessionId, index, onSelect, openFile }: {
   return (
     <>
       {startsReply ? <div className="pt-2" /> : null}
-      <ItemView item={item} sessionId={sessionId} onSelect={onSelect} openFile={openFile} />
+      <Message align={item.kind === 'user' ? 'end' : 'start'}>
+        <MessageContent>
+          <ItemView item={item} sessionId={sessionId} onSelect={onSelect} openFile={openFile} />
+        </MessageContent>
+      </Message>
     </>
   );
 });
@@ -242,7 +256,7 @@ function ItemView({ item, sessionId, onSelect, openFile }: {
   switch (item.kind) {
     case 'user':
       return (
-        <div className="ml-auto flex max-w-[80%] flex-col items-end gap-2 pt-6">
+        <Bubble align="end" className="items-end gap-2 pt-6">
           {item.images.length > 0 && (
             <div className="flex flex-wrap justify-end gap-2">
               {item.images.map((image, index) => (
@@ -256,7 +270,7 @@ function ItemView({ item, sessionId, onSelect, openFile }: {
               ))}
             </div>
           )}
-          <div className="rounded-xl bg-muted px-3 py-2 text-content whitespace-pre-wrap break-words">
+          <BubbleContent className="text-content whitespace-pre-wrap">
             {item.source === 'hc_send' ? (
               <div className="mb-1 flex items-center gap-1 text-xs text-muted-foreground">
                 <Terminal className="size-3" /> via hc send
@@ -265,18 +279,17 @@ function ItemView({ item, sessionId, onSelect, openFile }: {
             {fileParts(item.text).map(({ text, path }, i) => path
               ? <FileLink sessionId={sessionId} key={i} {...fileReference(path)} open={openFile} allowExternal>{text}</FileLink>
               : text)}
-          </div>
-        </div>
+          </BubbleContent>
+        </Bubble>
       );
     case 'assistant':
       return (
         <div className="flex flex-col gap-4 pt-4">
           {item.blocks.map((b, i) =>
             b.kind === 'thinking' ? (
-              <details key={i} className="text-xs text-muted-foreground">
-                <summary className="cursor-pointer select-none">Thinking</summary>
-                <div className="mt-1 whitespace-pre-wrap border-l border-border pl-3">{b.text}</div>
-              </details>
+              <Reasoning key={i} title="Thinking">
+                <p className="whitespace-pre-wrap text-xs text-muted-foreground">{b.text}</p>
+              </Reasoning>
             ) : (
               <Markdown sessionId={sessionId} key={i} text={b.text} openFile={openFile} />
             ),
@@ -307,14 +320,9 @@ function ItemView({ item, sessionId, onSelect, openFile }: {
       const thinking = item.activity === 'thinking';
       return (
         <div className="pt-4">
-          <details open={thinking ? undefined : true} className="text-sm">
-            <summary className="cursor-pointer select-none text-xs font-medium text-muted-foreground focus-visible:outline-ring">
-              {thinking ? 'Thinking' : 'Proposed plan'}
-            </summary>
-            <div className="mt-2 break-words border-l border-border pl-3">
-              <Markdown sessionId={sessionId} text={text} openFile={openFile} />
-            </div>
-          </details>
+          <Reasoning title={thinking ? 'Thinking' : 'Proposed plan'}>
+            <Markdown sessionId={sessionId} text={text} openFile={openFile} />
+          </Reasoning>
         </div>
       );
     }

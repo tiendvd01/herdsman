@@ -65,13 +65,17 @@ export function RightPanel() {
       <Tabs value={tab} onValueChange={(value) => useUiStore.getState().setRightTab(value as RightTab)}
         activationMode="manual" className="flex min-h-0 flex-1 flex-col">
         <div className="flex h-11 shrink-0 items-center justify-between gap-2 border-b border-border px-3">
-          <TabsList aria-label="Side panel content" className="h-auto gap-1">
+          <TabsList aria-label="Side panel content" className="h-auto gap-1 bg-transparent p-0">
             {TABS.map(({ id, label, Icon }) => (
               <Tooltip key={id} content={label}>
                 <TabsTrigger
                   value={id}
                   aria-label={label}
-                  className="size-8 shrink-0 justify-center border-0 p-0 hover:bg-accent aria-selected:bg-muted aria-selected:hover:bg-accent"
+                  className={cn(
+                    'size-8 shrink-0 justify-center border-0 p-0 transition-colors motion-reduce:transition-none',
+                    'hover:bg-accent active:bg-accent aria-selected:bg-secondary aria-selected:text-secondary-foreground',
+                    'aria-selected:hover:bg-accent aria-selected:hover:text-accent-foreground',
+                  )}
                 >
                   <Icon aria-hidden="true" />
                 </TabsTrigger>

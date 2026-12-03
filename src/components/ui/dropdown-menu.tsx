@@ -5,6 +5,7 @@ import { cn } from '@/lib/utils';
 export const DropdownMenu = M.Root;
 export const DropdownMenuTrigger = M.Trigger;
 export const DropdownMenuGroup = M.Group;
+export const DropdownMenuRadioGroup = M.RadioGroup;
 
 export function DropdownMenuContent({ className, sideOffset = 4, align = 'start', ...props }: React.ComponentProps<typeof M.Content>) {
   return (
@@ -28,6 +29,15 @@ export function DropdownMenuItem({ className, destructive, ...props }: React.Com
         destructive && 'text-destructive',
         className,
       )}
+      {...props}
+    />
+  );
+}
+
+export function DropdownMenuRadioItem({ className, ...props }: React.ComponentProps<typeof M.RadioItem>) {
+  return (
+    <M.RadioItem
+      className={cn('flex min-h-8 cursor-pointer select-none items-center gap-2 rounded-md px-2 py-1.5 text-xs data-[highlighted]:bg-accent data-[highlighted]:text-accent-foreground data-[disabled]:opacity-50 [&_svg]:size-4', className)}
       {...props}
     />
   );

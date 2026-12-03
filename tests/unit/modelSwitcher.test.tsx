@@ -79,7 +79,7 @@ describe('ModelSwitcher', () => {
   it('lists models with descriptions and checks the current one', async () => {
     renderPicker();
     await openMenu('Opus 5.5');
-    const items = await screen.findAllByRole('menuitem');
+    const items = await screen.findAllByRole('menuitemradio');
     expect(items.map((i) => i.textContent)).toEqual(['Opus 5.5Most capable', 'Sonnet 5.5Everyday tasks']);
     expect(items[0].querySelector('svg')?.getAttribute('class') ?? '').not.toContain('invisible');
     expect(items[1].querySelector('svg')?.getAttribute('class') ?? '').toContain('invisible');
@@ -88,14 +88,14 @@ describe('ModelSwitcher', () => {
   it('switches to the picked model', async () => {
     renderPicker();
     await openMenu('Opus 5.5');
-    fireEvent.click(await screen.findByRole('menuitem', { name: /Sonnet 5.5/ }));
+    fireEvent.click(await screen.findByRole('menuitemradio', { name: /Sonnet 5.5/ }));
     await waitFor(() => expect(api.sessionSetModel).toHaveBeenCalledWith('s1', 'claude-sonnet-5-5'));
   });
 
   it('picking the current model does nothing', async () => {
     renderPicker();
     await openMenu('Opus 5.5');
-    fireEvent.click(await screen.findByRole('menuitem', { name: /Opus 5.5/ }));
+    fireEvent.click(await screen.findByRole('menuitemradio', { name: /Opus 5.5/ }));
     await waitFor(() => expect(screen.queryByRole('menu')).toBeNull());
     expect(api.sessionSetModel).not.toHaveBeenCalled();
   });
@@ -111,7 +111,7 @@ describe('ModelSwitcher', () => {
   it('lists a current model the engine does not name', async () => {
     renderPicker('claude-opus-4-1');
     await openMenu('Opus 4.1');
-    const items = await screen.findAllByRole('menuitem');
+    const items = await screen.findAllByRole('menuitemradio');
     expect(items).toHaveLength(3);
     expect(items[0].textContent).toContain('Opus 4.1');
   });

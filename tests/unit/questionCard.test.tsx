@@ -17,11 +17,17 @@ it('collects one choice, multiple choices and free text before sending, and pres
     { id: 'note', question: 'Enter a note', options: [], multiSelect: false, isSecret: true },
   ]} />);
 
-  const submit = screen.getByRole<HTMLButtonElement>('button', { name: 'Send answers' });
-  expect(submit.disabled).toBe(true);
+  expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Next' }).disabled).toBe(true);
   fireEvent.click(screen.getByRole('radio', { name: 'Small One file' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Next' }));
   fireEvent.click(screen.getByRole('checkbox', { name: 'Docs' }));
   fireEvent.click(screen.getByRole('checkbox', { name: 'Tests' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Back' }));
+  expect(screen.getByRole<HTMLInputElement>('radio', { name: 'Small One file' }).checked).toBe(true);
+  fireEvent.click(screen.getByRole('button', { name: 'Next' }));
+  expect(screen.getByRole<HTMLInputElement>('checkbox', { name: 'Docs' }).checked).toBe(true);
+  fireEvent.click(screen.getByRole('button', { name: 'Next' }));
+  const submit = screen.getByRole<HTMLButtonElement>('button', { name: 'Send answers' });
   const note = screen.getByLabelText<HTMLInputElement>('Your answer');
   expect(note.type).toBe('password');
   fireEvent.change(note, { target: { value: 'a note' } });
@@ -33,4 +39,16 @@ it('collects one choice, multiple choices and free text before sending, and pres
   expect(send).toHaveBeenLastCalledWith('session', 'question', 'allow', {
     answers: { scope: ['Small'], files: ['Docs', 'Tests'], note: ['a note'] },
   });
+});
+
+it('skips the request without sending a partial answer', () => {
+  const send = vi.mocked(api.sessionPermission);
+  send.mockReset().mockResolvedValue(undefined);
+  render(<QuestionCard sessionId="session" requestId="skip-request" agentName="Agent" questions={[
+    { id: 'first', question: 'Enter a note', options: [], multiSelect: false, isSecret: false },
+    { id: 'second', question: 'Enter another note', options: [], multiSelect: false, isSecret: false },
+  ]} />);
+  fireEvent.change(screen.getByLabelText('Your answer'), { target: { value: 'partial draft' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Skip' }));
+  expect(send).toHaveBeenCalledExactlyOnceWith('session', 'skip-request', 'deny', undefined);
 });

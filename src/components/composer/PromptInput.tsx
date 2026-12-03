@@ -1,0 +1,23 @@
+// Prompt Input and Input Group composition adapted from shadcn/ui AI Elements (MIT).
+import { forwardRef, type ComponentPropsWithoutRef } from 'react';
+import { cn } from '@/lib/utils';
+
+export function PromptInput({ children, ...props }: ComponentPropsWithoutRef<'form'>) {
+  return (
+    <form data-slot="prompt-input" className="flex min-h-0 flex-col" {...props}>
+      <div data-slot="input-group" className="relative flex min-h-0 flex-col gap-1 rounded-xl border border-input bg-surface p-2 focus-within:ring-2 focus-within:ring-ring">
+        {children}
+      </div>
+    </form>
+  );
+}
+
+export const PromptInputTextarea = forwardRef<HTMLTextAreaElement, ComponentPropsWithoutRef<'textarea'>>(
+  function PromptInputTextarea({ className, ...props }, ref) {
+    return <textarea data-slot="input-group-control" ref={ref} className={cn('min-w-0', className)} {...props} />;
+  },
+);
+
+export function PromptInputFooter(props: ComponentPropsWithoutRef<'div'>) {
+  return <div data-slot="input-group-addon" data-align="block-end" className="@container/composer flex min-w-0 items-center gap-1" {...props} />;
+}

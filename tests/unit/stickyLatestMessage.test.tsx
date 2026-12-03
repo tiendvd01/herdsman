@@ -81,6 +81,9 @@ it.each(['Codex', 'Claude'])('previews only the user message above the %s viewpo
   await waitFor(() => expect(screen.queryByRole('button', { name: jumpLabel })).toBeNull());
   expect(screen.getByText('Review this change')).toBeTruthy();
   expect(document.activeElement).toBe(viewport);
+  fireEvent.click(screen.getByRole('button', { name: 'Jump to latest' }));
+  expect(viewport.scrollTop).toBeGreaterThan(240);
+  expect(screen.queryByRole('button', { name: 'Jump to latest' })).toBeNull();
 });
 
 it('follows the turn at the top of the viewport and handles image-only prompts', () => {

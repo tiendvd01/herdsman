@@ -63,13 +63,13 @@ export function SessionView({ session, ws }: { session: Session; ws: Workspace }
   const working = !historyOnly && !view?.closed && !view?.error && (status === 'working' || status === 'blocked');
 
   return (
-    <div className="flex min-h-0 flex-1 flex-col">
+    <div data-slot="chat" className="flex min-h-0 flex-1 flex-col">
       {!view?.loaded && !view?.error ? (
         <div className="flex flex-1 items-center justify-center text-xs text-muted-foreground">{historyOnly ? 'Loading conversation…' : 'Connecting to agent…'}</div>
       ) : isEmpty && !working ? (
         <EmptySession />
       ) : (
-        <MessageList sessionId={session.id} working={working} agentName={agentName} />
+        <MessageList key={session.id} sessionId={session.id} working={working} agentName={agentName} />
       )}
       {!historyOnly && (view?.error || needsResume) ? (
         <div className={`${COLUMN} pb-2`}>
@@ -86,7 +86,7 @@ export function SessionView({ session, ws }: { session: Session; ws: Workspace }
       ) : null}
       {view?.pending.map((p) => p.tool === 'UserQuestion'
         ? <QuestionCard key={`${session.id}:${p.id}`} sessionId={session.id} requestId={p.id} questions={p.input.questions as UserQuestion[]} agentName={agentName} />
-        : <PermissionCard key={p.id} sessionId={session.id} req={p} agentName={agentName} />)}
+        : <PermissionCard key={`${session.id}:${p.id}`} sessionId={session.id} req={p} agentName={agentName} />)}
       {!historyOnly && <Composer
         session={session}
         status={status}

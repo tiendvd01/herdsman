@@ -9,7 +9,6 @@ import { AlertCircle, ChevronRight, Folder, Search, X } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Spinner } from '@/components/ui/spinner';
-import { TruncatedText } from '@/components/ui/truncated-text';
 import { api, errMsg, type ProjectFileEntry } from '@/lib/api';
 import { HomeDirectory } from '@/lib/homePath';
 import { qk } from '@/lib/queries';
@@ -229,11 +228,11 @@ export function FileTree({ project, workspaceId }: { project: Project; workspace
                     focusIndex === index && 'group-focus-visible/tree:border-ring')}>
                   {row.directory ? <ChevronRight className={cn('shrink-0 text-muted-foreground', open && 'rotate-90')} /> : !searching && <span className="size-4 shrink-0" />}
                   <img src={materialFileIcon(row.name, row.directory)} alt="" data-icon="inline-start" className="size-4 shrink-0" />
-                  <TruncatedText className={cn('min-w-0 truncate text-left', directoryPath ? 'max-w-[55%]' : 'flex-1', ignored && 'text-git-ignored-fg', change?.className)}>{row.name}</TruncatedText>
-                  {directoryPath && <TruncatedText className="min-w-0 flex-1 truncate text-left text-muted-foreground">{directoryPath}</TruncatedText>}
+                  <span className={cn('min-w-0 truncate text-left', directoryPath ? 'max-w-[55%]' : 'flex-1', ignored && 'text-git-ignored-fg', change?.className)}>{row.name}</span>
+                  {directoryPath && <span className="min-w-0 flex-1 truncate text-left text-muted-foreground">{directoryPath}</span>}
                   {change ? <span aria-hidden="true" className={cn(gitStatusMarker, change.className)}>{change.marker}</span> : null}
                   {query?.isPending ? <Spinner label="Loading folder" className="text-muted-foreground" /> : null}
-                  {query?.error ? <span role="img" aria-label={errMsg(query.error)} title={errMsg(query.error)} className="text-destructive">!</span> : null}
+                  {query?.error ? <span role="img" aria-label={errMsg(query.error)} className="text-destructive">!</span> : null}
                 </Button>
               );
             })}

@@ -78,6 +78,13 @@ beforeEach(() => {
   vi.mocked(api.sessionListCommands).mockReset().mockResolvedValue({ commands: [] });
 });
 
+it('shows context usage above the message field', () => {
+  renderComposer();
+  const context = screen.getByRole('status', { name: /^Context used/ });
+  expect(context.closest('form')).toBe(box().closest('form'));
+  expect(context.compareDocumentPosition(box()) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+});
+
 it.each(['working', 'blocked'] as const)('replaces Send with Stop when %s and keeps the draft', async (status) => {
   const view = renderComposer();
   fireEvent.change(box(), { target: { value: 'Next message' } });
@@ -110,6 +117,11 @@ it('queues a follow-up without interrupting and exposes remove and resume action
     { type: 'prompt_queue', seq: 1, ts: 1, entries, reason: 'Stopped by you.' },
   ]));
   view.setStatus('idle');
+  const summary = screen.getByText('1 queued · Paused').closest('summary')!;
+  const disclosure = summary.closest('details')!;
+  expect(disclosure.open).toBe(false);
+  fireEvent.click(summary);
+  expect(disclosure.open).toBe(true);
   expect(screen.getByText('Follow up')).toBeTruthy();
   await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Remove queued message 1' })); });
   await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Resume queue' })); });
@@ -306,6 +318,24 @@ it('opens a draft image and closes it without changing the draft', async () => {
     expect(box().value).toBe('Look at this');
     fireEvent.click(screen.getByRole('button', { name: 'Remove example.png' }));
     expect(screen.queryByRole('button', { name: 'View example.png' })).toBeNull();
+  } finally {
+    if (original) Object.defineProperty(URL, 'createObjectURL', original);
+    else Reflect.deleteProperty(URL, 'createObjectURL');
+  }
+});
+
+it('submits a prompt with its image exactly once', async () => {
+  const { container } = renderComposer();
+  const original = Object.getOwnPropertyDescriptor(URL, 'createObjectURL');
+  Object.defineProperty(URL, 'createObjectURL', { configurable: true, value: () => 'blob:send-image' });
+  try {
+    fireEvent.change(box(), { target: { value: 'Look at this' } });
+    const file = new File(['image'], 'example.png', { type: 'image/png' });
+    fireEvent.change(container.querySelector('input[type="file"]')!, { target: { files: [file] } });
+    await screen.findByText('example.png');
+    fireEvent.click(screen.getByRole('button', { name: 'Send' }));
+    await waitFor(() => expect(api.sessionPrompt).toHaveBeenCalledTimes(1));
+    expect(api.sessionPrompt).toHaveBeenCalledWith('s1', 'Look at this', [{ media_type: 'image/png', data_b64: 'aW1hZ2U=' }]);
   } finally {
     if (original) Object.defineProperty(URL, 'createObjectURL', original);
     else Reflect.deleteProperty(URL, 'createObjectURL');

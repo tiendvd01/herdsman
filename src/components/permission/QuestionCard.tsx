@@ -1,4 +1,5 @@
-import { useId, useState } from 'react';
+// Questionnaire composition adapted from shadcn/ui (MIT) for React 18.
+import { useId, useLayoutEffect, useRef, useState } from 'react';
 import { MessageCircleQuestion } from 'lucide-react';
 import { COLUMN } from '@/components/conversation/MessageList';
 import { Button } from '@/components/ui/button';
@@ -25,6 +26,26 @@ export function QuestionCard({ sessionId, requestId, questions, agentName }: {
   const formId = useId();
   const [drafts, setDrafts] = useState<Map<string, Draft>>(() => new Map());
   const [busy, setBusy] = useState(false);
+  const submitting = useRef(false);
+  const [step, setStep] = useState(0);
+  const index = Math.min(step, Math.max(0, questions.length - 1));
+  const current = questions[index];
+  const last = index === questions.length - 1;
+  const { selected = [], text = '' } = (current && drafts.get(current.id)) ?? {};
+  const { id, question, options, multiSelect, isSecret } = current ?? {
+    id: '', question: '', options: [], multiSelect: false, isSecret: false,
+  };
+  const legendRef = useRef<HTMLLegendElement>(null);
+  const moveFocus = useRef(false);
+  useLayoutEffect(() => {
+    if (moveFocus.current) legendRef.current?.focus();
+    moveFocus.current = false;
+  }, [index]);
+
+  function goTo(next: number) {
+    moveFocus.current = true;
+    setStep(next);
+  }
 
   function setDraft(id: string, draft: Draft) {
     setDrafts((previous) => new Map(previous).set(id, draft));
@@ -38,12 +59,14 @@ export function QuestionCard({ sessionId, requestId, questions, agentName }: {
   const complete = questions.length > 0 && Object.values(answers).every((values) => values.length > 0);
 
   async function respond(decision: 'allow' | 'deny') {
-    if (busy || (decision === 'allow' && !complete)) return;
+    if (submitting.current || (decision === 'allow' && !complete)) return;
+    submitting.current = true;
     setBusy(true);
     try {
       await api.sessionPermission(sessionId, requestId, decision, decision === 'allow' ? { answers } : undefined);
     } catch (error) {
       toast(errMsg(error), 'error');
+      submitting.current = false;
       setBusy(false);
     }
   }
@@ -51,53 +74,68 @@ export function QuestionCard({ sessionId, requestId, questions, agentName }: {
   return (
     <div className={`${COLUMN} min-h-0 shrink overflow-y-auto pb-3`}>
       <form
+        data-slot="questionnaire"
         aria-labelledby={formId}
         className="flex flex-col gap-4 rounded-xl border border-border bg-surface p-4"
-        onSubmit={(event) => { event.preventDefault(); void respond('allow'); }}
+        onSubmit={(event) => {
+          event.preventDefault();
+          if (!current || busy) return;
+          if (last) void respond('allow');
+          else if (answers[current.id]?.length) goTo(index + 1);
+        }}
       >
         <h2 id={formId} className="flex items-center gap-2 text-sm font-medium">
           <MessageCircleQuestion aria-hidden="true" className="size-4 shrink-0 text-primary" />
           {agentName} is asking for your input
         </h2>
-        {questions.map(({ id, question, options, multiSelect, isSecret }, index) => {
-          const { selected = [], text = '' } = drafts.get(id) ?? {};
-          return (
-            <fieldset key={id} disabled={busy} className="flex min-w-0 flex-col gap-2">
-              <legend className="mb-2 break-words text-sm font-medium">{question}</legend>
-              {options.map(({ label, description }, optionIndex) => (
-                <label key={optionIndex} className="flex cursor-pointer items-start gap-2 rounded-md border border-border px-3 py-2 has-[:checked]:bg-accent">
-                  <input
-                    type={multiSelect ? 'checkbox' : 'radio'}
-                    name={`${formId}-${index}`}
-                    checked={selected.includes(label)}
-                    className="mt-1 shrink-0 accent-primary focus-visible:ring-2 focus-visible:ring-ring"
-                    onChange={(event) => {
-                      const next = multiSelect
-                        ? event.target.checked ? [...selected, label] : selected.filter((value) => value !== label)
-                        : [label];
-                      setDraft(id, { selected: next, text: '' });
-                    }}
-                  />
-                  <span className="min-w-0 break-words text-sm">
-                    {label}
-                    {description && <span className="block text-xs text-muted-foreground">{description}</span>}
-                  </span>
-                </label>
-              ))}
-              <label className="flex flex-col gap-1 text-sm">
-                {options.length ? 'Custom answer' : 'Your answer'}
-                <Input
-                  type={isSecret ? 'password' : 'text'}
-                  autoComplete="off"
-                  value={text}
-                  onChange={(event) => setDraft(id, { selected: [], text: event.target.value })}
+        {current && (
+          <p data-slot="questionnaire-progress" className="text-xs text-muted-foreground">
+            Question {index + 1} of {questions.length}
+          </p>
+        )}
+        {current && (
+          <fieldset key={id} data-slot="questionnaire-item" disabled={busy} className="flex min-w-0 flex-col gap-2">
+            <legend ref={legendRef} tabIndex={-1} className="mb-2 break-words text-sm font-medium">{question}</legend>
+            {options.map(({ label, description }, optionIndex) => (
+              <label key={optionIndex} className="flex cursor-pointer items-start gap-2 rounded-md border border-border px-3 py-2 has-[:checked]:bg-accent">
+                <input
+                  type={multiSelect ? 'checkbox' : 'radio'}
+                  name={`${formId}-${index}`}
+                  checked={selected.includes(label)}
+                  className="mt-1 shrink-0 accent-primary focus-visible:ring-2 focus-visible:ring-ring"
+                  onChange={(event) => {
+                    const next = multiSelect
+                      ? event.target.checked ? [...selected, label] : selected.filter((value) => value !== label)
+                      : [label];
+                    setDraft(id, { selected: next, text: '' });
+                  }}
                 />
+                <span className="min-w-0 break-words text-sm">
+                  {label}{' '}
+                  {description && <span className="block text-xs text-muted-foreground">{description}</span>}
+                </span>
               </label>
-            </fieldset>
-          );
-        })}
-        <div className="flex flex-wrap gap-2">
-          <Button type="submit" disabled={!complete || busy}>Send answers</Button>
+            ))}
+            <label className="flex flex-col gap-1 text-sm">
+              {options.length ? 'Custom answer' : 'Your answer'}
+              <Input
+                type={isSecret ? 'password' : 'text'}
+                autoComplete="off"
+                value={text}
+                onChange={(event) => setDraft(id, { selected: [], text: event.target.value })}
+              />
+            </label>
+          </fieldset>
+        )}
+        <div data-slot="questionnaire-actions" className="flex flex-wrap gap-2">
+          {index > 0 && (
+            <Button type="button" variant="outline" disabled={busy} onClick={() => goTo(index - 1)}>Back</Button>
+          )}
+          {last ? (
+            <Button type="submit" disabled={!complete || busy}>Send answers</Button>
+          ) : current ? (
+            <Button type="submit" disabled={!answers[current.id]?.length || busy}>Next</Button>
+          ) : null}
           <Button type="button" variant="ghost" disabled={busy} onClick={() => respond('deny')}>Skip</Button>
         </div>
       </form>

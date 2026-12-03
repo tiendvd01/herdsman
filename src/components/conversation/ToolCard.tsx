@@ -1,3 +1,4 @@
+import { Trace, TraceIcon, TraceLine, TraceTitle } from '@/components/ui/trace';
 import { FileLink, ToolOutputLinks, type OpenFile } from './fileLinks';
 import { usePathLabel } from '@/lib/homePath';
 import { TruncatedText } from '@/components/ui/truncated-text';
@@ -76,7 +77,7 @@ export function ToolCard({ item, disconnected = false, action, openFile, session
 }) {
   const pathLabel = usePathLabel();
   const diff = useMemo(() => toolDiff(item.tool, item.input), [item.tool, item.input]);
-  const [open, setOpen] = useState(!!diff && item.tool !== 'Turn diff');
+  const [expanded, setExpanded] = useState<boolean | null>(null);
   const Icon = ICON[item.tool] ?? Wrench;
   const shell = item.shell;
   const shellStatus = disconnected && shell?.status === 'running' ? 'unknown' : shell?.status;
@@ -91,6 +92,7 @@ export function ToolCard({ item, disconnected = false, action, openFile, session
     : item.result ? (item.result.status ?? (item.result.is_error ? 'Failed' : 'Succeeded'))
     : disconnected ? 'Status unknown' : 'Pending';
   const pending = shell ? shellStatus === 'running' && !permission : !item.result && !disconnected;
+  const open = expanded ?? (pending && !!diff && item.tool !== 'Turn diff');
   const error = shellStatus ? shellStatus === 'failed' : item.result?.is_error;
   const finalOutput = shell && !shell.background && shellStatus !== 'running'
     ? (item.result?.content || (item.previewOutput ? shell.output : undefined)) : undefined;
@@ -118,15 +120,15 @@ export function ToolCard({ item, disconnected = false, action, openFile, session
     : text;
   const toolLabel = (
     <>
-      <Icon className="size-4 shrink-0 text-muted-foreground" />
-      <span className="shrink-0 text-xs font-medium">
+      <TraceIcon><Icon /></TraceIcon>
+      <TraceTitle className="shrink-0 text-xs font-medium">
         {item.tool}
         {agentName ? ` · ${agentName}` : ''}
-      </span>
+      </TraceTitle>
     </>
   );
   return (
-    <div className={cn('overflow-hidden rounded-lg border bg-surface', error ? 'border-destructive/40' : 'border-border')}>
+    <Trace className={cn('gap-0 overflow-hidden rounded-lg border bg-surface', error ? 'border-destructive/40' : 'border-border')}>
       <div className="flex items-center">
         {openPath ? (
           <div className="flex min-w-0 flex-1 items-center gap-2 pl-3">
@@ -139,30 +141,30 @@ export function ToolCard({ item, disconnected = false, action, openFile, session
         <button
           type="button"
           className={cn('flex h-10 min-w-0 items-center gap-2 px-3 text-left', openPath ? 'shrink-0' : 'flex-1')}
-          onClick={() => setOpen(!open)}
+          onClick={() => setExpanded(!open)}
           aria-expanded={open}
           aria-label={openPath ? `${open ? 'Collapse' : 'Expand'} ${item.tool} details` : undefined}
         >
-          {openPath ? null : (
-            <>
-              {toolLabel}
-              {item.tool === 'Bash' ? (
-                <span className="min-w-0 flex-1 truncate font-mono text-xs text-muted-foreground">{summary}</span>
-              ) : (
-                <TruncatedText className={cn('min-w-0 flex-1 truncate text-xs text-muted-foreground', MONO.has(item.tool) && 'font-mono')}>{summary}</TruncatedText>
-              )}
-            </>
-          )}
-          {diff ? <DiffStat {...diffStats(diff.lines)} /> : null}
-          {item.steps ? <span className="shrink-0 font-mono text-xs text-muted-foreground">{item.steps} steps</span> : null}
-          <span
-            className={cn('size-1.5 shrink-0 rounded-full', pending ? 'bg-st-working hs-pulse' : error ? 'bg-st-error' : shell && label !== 'Succeeded' ? 'bg-muted-foreground' : 'bg-st-done')}
-            role={shell ? undefined : "img"}
-            aria-hidden={shell ? true : undefined}
-            aria-label={shell ? undefined : item.result?.status ?? (pending ? 'running' : error ? 'error' : disconnected && !item.result ? 'Status unknown' : 'done')}
-          />
-          {shell || item.result?.status ? <span className="shrink-0 text-xs text-muted-foreground">{label}</span> : null}
-          <ChevronDown className={cn('size-3.5 shrink-0 text-muted-foreground transition-transform duration-150', open && 'rotate-180')} />
+          <TraceLine className="w-full" status={error ? 'error' : pending ? 'running' : undefined}>
+            {openPath ? null : (
+              <>
+                {toolLabel}
+                {item.tool === 'Bash' ? (
+                  <span className="min-w-0 flex-1 truncate font-mono text-xs text-muted-foreground">{summary}</span>
+                ) : (
+                  <TruncatedText className={cn('min-w-0 flex-1 truncate text-xs text-muted-foreground', MONO.has(item.tool) && 'font-mono')}>{summary}</TruncatedText>
+                )}
+              </>
+            )}
+            {diff ? <DiffStat {...diffStats(diff.lines)} /> : null}
+            {item.steps ? <span className="shrink-0 font-mono text-xs text-muted-foreground">{item.steps} steps</span> : null}
+            <span
+              className={cn('size-1.5 shrink-0 rounded-full', pending ? 'bg-st-working hs-pulse' : error ? 'bg-st-error' : shell && label !== 'Succeeded' ? 'bg-muted-foreground' : 'bg-st-done')}
+              aria-hidden="true"
+            />
+            <span className="shrink-0 text-xs text-muted-foreground">{label}</span>
+            <ChevronDown className={cn('size-3.5 shrink-0 text-muted-foreground transition-transform duration-150', open && 'rotate-180')} />
+          </TraceLine>
         </button>
         {action}
       </div>
@@ -235,6 +237,6 @@ export function ToolCard({ item, disconnected = false, action, openFile, session
           ) : null}
         </div>
       ) : null}
-    </div>
+    </Trace>
   );
 }
