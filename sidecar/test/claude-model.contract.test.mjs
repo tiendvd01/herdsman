@@ -77,6 +77,25 @@ test('Claude uses the inherited model before submitting the first prompt', { tim
   assert.equal(s.events.find((event) => event.type === 'turn_end').model, 'claude-sonnet');
 });
 
+test('Claude confirms only matching queued submissions and reports missing evidence', { timeout: 3000 }, async (t) => {
+  const observations = [];
+  const s = fixture(t, undefined, (_model, turn) => turn === 1 ? [
+    { ...assistant('claude-default'), user_message_uuid: 'other' },
+    { ...assistant('claude-default'), user_message_uuid: 'matched' },
+    { ...result(), user_message_uuids: ['matched'] },
+  ] : [result()]);
+  const submit = (id) => s.engine.prompt(id, [], {
+    id,
+    accept: () => observations.push([id, 'accepted']),
+    unknown: () => observations.push([id, 'unknown']),
+  });
+  submit('matched');
+  await s.waitForTurns(1);
+  submit('unmatched');
+  await s.waitForTurns(2);
+  assert.deepEqual(observations, [['matched', 'accepted'], ['unmatched', 'unknown']]);
+});
+
 test('Claude validates model effort levels and applies or clears the override before the prompt', { timeout: 3000 }, async (t) => {
   let effort = null;
   const changes = [];

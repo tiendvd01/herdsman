@@ -163,13 +163,18 @@ pub async fn session_prompt(
             agent::command(&st, &id, prompt).await?;
         }
     }
+    record_prompt_activity(&st, &id)?;
+    Ok(tracked)
+}
+
+fn record_prompt_activity(st: &AppState, id: &str) -> AppResult<()> {
     let db = st.db.lock();
-    let s = store::session_get(&db, &id)?;
-    store::session_touch(&db, &id)?;
-    store::session_set_pinned(&db, &id, true)?;
+    let s = store::session_get(&db, id)?;
+    store::session_touch(&db, id)?;
+    store::session_set_pinned(&db, id, true)?;
     let ws = store::workspace_get(&db, &s.workspace_id)?;
     st.emit("workspace:changed", json!({"project_id": ws.project_id, "workspace_id": ws.id}));
-    Ok(tracked)
+    Ok(())
 }
 
 #[derive(Deserialize)]
@@ -177,11 +182,13 @@ pub async fn session_prompt(
 pub enum PromptQueueAction {
     Enqueue { message_id: String, text: String, images: Vec<ImageInput> },
     Cancel { message_id: String },
+    Retry { message_id: String },
     Resume,
 }
 
 #[tauri::command]
 pub async fn session_prompt_queue(st: St<'_>, id: String, action: PromptQueueAction) -> AppResult<()> {
+    let record_activity = matches!(&action, PromptQueueAction::Enqueue { .. } | PromptQueueAction::Retry { .. });
     let command = match action {
         PromptQueueAction::Enqueue { message_id, text, images } => {
             let session = store::session_get(&st.db.lock(), &id)?;
@@ -194,9 +201,14 @@ pub async fn session_prompt_queue(st: St<'_>, id: String, action: PromptQueueAct
             })
         }
         PromptQueueAction::Cancel { message_id } => json!({"cmd": "cancel_queued_prompt", "id": message_id}),
+        PromptQueueAction::Retry { message_id } => json!({"cmd": "retry_queued_prompt", "id": message_id}),
         PromptQueueAction::Resume => json!({"cmd": "resume_prompt_queue"}),
     };
-    agent::command(&st, &id, command).await.map(|_| ())
+    agent::command(&st, &id, command).await?;
+    if record_activity {
+        record_prompt_activity(&st, &id)?;
+    }
+    Ok(())
 }
 
 #[tauri::command]

@@ -3,6 +3,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
 import { test } from 'node:test';
+import { randomUUID } from 'node:crypto';
+import { setTimeout as delay } from 'node:timers/promises';
 import { Client, startSidecar, tmpDataDir } from './helpers.mjs';
 import { probeCodex, probeCodexUsage } from '../src/engines/codex.mjs';
 import { createCodexActivity } from '../src/engines/codex-activity.mjs';
@@ -131,6 +133,11 @@ readline.createInterface({ input: process.stdin }).on('line', (line) => {
       break;
     case 'turn/start': {
       const text = msg.params.input[0].text;
+      const stopBeforeReply = path.join(cwd, 'hold-turn-reply');
+      if (text === 'handoff recovery' && fs.existsSync(stopBeforeReply)) {
+        fs.writeFileSync(path.join(cwd, 'received-turn'), msg.params.clientUserMessageId);
+        break;
+      }
       if (text === 'reject effort') {
         send({ id: msg.id, error: { code: -32602, message: 'Reasoning level rejected' } });
         break;
@@ -646,6 +653,49 @@ test('Codex replaces an unused thread only when its metadata was not recovered',
     client?.close();
     await recovered.stop();
   }
+});
+
+test('an idle Codex prompt survives a process crash between turn/start and its reply', { timeout: 15000 }, async (t) => {
+  const dataDir = fs.realpathSync(tmpDataDir());
+  const binary = path.join(dataDir, 'codex-fixture');
+  fs.writeFileSync(binary, `#!/bin/sh\nexec "${process.execPath}" "${binary}.mjs" "$@"\n`, { mode: 0o700 });
+  fs.writeFileSync(binary + '.mjs', fixture);
+  const options = { dataDir, cwd: dataDir, codexBinary: binary, engine: 'codex', env: { ...process.env, CODEX_HOME: dataDir } };
+  const gate = path.join(dataDir, 'hold-turn-reply');
+  const received = path.join(dataDir, 'received-turn');
+  fs.writeFileSync(gate, '');
+  let sidecar = await startSidecar(options);
+  let client;
+  t.after(async () => {
+    client?.close();
+    await sidecar.stop();
+    fs.rmSync(dataDir, { recursive: true, force: true });
+  });
+  client = await Client.connect(sidecar.sock);
+  await client.hello();
+  await client.subscribe();
+  const id = randomUUID();
+  const prompt = { cmd: 'queue_prompt', id, text: 'handoff recovery' };
+  client.send(prompt);
+  await client.waitFor((event) => event.type === 'prompt_queue' && event.entries[0]?.state === 'dispatching');
+  for (let i = 0; i < 100 && !fs.existsSync(received); i++) await delay(20);
+  assert.equal(fs.readFileSync(received, 'utf8'), id);
+  client.close();
+  await sidecar.stop();
+  fs.unlinkSync(gate);
+
+  sidecar = await startSidecar(options);
+  client = await Client.connect(sidecar.sock);
+  await client.hello();
+  await client.subscribe();
+  const restored = await client.waitFor((event) => event.type === 'prompt_queue' && event.entries[0]?.state === 'uncertain');
+  assert.equal(restored.entries[0].id, id);
+  client.send({ ...prompt, req: 'duplicate' });
+  assert.equal((await client.waitFor((event) => event.req === 'duplicate')).type, 'ack');
+  assert.ok(!client.events.some((event) => event.type === 'user_message' && event.submission_id === id));
+  client.send({ cmd: 'retry_queued_prompt', id });
+  const next = await client.waitFor((event) => event.type === 'user_message' && event.text === prompt.text);
+  assert.notEqual(next.submission_id, id);
 });
 
 test('Codex applies the selected effort, resets to workspace defaults, and rejects before logging a draft', async (t) => {

@@ -1,5 +1,7 @@
 // Queue composition adapted from shadcn/ui AI Elements (MIT).
+import { useState } from 'react';
 import { ChevronDown, ListTodo, X } from 'lucide-react';
+import { ConfirmDialog } from '@/components/ui/alert-dialog';
 import { Button } from '@/components/ui/button';
 import { Trace, TraceIcon, TraceLine, TraceTitle } from '@/components/ui/trace';
 import { HistoryImage } from '@/components/conversation/MessageList';
@@ -15,20 +17,24 @@ export function PromptQueue({ queue, sessionId, blocked, updating, updateQueue, 
   updateQueue: (action: PromptQueueAction) => Promise<void>;
   onSelect: (image: ImageSelection) => void;
 }) {
+  const [retryId, setRetryId] = useState<string | null>(null);
+  const head = queue.entries[0];
+  const unconfirmed = head?.state === 'uncertain';
+
   return (
     <Trace role="region" aria-label="Message queue" className="rounded-lg border border-border bg-surface px-3 py-2">
       <details className="group/queue" data-slot="trace-collapsible">
         <summary className="w-fit cursor-pointer list-none rounded-md focus-visible:ring-2 focus-visible:ring-ring">
           <TraceLine>
             <TraceIcon><ListTodo /></TraceIcon>
-            <TraceTitle role="status">{queue.entries.length} queued{queue.reason ? ' · Paused' : ''}</TraceTitle>
+            <TraceTitle role="status">{queue.entries.length} queued{unconfirmed ? ' · Delivery unconfirmed' : queue.reason ? ' · Paused' : ''}</TraceTitle>
             <TraceIcon><ChevronDown className="group-open/queue:rotate-180" /></TraceIcon>
           </TraceLine>
         </summary>
         <div className="mt-2 flex flex-col gap-2">
-          {queue.reason && (
+          {queue.reason && !unconfirmed && (
             <Button size="sm" variant="outline" className="self-start"
-              disabled={blocked || queue.entries[0]?.state !== 'waiting'}
+              disabled={blocked || head?.state !== 'waiting'}
               onClick={() => void updateQueue({ kind: 'resume' })}>
               Resume queue
             </Button>
@@ -43,6 +49,11 @@ export function PromptQueue({ queue, sessionId, blocked, updating, updateQueue, 
                     <span className="text-xs text-muted-foreground">
                       {entry.state === 'dispatching' ? 'Sending…' : 'Delivery unconfirmed'}
                     </span>
+                  )}
+                  {index === 0 && unconfirmed && (
+                    <Button size="sm" disabled={blocked} onClick={() => setRetryId(entry.id)}>
+                      Retry
+                    </Button>
                   )}
                   <Button size="sm" variant="ghost" disabled={entry.state === 'dispatching' || updating}
                     aria-label={`Remove queued message ${index + 1}`}
@@ -63,6 +74,19 @@ export function PromptQueue({ queue, sessionId, blocked, updating, updateQueue, 
           </ol>
         </div>
       </details>
+      <ConfirmDialog
+        open={unconfirmed && retryId === head.id}
+        onOpenChange={(open) => { if (!open) setRetryId(null); }}
+        title="Retry this message?"
+        description="The agent may have received this message already. Retrying may repeat tool actions, including file changes or commands."
+        confirmLabel="Retry message"
+        busy={blocked}
+        onConfirm={() => {
+          if (retryId === null) return;
+          setRetryId(null);
+          void updateQueue({ kind: 'retry', message_id: retryId });
+        }}
+      />
     </Trace>
   );
 }

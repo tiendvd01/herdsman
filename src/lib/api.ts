@@ -25,7 +25,7 @@ import type {
 
 export type PromptQueueAction =
   | { kind: 'enqueue'; message_id: string; text: string; images: { media_type: string; data_b64: string }[] }
-  | { kind: 'cancel'; message_id: string }
+  | { kind: 'cancel' | 'retry'; message_id: string }
   | { kind: 'resume' };
 
 export type ProjectCodegraphAction = 'init' | 'refresh' | 'exclude';

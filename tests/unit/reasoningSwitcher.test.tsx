@@ -9,12 +9,12 @@ vi.mock('@/lib/api', () => ({
     sessionListModels: vi.fn(),
     sessionListCommands: vi.fn(async () => ({ commands: [] })),
     sessionSetReasoningEffort: vi.fn(async () => undefined),
-    sessionPrompt: vi.fn(async () => true),
+    sessionPromptQueue: vi.fn(async () => undefined),
   },
   errCode: (error: { code?: string }) => error.code,
   errMsg: (error: Error) => error.message,
 }));
-vi.mock('@/components/conversation/MessageList', () => ({ COLUMN: '' }));
+vi.mock('@/components/conversation/MessageList', () => ({ COLUMN: '', HistoryImage: () => null }));
 vi.mock('@/components/composer/ModeSwitcher', () => ({ ModeSwitcher: () => null }));
 vi.mock('@/components/composer/UsageIndicators', () => ({ UsageIndicators: () => null }));
 
@@ -98,7 +98,7 @@ it('preserves an effort during a catalog failure and clears it after confirmed i
   await waitFor(() => expect(api.sessionSetReasoningEffort).toHaveBeenCalledWith(session.id, null, 'limited-model', 'high'));
 });
 
-it('keeps a draft and attachment after pre-start rejection and clears them after acceptance', async () => {
+it('clears the draft after durable enqueue and shows a later reasoning rejection in the queue', async () => {
   renderComposer({ id: 'draft-session', reasoning_effort: 'high' });
   const editor = screen.getByLabelText('Message the agent') as HTMLTextAreaElement;
   const send = screen.getByRole('button', { name: 'Send' }) as HTMLButtonElement;
@@ -111,26 +111,17 @@ it('keeps a draft and attachment after pre-start rejection and clears them after
     fireEvent.paste(editor, { clipboardData: { files: [file] } });
     expect(await screen.findByRole('button', { name: 'Remove draft.png' })).toBeTruthy();
     fireEvent.click(send);
-    await waitFor(() => expect(api.sessionPrompt).toHaveBeenCalledTimes(1));
-    const [id, text, images, submissionId] = vi.mocked(api.sessionPrompt).mock.calls[0];
-    expect(images).toEqual([{ media_type: 'image/png', data_b64: 'AQI=' }]);
-    expect(send.disabled).toBe(true);
+    await waitFor(() => expect(editor.value).toBe(''));
+    const [id, action] = vi.mocked(api.sessionPromptQueue).mock.calls[0];
+    expect(action).toMatchObject({ kind: 'enqueue', text: 'Please review this', images: [{ media_type: 'image/png', data_b64: 'AQI=' }] });
+    if (action.kind !== 'enqueue') throw new Error('Expected enqueue');
     act(() => useSessionStore.getState().applyEvents(id, [{
-      type: 'prompt_submission', seq: 1, ts: 1, submission_id: submissionId!,
-      status: 'rejected', message: 'Codex rejected the turn.',
+      type: 'prompt_queue', seq: 1, ts: 1, reason: 'Codex rejected the turn.',
+      entries: [{ id: action.message_id, text: action.text, state: 'waiting', attachments: [{ attachment_id: 'image', media_type: 'image/png' }] }],
     }]));
-    expect(editor.value).toBe(text);
-    expect(screen.getByRole('button', { name: 'Remove draft.png' })).toBeTruthy();
-    await waitFor(() => expect(send.disabled).toBe(false));
-
-    fireEvent.click(send);
-    await waitFor(() => expect(api.sessionPrompt).toHaveBeenCalledTimes(2));
-    const retry = vi.mocked(api.sessionPrompt).mock.calls[1][3]!;
-    expect(retry).not.toBe(submissionId);
-    act(() => useSessionStore.getState().applyEvents(id, [{
-      type: 'user_message', seq: 2, ts: 2, submission_id: retry, source: 'app', text,
-    }]));
-    expect(editor.value).toBe('');
+    fireEvent.click(screen.getByText('1 queued · Paused').closest('summary')!);
+    expect(screen.getByText('Codex rejected the turn.')).toBeTruthy();
+    expect(screen.getByText('Please review this')).toBeTruthy();
     expect(screen.queryByRole('button', { name: 'Remove draft.png' })).toBeNull();
   } finally {
     URL.createObjectURL = createUrl;

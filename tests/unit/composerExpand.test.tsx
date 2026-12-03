@@ -70,7 +70,7 @@ const collapseBtn = () => screen.getByRole('button', { name: 'Collapse editor' }
 
 beforeEach(() => {
   useSessionStore.getState().release(session.id);
-  vi.mocked(api.sessionPromptQueue).mockClear();
+  vi.mocked(api.sessionPromptQueue).mockReset().mockResolvedValue(undefined);
   vi.mocked(api.sessionCreate).mockReset();
   useUiStore.getState().selectSession(session.workspace_id, session.id);
   vi.mocked(api.sessionPrompt).mockReset().mockResolvedValue(undefined as never);
@@ -127,6 +127,23 @@ it('queues a follow-up without interrupting and exposes remove and resume action
   await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Resume queue' })); });
   expect(api.sessionPromptQueue).toHaveBeenCalledWith('s1', { kind: 'cancel', message_id: 'follow-up' });
   expect(api.sessionPromptQueue).toHaveBeenCalledWith('s1', { kind: 'resume' });
+});
+
+it('requires confirmation before retrying a message with unconfirmed delivery', async () => {
+  renderComposer();
+  act(() => useSessionStore.getState().applyEvents('s1', [{
+    type: 'prompt_queue', seq: 1, ts: 1, reason: 'Session restarted.',
+    entries: [{ id: 'uncertain-id', text: 'Possibly sent', attachments: [], state: 'uncertain' }],
+  }]));
+  fireEvent.click(screen.getByText('1 queued · Delivery unconfirmed').closest('summary')!);
+  expect(screen.queryByRole('button', { name: 'Resume queue' })).toBeNull();
+  fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
+  expect(screen.getByRole('alertdialog').textContent).toMatch(/may repeat tool actions/);
+  fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+  expect(api.sessionPromptQueue).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
+  await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Retry message' })); });
+  expect(api.sessionPromptQueue).toHaveBeenCalledExactlyOnceWith('s1', { kind: 'retry', message_id: 'uncertain-id' });
 });
 
 it('allows another Stop request after the current request fails', async () => {
@@ -221,28 +238,33 @@ describe('Composer expand', () => {
     expect(box().value).toBe('$speckit-plan ');
     fireEvent.change(box(), { target: { value: '$speckit-plan include milestones' } });
     fireEvent.keyDown(box(), { key: 'Enter' });
-    await waitFor(() => expect(api.sessionPrompt).toHaveBeenNthCalledWith(1, 's1', '$speckit-plan include milestones', [], expect.any(String)));
+    await waitFor(() => expect(api.sessionPromptQueue).toHaveBeenNthCalledWith(1, 's1', {
+      kind: 'enqueue', message_id: expect.any(String), text: '$speckit-plan include milestones', images: [],
+    }));
     await waitFor(() => expect(box().value).toBe(''));
 
     fireEvent.change(box(), { target: { value: '$speckit-plan' } });
     expect(screen.getByRole('option', { name: /\$speckit-plan/ })).toBeTruthy();
     fireEvent.keyDown(box(), { key: 'Enter' });
-    await waitFor(() => expect(api.sessionPrompt).toHaveBeenNthCalledWith(2, 's1', '$speckit-plan', [], expect.any(String)));
+    await waitFor(() => expect(api.sessionPromptQueue).toHaveBeenNthCalledWith(2, 's1', {
+      kind: 'enqueue', message_id: expect.any(String), text: '$speckit-plan', images: [],
+    }));
   });
 
   it('sending collapses the editor; a failed send keeps it expanded', async () => {
     renderComposer();
     fireEvent.click(expandBtn());
     fireEvent.change(box(), { target: { value: 'hello' } });
-    vi.mocked(api.sessionPrompt).mockRejectedValueOnce('boom');
+    vi.mocked(api.sessionPromptQueue).mockRejectedValueOnce('boom');
     fireEvent.keyDown(box(), { key: 'Enter' });
-    await waitFor(() => expect(api.sessionPrompt).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(api.sessionPromptQueue).toHaveBeenCalledTimes(1));
     expect(collapseBtn()).toBeTruthy();
     expect(box().value).toBe('hello');
 
     fireEvent.keyDown(box(), { key: 'Enter' });
     await waitFor(() => expect(expandBtn()).toBeTruthy());
     expect(box().value).toBe('');
+    expect(vi.mocked(api.sessionPromptQueue).mock.calls[1][1]).toEqual(vi.mocked(api.sessionPromptQueue).mock.calls[0][1]);
   });
 
   it('is disabled when the composer is disabled', () => {
@@ -299,7 +321,9 @@ describe('/clear', () => {
 
     fireEvent.change(box(), { target: { value: '/clearance' } });
     fireEvent.keyDown(box(), { key: 'Enter' });
-    await waitFor(() => expect(api.sessionPrompt).toHaveBeenCalledWith('s1', '/clearance', []));
+    await waitFor(() => expect(api.sessionPromptQueue).toHaveBeenCalledWith('s1', {
+      kind: 'enqueue', message_id: expect.any(String), text: '/clearance', images: [],
+    }));
   });
 });
 
@@ -334,8 +358,11 @@ it('submits a prompt with its image exactly once', async () => {
     fireEvent.change(container.querySelector('input[type="file"]')!, { target: { files: [file] } });
     await screen.findByText('example.png');
     fireEvent.click(screen.getByRole('button', { name: 'Send' }));
-    await waitFor(() => expect(api.sessionPrompt).toHaveBeenCalledTimes(1));
-    expect(api.sessionPrompt).toHaveBeenCalledWith('s1', 'Look at this', [{ media_type: 'image/png', data_b64: 'aW1hZ2U=' }]);
+    await waitFor(() => expect(api.sessionPromptQueue).toHaveBeenCalledTimes(1));
+    expect(api.sessionPromptQueue).toHaveBeenCalledWith('s1', {
+      kind: 'enqueue', message_id: expect.any(String), text: 'Look at this',
+      images: [{ media_type: 'image/png', data_b64: 'aW1hZ2U=' }],
+    });
   } finally {
     if (original) Object.defineProperty(URL, 'createObjectURL', original);
     else Reflect.deleteProperty(URL, 'createObjectURL');

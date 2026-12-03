@@ -120,6 +120,7 @@ export function createClaudeEngine(ctx, runQuery = query) {
   let lastTurnModel = null;
   let fallbackChange;
   let queuedPromptId;
+  let pendingSubmission;
   let lastResultId;
   let initial = ctx.inheritedModel && model
     ? { requested: model, prompt: null, queued: [], rejected: false, hasOutput: false, retrying: false, overridden: false }
@@ -209,6 +210,9 @@ export function createClaudeEngine(ctx, runQuery = query) {
         ctx.onInitialModelSettled();
       }
       running = false;
+      const submission = pendingSubmission;
+      pendingSubmission = undefined;
+      submission?.unknown?.(false);
       queuedPromptId = undefined;
       q = null;
     });
@@ -255,6 +259,13 @@ export function createClaudeEngine(ctx, runQuery = query) {
       ctx.emit('turn_usage', { output_tokens: outputTokens }, { live: true });
     }
     for await (const msg of stream) {
+      if (pendingSubmission && !msg.parent_tool_use_id &&
+        (msg.user_message_uuid === pendingSubmission.id || msg.user_message_uuids?.includes(pendingSubmission.id)
+          || (msg.type === 'user' && msg.uuid === pendingSubmission.id))) {
+        const submission = pendingSubmission;
+        pendingSubmission = undefined;
+        submission.accept();
+      }
       switch (msg.type) {
         case 'system':
           if (msg.subtype === 'init') {
@@ -378,6 +389,9 @@ export function createClaudeEngine(ctx, runQuery = query) {
           if (initial?.prompt && msg.is_error && await retryInitialTurn(stream)) break;
           if (initial?.prompt) finishInitialTurn();
           queuedPromptId = undefined;
+          const submission = pendingSubmission;
+          pendingSubmission = undefined;
+          submission?.unknown(false);
           const isError = !interrupted && !!msg.is_error;
           if (isError) activity.notice(claudeFailure(msg, assistantError), 'error');
           assistantError = undefined;
@@ -423,6 +437,7 @@ export function createClaudeEngine(ctx, runQuery = query) {
       if (submission?.id) {
         queuedPromptId = submission.id;
         message.uuid = submission.id;
+        if (submission.accept) pendingSubmission = submission;
       }
       if (initial?.prompt) {
         initial.queued.push(message);

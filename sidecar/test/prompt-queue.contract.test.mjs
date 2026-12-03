@@ -50,7 +50,14 @@ test('Stop pauses queued messages and restart preserves them until resume', asyn
   try {
     client = await connect(sidecar);
     await command(client, { cmd: 'prompt', text: 'slow first' });
-    await command(client, { cmd: 'queue_prompt', id: randomUUID(), text: 'after restart' });
+    const id = randomUUID();
+    const image = { media_type: 'image/png', data_b64: 'aW1hZ2U=' };
+    const enqueue = { cmd: 'queue_prompt', id, text: 'after restart', images: [image] };
+    // The sending client leaves before it can observe a command reply.
+    client.send({ ...enqueue, req: 'lost-reply' });
+    client.close();
+    client = await connect(sidecar);
+    await client.waitFor((event) => event.type === 'prompt_queue' && event.entries.some((entry) => entry.id === id));
     await command(client, { cmd: 'interrupt' });
     await client.waitFor((event) => event.type === 'turn_end' && event.interrupted);
     assert.equal(client.events.some((event) => event.type === 'user_message' && event.text === 'after restart'), false);
@@ -59,9 +66,16 @@ test('Stop pauses queued messages and restart preserves them until resume', asyn
     sidecar = await startSidecar({ dataDir });
     client = await connect(sidecar);
     const restored = await client.waitFor((event) => event.type === 'prompt_queue' && event.reason === 'Session restarted.');
-    assert.equal(restored.entries[0].text, 'after restart');
+    assert.deepEqual(restored.entries.map((entry) => [entry.id, entry.text, entry.state]), [[id, 'after restart', 'waiting']]);
+    const [attachment] = restored.entries[0].attachments;
+    assert.equal(attachment.media_type, image.media_type);
+    assert.equal(fs.readFileSync(path.join(dataDir, 'sessions', 's1', 'images', attachment.attachment_id), 'utf8'), image.data_b64);
+    await command(client, enqueue);
     await command(client, { cmd: 'resume_prompt_queue' });
-    await client.waitFor((event) => event.type === 'user_message' && event.text === 'after restart');
+    const delivered = await client.waitFor((event) => event.type === 'user_message' && event.submission_id === id);
+    assert.deepEqual(delivered.images, [attachment]);
+    await command(client, enqueue);
+    assert.equal(client.events.filter((event) => event.type === 'user_message' && event.submission_id === id).length, 1);
   } finally {
     client?.close();
     await sidecar.stop();
@@ -76,7 +90,10 @@ test('a restart never replays a dispatch with unconfirmed delivery', async () =>
     client = await connect(sidecar);
     await command(client, { cmd: 'prompt', text: 'slow first' });
     const id = randomUUID();
-    await command(client, { cmd: 'queue_prompt', id, text: 'unconfirmed' });
+    await command(client, {
+      cmd: 'queue_prompt', id, text: 'unconfirmed',
+      images: [{ media_type: 'image/png', data_b64: 'aW1hZ2U=' }],
+    });
     client.close();
     await sidecar.stop();
 
@@ -91,10 +108,81 @@ test('a restart never replays a dispatch with unconfirmed delivery', async () =>
     assert.equal(restored.entries[0].state, 'uncertain');
     client.send({ cmd: 'resume_prompt_queue', req: 1 });
     assert.equal((await client.waitFor((event) => event.req === 1)).code, 'agent_busy');
-    await command(client, { cmd: 'cancel_queued_prompt', id });
     assert.equal(client.events.some((event) => event.type === 'user_message' && event.text === 'unconfirmed'), false);
+    await command(client, { cmd: 'retry_queued_prompt', id });
+    const delivered = await client.waitFor((event) => event.type === 'user_message' && event.text === 'unconfirmed');
+    assert.notEqual(delivered.submission_id, id);
+    assert.deepEqual(delivered.images, restored.entries[0].attachments);
+    client.send({ cmd: 'retry_queued_prompt', id, req: 2 });
+    assert.equal((await client.waitFor((event) => event.req === 2)).code, 'agent_busy');
   } finally {
     client?.close();
+    await sidecar.stop();
+  }
+});
+
+
+test('restart reconciles saved acceptance and replaces a stale nonempty queue projection', async () => {
+  const dataDir = tmpDataDir();
+  const dir = path.join(dataDir, 'sessions', 's1');
+  let sidecar = await startSidecar({ dataDir });
+  let client;
+  try {
+    client = await connect(sidecar);
+    const id = randomUUID();
+    await command(client, { cmd: 'queue_prompt', id, text: 'already received' });
+    await client.waitFor((event) => event.type === 'user_message' && event.submission_id === id);
+    const incoming = client.events.find((event) => event.type === 'prompt_queue' && event.entries[0]?.state === 'dispatching');
+    client.close();
+    await sidecar.stop();
+
+    const history = path.join(dir, 'events.ndjson');
+    const queueFile = path.join(dir, 'prompt-queue.json');
+    const records = fs.readFileSync(history, 'utf8').trimEnd().split('\n');
+    const acceptance = records.findIndex((record) => {
+      const event = JSON.parse(record);
+      return event.type === 'user_message' && event.submission_id === id;
+    });
+    assert.notEqual(acceptance, -1);
+    fs.writeFileSync(history, records.slice(0, acceptance + 1).join('\n') + '\n');
+    assert.ok(incoming);
+    // Crash after the history append, before removing the dispatch from the saved queue.
+    fs.writeFileSync(queueFile, JSON.stringify({ seen: [id], entries: [incoming.entries[0]], reason: null }));
+    sidecar = await startSidecar({ dataDir });
+    client = await connect(sidecar);
+    const repaired = await client.waitFor((event) => event.type === 'prompt_queue' && !event.entries.length);
+    assert.ok(repaired.seq > incoming.seq);
+    await command(client, { cmd: 'queue_prompt', id, text: 'already received' });
+    assert.equal(client.events.filter((event) => event.type === 'user_message' && event.submission_id === id).length, 1);
+  } finally {
+    client?.close();
+    await sidecar.stop();
+  }
+});
+
+test('a failed queue write returns a storage error and leaves the same ID available for resubmission', async () => {
+  const dataDir = tmpDataDir();
+  const sidecar = await startSidecar({ dataDir });
+  const client = await connect(sidecar);
+  const stage = path.join(dataDir, 'sessions', 's1', 'prompt-queue.json.tmp');
+  try {
+    fs.mkdirSync(stage);
+    const id = randomUUID();
+    const prompt = {
+      cmd: 'queue_prompt', id, text: 'save after repair',
+      images: [{ media_type: 'image/png', data_b64: 'aW1hZ2U=' }],
+    };
+    client.send({ ...prompt, req: 'disk-error' });
+    const failure = await client.waitFor((event) => event.req === 'disk-error');
+    assert.equal(failure.code, 'message_storage');
+    assert.ok(!client.events.some((event) => event.type === 'user_message'));
+    assert.deepEqual(fs.readdirSync(path.join(dataDir, 'sessions', 's1', 'images')), []);
+
+    fs.rmdirSync(stage);
+    await command(client, prompt);
+    await client.waitFor((event) => event.type === 'user_message' && event.submission_id === id);
+  } finally {
+    client.close();
     await sidecar.stop();
   }
 });

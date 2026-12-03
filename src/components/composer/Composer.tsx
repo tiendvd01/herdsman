@@ -86,14 +86,6 @@ interface Draft {
 
 const drafts = new Map<string, Draft>();
 const queuedDrafts = new Map<string, Draft & { id: string }>();
-const submissions = new Map<string, Map<string, Draft & { warned?: boolean }>>();
-
-function removeSubmission(sessionId: string, id: string) {
-  const pending = submissions.get(sessionId);
-  pending?.delete(id);
-  if (pending?.size === 0) submissions.delete(sessionId);
-}
-
 export function Composer({
   session,
   status,
@@ -141,12 +133,6 @@ export function Composer({
   const queueOnSend = working || !!queue?.entries.length;
   const [queueUpdating, setQueueUpdating] = useState(false);
   const outcomes = useSessionStore((state) => state.sessions[session.id]?.submissions);
-  const connectionClosed = useSessionStore((state) => state.sessions[session.id]?.closed);
-  const pending = submissions.get(session.id);
-  const draftPending = !connectionClosed && !!pending && [...pending].some(([id, draft]) => {
-    const result = outcomes?.[id]?.status;
-    return (!result || (result === 'unknown' && status !== 'error')) && draft.text === text && draft.images === images;
-  });
   const changingReasoning = useIsMutating({ mutationKey: ['reasoning-effort', session.id] }) > 0;
   const typedSlash = text.startsWith('/') && !/\s/.test(text);
   const typedSkill = session.engine === 'codex' && text.startsWith('$') && !/\s/.test(text);
@@ -169,22 +155,16 @@ export function Composer({
     else drafts.delete(session.id);
   }, [session.id, text, images]);
   useEffect(() => {
-    if (draftOwner.current !== session.id || !pending) return;
-    for (const [id, draft] of pending) {
-      const outcome = outcomes?.[id];
-      if (outcome?.message && !draft.warned) {
-        toast(outcome.message, 'error');
-        draft.warned = true;
-      }
-      if (!connectionClosed && (!outcome || (outcome.status === 'unknown' && status !== 'error'))) continue;
-      removeSubmission(session.id, id);
-      if (outcome?.status === 'accepted' && text === draft.text && images === draft.images) {
-        setText('');
-        setImages([]);
-        setExpanded(false);
-      }
+    const submitted = queuedDrafts.get(session.id);
+    if (sending || !submitted || draftOwner.current !== session.id) return;
+    if (!queue?.entries.some(({ id }) => id === submitted.id) && outcomes?.[submitted.id]?.status !== 'accepted') return;
+    queuedDrafts.delete(session.id);
+    if (text.trim() === submitted.text && images === submitted.images) {
+      setText('');
+      setImages([]);
+      setExpanded(false);
     }
-  }, [connectionClosed, images, outcomes, pending, session.id, status, text]);
+  }, [images, outcomes, queue, sending, session.id, text]);
   // Engine-reported commands: built-ins plus the project's/user's skills and custom commands.
   const commands = useQuery({
     queryKey: commandsKey(session.id),
@@ -227,10 +207,9 @@ export function Composer({
 
   async function send(compact = false) {
     const body = compact ? '/compact' : text.trim();
-    if (!body || disabled || sendInFlight.current || (!compact && (draftPending || changingReasoning))) return;
+    if (!body || disabled || sendInFlight.current || (!compact && changingReasoning)) return;
     sendInFlight.current = true;
     setSending(true);
-    let submissionId: string | undefined;
     try {
       if (clearCommand && !compact) {
         const next = await createWorkspaceSession(qc, session.workspace_id, session.engine, clearCommand[1]);
@@ -242,39 +221,26 @@ export function Composer({
       } else {
         if (onNeedResume) await onNeedResume();
         const attachments = compact ? [] : images.map(({ media_type, data_b64 }) => ({ media_type, data_b64 }));
-        let tracked = false;
-        const previousQueueDraft = queuedDrafts.get(session.id);
-        const queueRetry = previousQueueDraft?.text === body && previousQueueDraft.images === images
-          ? previousQueueDraft : undefined;
-        if ((queueOnSend || queueRetry) && !compact && (body !== '/compact' || attachments.length)) {
-          const id = queueRetry?.id ?? crypto.randomUUID();
+        if (body === '/compact' && !attachments.length) {
+          await api.sessionPrompt(session.id, body, attachments);
+        } else {
+          const previous = queuedDrafts.get(session.id);
+          const id = previous?.text === body && previous.images === images ? previous.id : crypto.randomUUID();
           queuedDrafts.set(session.id, { text: body, images, id });
           await api.sessionPromptQueue(session.id, { kind: 'enqueue', message_id: id, text: body, images: attachments });
           queuedDrafts.delete(session.id);
-        } else if (session.engine === 'codex' && (body !== '/compact' || attachments.length)) {
-          submissionId = crypto.randomUUID();
-          const waiting = submissions.get(session.id) ?? new Map();
-          waiting.set(submissionId, { text, images });
-          submissions.set(session.id, waiting);
-          tracked = await api.sessionPrompt(session.id, body, attachments, submissionId);
-          if (!tracked) removeSubmission(session.id, submissionId);
-        } else {
-          await api.sessionPrompt(session.id, body, attachments);
         }
         qc.invalidateQueries({ queryKey: qk.sessions(session.workspace_id) });
         qc.invalidateQueries({ queryKey: ['workspaces'] });
-        if (tracked) return;
       }
-      if (!compact && draftOwner.current === session.id) {
+      const currentDraft = drafts.get(session.id);
+      if (!compact && draftOwner.current === session.id &&
+          (clearCommand || (currentDraft?.text === text && currentDraft.images === images))) {
         setText('');
         setImages([]);
         setExpanded(false);
       }
     } catch (e) {
-      const code = errCode(e);
-      if (submissionId && code !== 'timeout' && code !== 'sidecar_closed') {
-        removeSubmission(session.id, submissionId);
-      }
       toast(errMsg(e), 'error');
     } finally {
       sendInFlight.current = false;
@@ -502,7 +468,7 @@ export function Composer({
             <span aria-hidden="true" className="mx-0.5 h-3.5 w-px shrink-0 bg-border @max-[34rem]/composer:hidden" />
             <ModeSwitcher session={session} mode={mode} />
             <ModelSwitcher session={session} disabled={disabled || !!onNeedResume} />
-            {(session.engine === 'codex' || session.engine === 'claude') && <ReasoningSwitcher session={session} disabled={!!disabled || !!onNeedResume || working || sending || draftPending} />}
+            {(session.engine === 'codex' || session.engine === 'claude') && <ReasoningSwitcher session={session} disabled={!!disabled || !!onNeedResume || working || sending} />}
           </div>
           <Button
             size="icon-sm"
@@ -510,7 +476,7 @@ export function Composer({
             variant={working ? 'destructive' : 'default'}
             type={working ? 'button' : 'submit'}
             onClick={working ? interrupt : undefined}
-            disabled={disabled || (working ? stopping : !text.trim() || sending || draftPending || changingReasoning)}
+            disabled={disabled || (working ? stopping : !text.trim() || sending || changingReasoning)}
             aria-label={working ? 'Stop' : queueOnSend ? 'Queue message' : 'Send'}
             title={working ? 'Stop' : queueOnSend ? 'Queue message' : 'Send'}
           >

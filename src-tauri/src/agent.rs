@@ -10,6 +10,7 @@ use std::path::PathBuf;
 use std::time::SystemTime;
 use std::fs::File;
 use std::io::{BufRead, BufReader as FileReader, Read, Seek, SeekFrom};
+use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
@@ -25,10 +26,24 @@ const MAX_SOCKET_FRAME_BYTES: usize = 16 * 1024 * 1024;
 const GUI_ACK_TIMEOUT: Duration = Duration::from_secs(5);
 static NEXT_DELIVERY: AtomicU64 = AtomicU64::new(1);
 
-/// Chạy sidecar `herdsman-agent` trong một terminal hc (contracts/hc-integration.md).
 fn codex_binary() -> AppResult<PathBuf> {
     if let Some(path) = std::env::var_os("HERDSMAN_CODEX") {
         return Ok(PathBuf::from(path));
+    }
+    let path = std::env::var_os("PATH").unwrap_or_default();
+    let local_bin = std::env::var_os("HOME").map(|home| PathBuf::from(home).join(".local/bin"));
+    if let Some(binary) = std::env::split_paths(&path)
+        .filter(|dir| dir.is_absolute())
+        .chain(local_bin)
+        .map(|dir| dir.join("codex"))
+        .find(|candidate| {
+            candidate.metadata().is_ok_and(|metadata| {
+                metadata.is_file() && metadata.permissions().mode() & 0o111 != 0
+            })
+        })
+        .or_else(|| crate::hc::which_in_login_shell("codex"))
+    {
+        return Ok(binary);
     }
     if let Ok(executable) = std::env::current_exe() {
         if let Some(contents) = executable.parent().and_then(Path::parent) {
@@ -38,9 +53,10 @@ fn codex_binary() -> AppResult<PathBuf> {
             }
         }
     }
-    crate::hc::which_in_login_shell("codex").ok_or_else(|| {
-        AppError::new("codex_missing", "Install the Codex CLI, then run codex login.")
-    })
+    Err(AppError::new(
+        "codex_missing",
+        "Install the Codex CLI, then run codex login.",
+    ))
 }
 
 pub async fn codex_probe(st: &AppState, cwd: &str, probe_args: &[&str]) -> AppResult<Value> {
