@@ -7,7 +7,7 @@ use std::path::PathBuf;
 use std::sync::atomic::AtomicBool;
 use std::sync::Arc;
 
-type PendingAcks = HashMap<String, (String, tokio::sync::oneshot::Sender<()>)>;
+type PendingAcks = HashMap<String, (String, tokio::sync::oneshot::Sender<u64>)>;
 
 pub struct AppState {
     /// Phát event lên UI (Tauri) — tách ra để test được không cần cửa sổ.

@@ -248,7 +248,7 @@ export const api = {
   sessionCreate: (workspaceId: string, engine: Engine, permissionMode?: PermissionMode, title?: string) =>
     invoke<Session>('session_create', { workspaceId, engine, permissionMode, title }),
   sessionOpen: (id: string) => invoke<void>('session_open', { id }),
-  sessionAckEvents: (id: string, deliveryId: string) => invoke<void>('session_ack_events', { id, deliveryId }),
+  sessionAckEvents: (id: string, deliveryId: string, appliedSeq: number) => invoke<void>('session_ack_events', { id, deliveryId, appliedSeq }),
   sessionCloseView: (id: string) => invoke<void>('session_close_view', { id }),
   sessionPrompt: (id: string, text: string, images?: { media_type: string; data_b64: string }[], submissionId?: string) =>
     invoke<boolean>('session_prompt', { id, text, images, submissionId }),

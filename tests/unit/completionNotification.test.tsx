@@ -121,18 +121,19 @@ it('applies live preferences without replaying muted completions or suppressing 
 
 it('acknowledges a delivery after its events have been applied', async () => {
   ack.mockImplementationOnce(async (id: string) => {
-    expect(useSessionStore.getState().sessions[id]?.lastSeq).toBe(4);
+    expect(useSessionStore.getState().sessions[id]?.lastSeq).toBe(1);
   });
   mountEvents();
   act(() => {
+    useSessionStore.getState().reset('slow-session');
     listeners.get('session:events')?.({
       payload: {
         session_id: 'slow-session',
         delivery_id: 'delivery-1',
-        events: [{ seq: 4, ts: Date.now(), type: 'status', state: 'working' }],
+        events: [{ seq: 1, ts: Date.now(), type: 'status', state: 'working' }],
       },
     });
   });
-  expect(ack).toHaveBeenCalledExactlyOnceWith('slow-session', 'delivery-1');
+  expect(ack).toHaveBeenCalledExactlyOnceWith('slow-session', 'delivery-1', 1);
   await expect(ack.mock.results[0].value).resolves.toBeUndefined();
 });

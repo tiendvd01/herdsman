@@ -330,11 +330,11 @@ pub fn open_saved_history(st: Arc<AppState>, sid: String) {
     st.views.lock().insert(sid, task.abort_handle());
 }
 
-pub(crate) fn ack_events(st: &AppState, sid: &str, token: &str) {
+pub fn ack_events(st: &AppState, sid: &str, token: &str, applied_seq: u64) {
     let mut deliveries = st.deliveries.lock();
     if deliveries.get(sid).is_some_and(|(pending, _)| pending == token) {
         if let Some((_, ack)) = deliveries.remove(sid) {
-            let _ = ack.send(());
+            let _ = ack.send(applied_seq);
         }
     }
 }
@@ -348,16 +348,19 @@ struct PendingDelivery<'a> {
 
 impl Drop for PendingDelivery<'_> {
     fn drop(&mut self) {
-        ack_events(self.st, self.sid, &self.token);
+        let mut deliveries = self.st.deliveries.lock();
+        if deliveries.get(self.sid).is_some_and(|(token, _)| token == &self.token) {
+            deliveries.remove(self.sid);
+        }
     }
 }
 
 async fn deliver_events(
     st: &AppState,
     sid: &str,
-    events: Vec<Value>,
+    events: &[Value],
     stalled: Option<&tokio::sync::Notify>,
-) -> AppResult<()> {
+) -> AppResult<u64> {
     let token = NEXT_DELIVERY.fetch_add(1, Ordering::Relaxed).to_string();
     let (send, mut ack) = tokio::sync::oneshot::channel();
     let delivery = PendingDelivery { st, sid, token };
@@ -376,7 +379,13 @@ async fn deliver_events(
 
 // A stopped agent has no socket. The transcript is still available on disk.
 pub(crate) async fn emit_saved_history(st: &AppState, sid: &str) -> AppResult<()> {
-    read_saved_history(&st.session_dir(sid).join("events.ndjson"), |events| deliver_events(st, sid, events, None)).await
+    read_saved_history(&st.session_dir(sid).join("events.ndjson"), |events| async move {
+        let last = events.last().and_then(|event| event["seq"].as_u64()).unwrap_or(0);
+        if deliver_events(st, sid, &events, None).await? < last {
+            return Err(history_gap());
+        }
+        Ok(())
+    }).await
 }
 
 async fn read_saved_history<F>(
@@ -416,7 +425,7 @@ where
             continue;
         }
         let corrupt = || AppError::new("eventlog_corrupt", format!("Session history contains a damaged record at byte {start}. History may be incomplete."));
-        let event = match serde_json::from_slice::<Value>(&line) {
+        let mut event = match serde_json::from_slice::<Value>(&line) {
             Ok(event) => event,
             Err(error) if !terminated && error.is_eof() => break Ok(()),
             Err(_) => break Err(corrupt()),
@@ -424,10 +433,15 @@ where
         let Some(seq) = event["seq"].as_u64().filter(|seq| *seq > last_seq && *seq <= 9_007_199_254_740_991) else {
             break Err(corrupt());
         };
+        if seq != last_seq + 1 {
+            break Err(history_gap());
+        }
         last_seq = seq;
         match event["type"].as_str() {
             None => break Err(corrupt()),
-            Some("permission_request") => continue,
+            Some("permission_request") => {
+                event = json!({"type": "history_checkpoint", "seq": seq, "ts": event["ts"]});
+            }
             Some(_) => {}
         }
         if events.len() == HISTORY_BATCH_EVENTS || batch_bytes + bytes > HISTORY_BATCH_BYTES {
@@ -445,14 +459,26 @@ where
     result
 }
 
+fn history_gap() -> AppError {
+    AppError::new("eventlog_gap", "Some conversation events are missing. Synchronizing from saved history.")
+}
+
 async fn run_view(st: Arc<AppState>, sid: &str) -> AppResult<()> {
     let mut cursor = 0;
     loop {
         let stopped = store::session_get(&st.db.lock(), sid)
             .is_ok_and(|s| matches!(s.status.as_str(), "done" | "error"));
         let stream = connect(&st, sid, if stopped { 1 } else { 50 }).await?;
-        stream_view(&st, sid, stream, &mut cursor).await?;
-        tokio::time::sleep(Duration::from_millis(250)).await;
+        let delay = match stream_view(&st, sid, stream, &mut cursor).await {
+            Ok(()) => 250,
+            Err(error) if matches!(error.code.as_str(), "eventlog_gap" | "eventlog_read" | "eventlog_corrupt") => {
+                st.emit("session:events", json!({"session_id": sid, "events": [], "sync_error": error.message}));
+                2000
+            }
+            Err(error) => return Err(error),
+        };
+        st.emit("session:events", json!({"session_id": sid, "events": [], "clear_streaming": true}));
+        tokio::time::sleep(Duration::from_millis(delay)).await;
     }
 }
 
@@ -470,7 +496,7 @@ async fn stream_view(st: &AppState, sid: &str, stream: UnixStream, cursor: &mut 
             let Ok(v) = serde_json::from_slice::<Value>(&frame) else { continue };
             match v.get("type").and_then(|t| t.as_str()) {
                 Some("hello") => st.emit("session:info", json!({"session_id": sid, "info": v})),
-                Some("live") | Some("ack") => {}
+                Some("ack") => {}
                 Some("error") if v["replay"] == true || v["code"] == "proto_mismatch" => {
                     let code = v["code"].as_str().unwrap_or("eventlog_read");
                     let message = v["message"].as_str().unwrap_or("Could not read session history.");
@@ -513,11 +539,22 @@ async fn stream_view(st: &AppState, sid: &str, stream: UnixStream, cursor: &mut 
                 bytes += size;
                 events.push(event);
             }
-            let last = events.iter().filter_map(|event| event["seq"].as_u64()).max();
-            persist_events(st, sid, &events);
-            deliver_events(st, sid, events, Some(&stalled)).await?;
-            if let Some(seq) = last {
-                *cursor = (*cursor).max(seq);
+            let (last, reached_live, gap) = contiguous_events(&mut events, *cursor);
+            if !events.is_empty() {
+                let applied = deliver_events(st, sid, &events, Some(&stalled)).await?;
+                *cursor = applied.min(last);
+                if applied < last {
+                    events.retain(|event| event["seq"].as_u64().is_none_or(|seq| seq <= applied));
+                    persist_events(st, sid, &events);
+                    return Err(history_gap());
+                }
+                persist_events(st, sid, &events);
+            }
+            if gap {
+                return Err(history_gap());
+            }
+            if reached_live {
+                st.emit("session:events", json!({"session_id": sid, "events": [], "synced": true}));
             }
             if next.is_none() {
                 next = rx.recv().await;
@@ -530,6 +567,37 @@ async fn stream_view(st: &AppState, sid: &str, stream: UnixStream, cursor: &mut 
         Err(error) if error.code == "io" => Ok(()),
         result => result,
     }
+}
+
+// Keep only the prefix safe to apply. The live marker can also reveal a missing tail.
+fn contiguous_events(events: &mut Vec<Value>, mut cursor: u64) -> (u64, bool, bool) {
+    let mut reached_live = false;
+    let mut gap = false;
+    events.retain(|event| {
+        if gap {
+            return false;
+        }
+        if event["type"] == "live" {
+            gap = event["last_seq"].as_u64() != Some(cursor);
+            reached_live = !gap;
+            return false;
+        }
+        if event["seq"].is_null() {
+            return true;
+        }
+        match event["seq"].as_u64() {
+            Some(seq) if seq <= cursor && seq > 0 => false,
+            Some(seq) if seq == cursor + 1 && seq <= 9_007_199_254_740_991 => {
+                cursor = seq;
+                true
+            }
+            _ => {
+                gap = true;
+                false
+            }
+        }
+    });
+    (cursor, reached_live, gap)
 }
 
 /// Ghi lại những gì cần bền vững từ event: trạng thái, id engine, chỉ mục tìm kiếm, last_seen_seq.
@@ -996,15 +1064,15 @@ mod tests {
             write.write_all(b"{\"type\":\"status\",\"seq\":1}\n").await.unwrap();
             let first = delivery_rx.recv().await.unwrap();
             write.write_all(b"{\"type\":\"status\",\"seq\":2}\n").await.unwrap();
-            ack_events(&st, "another-session", first["delivery_id"].as_str().unwrap());
-            ack_events(&st, "test", "old-delivery");
+            ack_events(&st, "another-session", first["delivery_id"].as_str().unwrap(), 1);
+            ack_events(&st, "test", "old-delivery", 99);
             // EOF occurs without a GUI acknowledgement. The GUI has only one batch.
             assert!(commands.next_line().await.unwrap().is_none());
             assert!(delivery_rx.try_recv().is_err());
-            ack_events(&st, "test", first["delivery_id"].as_str().unwrap());
+            ack_events(&st, "test", first["delivery_id"].as_str().unwrap(), 1);
             let second = delivery_rx.recv().await.unwrap();
             assert_eq!(second["events"][0]["seq"], 2);
-            ack_events(&st, "test", second["delivery_id"].as_str().unwrap());
+            ack_events(&st, "test", second["delivery_id"].as_str().unwrap(), 2);
         };
         let (result, ()) = tokio::time::timeout(
             Duration::from_secs(10),
@@ -1013,23 +1081,46 @@ mod tests {
         result.unwrap();
         assert_eq!(cursor, 2);
 
-        let (bridge, peer) = UnixStream::pair().unwrap();
-        let check_reconnect = async {
-            let (read, mut write) = peer.into_split();
-            let mut commands = BufReader::new(read).lines();
-            commands.next_line().await.unwrap().unwrap();
-            assert_eq!(commands.next_line().await.unwrap().unwrap(), r#"{"cmd":"subscribe","from_seq":2}"#);
-            write.write_all(b"{\"type\":\"status\",\"seq\":3}\n").await.unwrap();
-            let replay = delivery_rx.recv().await.unwrap();
-            assert_eq!(replay["events"][0]["seq"], 3);
-            ack_events(&st, "test", replay["delivery_id"].as_str().unwrap());
-        };
-        let (result, ()) = tokio::time::timeout(
-            Duration::from_secs(5),
-            async { tokio::join!(stream_view(&st, "test", bridge, &mut cursor), check_reconnect) },
-        ).await.unwrap();
-        result.unwrap();
-        assert_eq!(cursor, 3);
+        for (frames, expected_from, delivered_seq, applied_seq, expected_error) in [
+            (
+                "{\"type\":\"status\",\"seq\":3}\n",
+                2, 3, 2, Some("eventlog_gap"),
+            ),
+            (
+                "{\"type\":\"status\",\"seq\":3}\n{\"type\":\"status\",\"seq\":5}\n",
+                2, 3, 3, Some("eventlog_gap"),
+            ),
+            (
+                "{\"type\":\"status\",\"seq\":3}\n{\"type\":\"status\",\"seq\":4}\n{\"type\":\"live\",\"last_seq\":5}\n",
+                3, 4, 4, Some("eventlog_gap"),
+            ),
+            (
+                "{\"type\":\"status\",\"seq\":5}\n{\"type\":\"live\",\"last_seq\":5}\n",
+                4, 5, 5, None,
+            ),
+        ] {
+            let (bridge, peer) = UnixStream::pair().unwrap();
+            let check_reconnect = async {
+                let (read, mut write) = peer.into_split();
+                let mut commands = BufReader::new(read).lines();
+                commands.next_line().await.unwrap().unwrap();
+                let subscribe: Value = serde_json::from_str(&commands.next_line().await.unwrap().unwrap()).unwrap();
+                assert_eq!(subscribe["from_seq"], expected_from);
+                write.write_all(frames.as_bytes()).await.unwrap();
+                let replay = delivery_rx.recv().await.unwrap();
+                let delivered = replay["events"].as_array().unwrap();
+                assert_eq!(delivered.len(), 1);
+                assert_eq!(delivered[0]["seq"], delivered_seq);
+                ack_events(&st, "test", replay["delivery_id"].as_str().unwrap(), applied_seq);
+            };
+            let (result, ()) = tokio::time::timeout(
+                Duration::from_secs(5),
+                async { tokio::join!(stream_view(&st, "test", bridge, &mut cursor), check_reconnect) },
+            ).await.unwrap();
+            assert_eq!(result.err().as_ref().map(|error| error.code.as_str()), expected_error);
+            assert_eq!(cursor, applied_seq);
+        }
+        assert_eq!(delivery_rx.try_recv().unwrap()["synced"], true);
     }
 
     #[tokio::test]
@@ -1044,6 +1135,7 @@ mod tests {
             (&b"{\"seq\":106,\"type\":\"part"[..], None),
             (&b"{\"seq\":106,\"type\":\"\xf0\x9f"[..], None),
             (&b"invalid\n{\"seq\":107,\"type\":\"status\"}\n"[..], Some("eventlog_corrupt")),
+            (&b"{\"seq\":107,\"type\":\"status\"}\n"[..], Some("eventlog_gap")),
         ] {
             std::fs::write(&path, [prefix.as_bytes(), tail].concat()).unwrap();
             let result = read_saved_history(&path, |batch| {

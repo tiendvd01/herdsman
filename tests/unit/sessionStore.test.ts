@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { applyEvent, type SessionView } from '@/stores/useSessionStore';
+import { applyEvent, useSessionStore, type SessionView } from '@/stores/useSessionStore';
 import type { AgentEvent } from '@/lib/types';
 
 const view = (): SessionView => ({ items: [], toolIndex: {}, streaming: null, pending: [], mode: null, status: null, turnStartedAt: null, lastSeq: 0, ctxPct: null, model: null, submissions: {}, loaded: false, closed: false, error: null });
@@ -164,4 +164,19 @@ it('restores Claude activity after reopening and applies later progress without 
   applyEvent(reopened, ev({ seq: 7, type: 'activity_status', activity_id: 'task-a', status: 'completed', detail: 'Confirmed' }));
   expect(reopened.items[1]).toMatchObject({ status: 'completed', detail: 'Confirmed' });
   expect(reopened.items).toHaveLength(6);
+});
+
+it('acknowledges only the applied prefix, then fills a gap once per session', () => {
+  const store = useSessionStore.getState();
+  const message = (seq: number) => ev({ seq, type: 'user_message', text: String(seq), source: 'app' });
+  store.reset('reconnect');
+  store.reset('other');
+  expect(store.applyEvents('reconnect', [message(1), message(3)], { sequenced: true })).toBe(1);
+  expect(store.applyEvents('other', [message(1)], { sequenced: true })).toBe(1);
+  expect(store.applyEvents('reconnect', [message(1), message(2), message(3)], { sequenced: true })).toBe(3);
+  const views = useSessionStore.getState().sessions;
+  expect(views.reconnect.items.map((item) => item.key)).toEqual(['1-user_message', '2-user_message', '3-user_message']);
+  expect(views.other.items).toHaveLength(1);
+  store.release('reconnect');
+  store.release('other');
 });

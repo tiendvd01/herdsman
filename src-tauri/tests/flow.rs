@@ -24,15 +24,34 @@ fn make_state(data_dir: &PathBuf, db: rusqlite::Connection) -> Option<Env> {
     let events: Arc<Mutex<Vec<(String, Value)>>> = Arc::default();
     let ev2 = events.clone();
     let sidecar = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../sidecar/src/index.mjs").canonicalize().ok()?;
-    let st = AppState::new(
-        Box::new(move |name: &str, payload: Value| ev2.lock().push((name.to_string(), payload))),
-        db,
-        data_dir.clone(),
-        Some(hc::Hc { bin: hc_bin }),
-        Some(node),
-        sidecar,
-    );
-    Some(Env { st: Arc::new(st), events, data_dir: data_dir.clone() })
+    let cursor = Mutex::new(std::collections::HashMap::<String, u64>::new());
+    let st = Arc::new_cyclic(|state: &std::sync::Weak<AppState>| {
+        let state = state.clone();
+        AppState::new(
+            Box::new(move |name: &str, payload: Value| {
+                if let (Some(state), Some(id), Some(delivery)) = (
+                    state.upgrade(), payload["session_id"].as_str(), payload["delivery_id"].as_str(),
+                ) {
+                    let mut cursors = cursor.lock();
+                    let last = cursors.entry(id.to_string()).or_default();
+                    for event in payload["events"].as_array().unwrap() {
+                        if let Some(seq) = event["seq"].as_u64() {
+                            assert!(seq <= *last + 1);
+                            *last = (*last).max(seq);
+                        }
+                    }
+                    agent::ack_events(&state, id, delivery, *last);
+                }
+                ev2.lock().push((name.to_string(), payload));
+            }),
+            db,
+            data_dir.clone(),
+            Some(hc::Hc { bin: hc_bin }),
+            Some(node),
+            sidecar,
+        )
+    });
+    Some(Env { st, events, data_dir: data_dir.clone() })
 }
 
 fn read_log(data_dir: &PathBuf, sid: &str) -> Vec<Value> {

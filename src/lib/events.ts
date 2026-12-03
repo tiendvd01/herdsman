@@ -34,10 +34,24 @@ export function useBackendEvents() {
   const qc = useQueryClient();
   useEffect(() => {
     const offs = [
-      listen<{ session_id: string; events: AgentEvent[]; delivery_id?: string; closed?: boolean; error?: { message: string } }>('session:events', (e) => {
-        const { session_id, events, delivery_id, closed, error } = e.payload;
-        useSessionStore.getState().applyEvents(session_id, events, { closed, error: error?.message });
-        if (delivery_id) void api.sessionAckEvents(session_id, delivery_id).catch(console.error);
+      listen<{
+        session_id: string;
+        events: AgentEvent[];
+        delivery_id?: string;
+        closed?: boolean;
+        error?: { message: string };
+        sync_error?: string;
+        synced?: boolean;
+        clear_streaming?: boolean;
+      }>('session:events', (e) => {
+        const { session_id, events, delivery_id, closed, error, sync_error, synced, clear_streaming } = e.payload;
+        const store = useSessionStore.getState();
+        if (delivery_id && !store.sessions[session_id]) return;
+        const appliedSeq = store.applyEvents(session_id, events, {
+          closed, error: error?.message, sequenced: delivery_id !== undefined,
+          syncError: sync_error, synced, clearStreaming: clear_streaming,
+        });
+        if (delivery_id) void api.sessionAckEvents(session_id, delivery_id, appliedSeq).catch(console.error);
       }),
       listen<{ session_id: string; workspace_id: string; state: SessionStatus; kind?: string | null; completion?: Completion; completion_seq?: number; completion_ts?: number }>('status:changed', (e) => {
         const { session_id, workspace_id, state, kind, completion, completion_seq, completion_ts } = e.payload;

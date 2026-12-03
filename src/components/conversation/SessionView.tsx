@@ -71,6 +71,16 @@ export function SessionView({ session, ws }: { session: Session; ws: Workspace }
       ) : (
         <MessageList key={session.id} sessionId={session.id} working={working} agentName={agentName} />
       )}
+      {view?.syncError && !view.error ? (
+        <div role="status" className={`${COLUMN} pb-2 text-sm text-muted-foreground`}>
+          Conversation synchronization is incomplete. {view.syncError}
+        </div>
+      ) : null}
+      {historyOnly && view?.error ? (
+        <div role="status" className={`${COLUMN} pb-2 text-sm text-muted-foreground`}>
+          Conversation synchronization is incomplete. {view.error}
+        </div>
+      ) : null}
       {!historyOnly && (view?.error || needsResume) ? (
         <div className={`${COLUMN} pb-2`}>
           <div role="status" className="flex items-start gap-3 rounded-lg border border-border bg-background py-3 pl-4 pr-2">

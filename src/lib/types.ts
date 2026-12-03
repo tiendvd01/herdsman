@@ -227,6 +227,7 @@ export type ContextTokens = { used: number; max: number | null };
 
 export type AgentEvent = Base &
   (
+    | { type: 'history_checkpoint' }
     | { type: 'session_started'; engine: string; model: string | null; cwd: string; permission_mode: PermissionMode; resumed: boolean }
     | { type: 'engine_session'; engine_session_id: string; model: string | null }
     | { type: 'user_message'; text: string; images?: ChatAttachment[]; source: 'app' | 'hc_send'; submission_id?: string }

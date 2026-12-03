@@ -54,6 +54,7 @@ export interface SessionView {
   loaded: boolean;
   closed: boolean;
   error: string | null;
+  syncError?: string | null;
 }
 
 const empty = (): SessionView => ({
@@ -73,12 +74,21 @@ const empty = (): SessionView => ({
   error: null,
 });
 
+interface EventBatchMeta {
+  closed?: boolean;
+  error?: string;
+  sequenced?: boolean;
+  syncError?: string;
+  synced?: boolean;
+  clearStreaming?: boolean;
+}
+
 interface State {
   sessions: Record<string, SessionView>;
   /** Hạn mức 5h/tuần thuộc tài khoản: lấy snapshot từ poll riêng của từng provider. */
   limits: Partial<Record<UsageProvider, Partial<Record<keyof UsageLimits, LimitWindow & { ts: number }>>>>;
   applyLimits: (provider: UsageProvider, snapshot: AccountUsageSnapshot) => void;
-  applyEvents: (sid: string, events: AgentEvent[], meta?: { closed?: boolean; error?: string }) => void;
+  applyEvents: (sid: string, events: AgentEvent[], meta?: EventBatchMeta) => number;
   reset: (sid: string) => void;
   release: (sid: string) => void;
 }
@@ -96,7 +106,6 @@ function applyLimits(state: State, provider: UsageProvider, { ts, limits }: Acco
 export function applyEvent(v: SessionView, ev: AgentEvent) {
   if (ev.seq != null) {
     if (ev.seq <= v.lastSeq) return; // trùng do phát lại
-    v.lastSeq = ev.seq;
   }
   const key = `${ev.seq ?? 'live'}-${ev.type}`;
   switch (ev.type) {
@@ -306,6 +315,7 @@ export function applyEvent(v: SessionView, ev: AgentEvent) {
       v.items.push({ kind: 'notice', key, tone: 'error', text: ev.message, ts: ev.ts });
       break;
   }
+  if (ev.seq != null) v.lastSeq = ev.seq;
 }
 
 export const useSessionStore = create<State>()(
@@ -314,17 +324,29 @@ export const useSessionStore = create<State>()(
       sessions: {},
       limits: {},
       applyLimits: (provider, snapshot) => set((s) => applyLimits(s, provider, snapshot)),
-      applyEvents: (sid, events, meta) =>
+      applyEvents: (sid, events, meta) => {
+        let appliedSeq = 0;
         set((s) => {
           const v = (s.sessions[sid] ??= empty());
+          if (meta?.clearStreaming) v.streaming = null;
           for (const ev of events) {
+            if (meta?.sequenced && ev.seq != null && ev.seq > v.lastSeq + 1) break;
             applyEvent(v, ev);
+          }
+          appliedSeq = v.lastSeq;
+          if (meta?.syncError) v.syncError = meta.syncError;
+          if (meta?.synced) {
+            v.syncError = null;
+            v.closed = false;
+            v.error = null;
           }
           v.loaded = true;
           if (meta?.closed) v.closed = true;
           if (meta?.error) v.error = meta.error;
           else if (events.length) v.error = null;
-        }),
+        });
+        return appliedSeq;
+      },
       reset: (sid) =>
         set((s) => {
           s.sessions[sid] = empty();

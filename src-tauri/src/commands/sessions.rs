@@ -106,8 +106,8 @@ pub fn session_close_view(st: St<'_>, id: String) {
 }
 
 #[tauri::command]
-pub fn session_ack_events(st: St<'_>, id: String, delivery_id: String) {
-    agent::ack_events(&st, &id, &delivery_id);
+pub fn session_ack_events(st: St<'_>, id: String, delivery_id: String, applied_seq: u64) {
+    agent::ack_events(&st, &id, &delivery_id, applied_seq);
 }
 
 #[derive(Deserialize)]

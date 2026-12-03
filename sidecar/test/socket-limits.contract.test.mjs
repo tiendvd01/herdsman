@@ -89,21 +89,26 @@ for (const count of [10_000, 100_000]) {
 
     const healthy = await client(t, address);
     healthy.send({ cmd: 'subscribe', from_seq: 0 });
-    for (let seq = 1; seq <= count; seq++) {
+    assert.equal((await healthy.read()).seq, 1);
+    server.broadcast(log.append('status', { state: 'working' }));
+    for (let seq = 2; seq <= count + 1; seq++) {
       assert.equal((await healthy.read()).seq, seq);
     }
-    assert.equal((await healthy.read()).type, 'live');
-    server.broadcast(log.append('status', { state: 'working' }));
-    assert.equal((await healthy.read()).seq, count + 1);
+    assert.deepEqual(await healthy.read(), { type: 'live', last_seq: count + 1 });
+    server.broadcast(log.append('status', { state: 'idle' }));
+    assert.equal((await healthy.read()).seq, count + 2);
     assert.equal(peer.destroyed, false);
     await dropped;
 
     const resumed = await client(t, address);
-    resumed.send({ cmd: 'subscribe', from_seq: 0 });
-    for (let seq = 1; seq <= count + 1; seq++) {
+    const fromSeq = count / 2;
+    const started = performance.now();
+    resumed.send({ cmd: 'subscribe', from_seq: fromSeq });
+    for (let seq = fromSeq + 1; seq <= count + 2; seq++) {
       assert.equal((await resumed.read()).seq, seq);
     }
-    assert.equal((await resumed.read()).type, 'live');
+    assert.deepEqual(await resumed.read(), { type: 'live', last_seq: count + 2 });
+    t.diagnostic(`Reconnect to live after ${count} records: ${Math.round(performance.now() - started)} ms`);
   });
 }
 
