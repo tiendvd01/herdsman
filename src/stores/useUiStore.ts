@@ -10,7 +10,7 @@ export type Theme = 'system' | 'light' | 'dark';
 /** Spec 016: theme ids picked for Light and for Dark (built-in `light`/`paper`/`dark` or a custom theme file name). */
 export const isThemeId = (v: unknown): v is string => typeof v === 'string' && v.length > 0 && v.length <= 64;
 export type Screen = 'projects' | 'pull-requests' | 'skills' | 'mcp' | 'settings';
-export type RightTab = 'agents' | 'files' | 'project-files' | 'log' | 'history';
+export type RightTab = 'agents' | 'files' | 'project-files' | 'history';
 
 interface LiveStatus {
   state: SessionStatus;
@@ -219,8 +219,8 @@ export const useUiStore = create<UiState>()(
       migrate: migrateUi,
       // Saved widths may be stale or corrupt: always clamp them back into range.
       merge: (persisted, current) => {
-        const p = (persisted ?? {}) as Partial<Omit<UiState, 'rightTab'>> & { rightTab?: RightTab | 'tasks' };
-        const rightTab = p.rightTab === 'tasks' ? 'agents' : p.rightTab ?? current.rightTab;
+        const p = (persisted ?? {}) as Partial<Omit<UiState, 'rightTab'>> & { rightTab?: RightTab | 'tasks' | 'log' };
+        const rightTab = p.rightTab === 'tasks' || p.rightTab === 'log' ? 'agents' : p.rightTab ?? current.rightTab;
         return { ...current, ...p,
           rightTab, sidebarWidth: clampWidth(p.sidebarWidth, LEFT), rightWidth: clampWidth(p.rightWidth, RIGHT), composerHeight: clampWidth(p.composerHeight, COMPOSER), zoom: clampZoom(p.zoom), contentStep: clampContentStep(p.contentStep), codeFontSize: normalizeCodeFontSize(p.codeFontSize), lightTheme: isThemeId(p.lightTheme) ? p.lightTheme : 'light', darkTheme: isThemeId(p.darkTheme) ? p.darkTheme : 'dark', completionNotifications: p.completionNotifications !== false, completionSound: p.completionSound !== false };
       },

@@ -24,7 +24,7 @@ export type Item =
       ts: number;
     }
   | { kind: 'turn_end'; key: string; interrupted: boolean; failed?: boolean; durationMs?: number; ts: number }
-  | { kind: 'notice'; key: string; tone: 'info' | 'error'; text: string; ts: number };
+  | { kind: 'notice'; key: string; tone: NonNullable<Extract<AgentEvent, { type: 'session_notice' }>['tone']>; text: string; ts: number };
 
 export interface PermissionReq {
   tool_use_id?: string;
@@ -44,6 +44,7 @@ export interface SessionView {
   mode: PermissionMode | null;
   status: SessionStatus | null;
   turnStartedAt: number | null;
+  turnWorkedMs?: number;
   turnOutputTokens?: number;
   lastSeq: number;
   ctxPct: number | null;
@@ -121,6 +122,7 @@ export function applyEvent(v: SessionView, ev: AgentEvent) {
       if (ev.resumed) {
         delete v.turnOutputTokens;
         v.turnStartedAt = null;
+        delete v.turnWorkedMs;
         for (const item of v.items) {
           if (item.kind === 'tool' && item.shell?.status === 'running') {
             item.shell.status = 'unknown';
@@ -267,10 +269,18 @@ export function applyEvent(v: SessionView, ev: AgentEvent) {
       break;
     case 'status':
       v.status = ev.state;
-      v.turnStartedAt = ev.state === 'working' || ev.state === 'blocked'
-        ? v.turnStartedAt ?? ev.ts
-        : null;
-      if (v.turnStartedAt == null) delete v.turnOutputTokens;
+      if (ev.state === 'working') {
+        v.turnStartedAt ??= ev.ts;
+      } else if (ev.state === 'blocked') {
+        if (v.turnStartedAt != null) {
+          v.turnWorkedMs = (v.turnWorkedMs ?? 0) + Math.max(0, ev.ts - v.turnStartedAt);
+          v.turnStartedAt = null;
+        }
+      } else {
+        v.turnStartedAt = null;
+        delete v.turnWorkedMs;
+        delete v.turnOutputTokens;
+      }
       break;
     case 'turn_usage':
       if (v.turnStartedAt != null) v.turnOutputTokens = ev.output_tokens;
@@ -282,9 +292,13 @@ export function applyEvent(v: SessionView, ev: AgentEvent) {
     case 'turn_end': {
       delete v.turnOutputTokens;
       v.streaming = null;
-      v.turnStartedAt = null;
       const ts = ev.completed_at ?? ev.ts;
       let durationMs = ev.duration_ms ?? undefined;
+      if (v.turnWorkedMs != null) {
+        durationMs = v.turnWorkedMs + (v.turnStartedAt == null ? 0 : Math.max(0, ev.ts - v.turnStartedAt));
+      }
+      v.turnStartedAt = null;
+      delete v.turnWorkedMs;
       if (durationMs == null) {
         for (let i = v.items.length - 1; i >= 0; i--) {
           const previous = v.items[i];

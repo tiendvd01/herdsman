@@ -1,3 +1,6 @@
+import { AnimatePresence, motion, useIsPresent } from 'motion/react';
+import { interfaceTransition, useReduceInterfaceMotion } from '@/lib/interfaceMotion';
+import { PanelReveal } from './PanelReveal';
 import { usePathLabel } from '@/lib/homePath';
 import { SidebarLayout } from './SidebarLayout';
 import { TruncatedText } from '@/components/ui/truncated-text';
@@ -57,7 +60,17 @@ export function Sidebar({ pullRequestsByProject }: { pullRequestsByProject?: Rec
 
   return (
     <>
-      {open && width > 0 ? (
+      <PanelReveal width={open ? width : 0} side="left" splitter={
+        <ResizeHandle
+          side="left"
+          label="Resize sidebar"
+          value={width}
+          min={LEFT.min}
+          max={leftMax}
+          onChange={(px) => ui().setSidebarWidth(px)}
+          onReset={() => ui().setSidebarWidth(LEFT.def)}
+        />
+      }>
         <SidebarLayout aria-label="Sidebar" style={{ width }} className="gap-2 pb-2">
           <button
             type="button"
@@ -92,18 +105,8 @@ export function Sidebar({ pullRequestsByProject }: { pullRequestsByProject?: Rec
               )}
             </nav>
           </div>}
-
-          <ResizeHandle
-            side="left"
-            label="Resize sidebar"
-            value={width}
-            min={LEFT.min}
-            max={leftMax}
-            onChange={(px) => ui().setSidebarWidth(px)}
-            onReset={() => ui().setSidebarWidth(LEFT.def)}
-          />
         </SidebarLayout>
-      ) : null}
+      </PanelReveal>
       {creatingFor ? <CreateWorkspaceDialog project={creatingFor} open onOpenChange={(o) => !o && ui().setNewWorkspaceFor(null)} /> : null}
       <AddProjectDialog open={addOpen} onOpenChange={(o) => ui().setAddProjectOpen(o)} />
     </>
@@ -202,7 +205,7 @@ function ProjectNode({ project, reorder, switcher, pulls }: {
           }}
           aria-expanded={!collapsed}
         >
-          <ChevronRight className={cn('size-3.5 shrink-0 text-muted-foreground transition-transform duration-150', !collapsed && 'rotate-90')} />
+          <ChevronRight className={cn('size-3.5 shrink-0 text-muted-foreground transition-transform duration-150 motion-reduce:transition-none', !collapsed && 'rotate-90')} />
           <TruncatedText className={cn('min-w-0 flex-1 truncate text-sm font-medium', selectedProject && 'font-semibold')}>{project.name}</TruncatedText>
           {project.missing ? (
             <Tooltip content="The project folder no longer exists">
@@ -242,8 +245,8 @@ function ProjectNode({ project, reorder, switcher, pulls }: {
           </Button>
         </Tooltip>
       </div>
-      {switcher || !collapsed ? (
-        <ul className="ml-3 mt-1 flex flex-col gap-0.5 border-l border-border pl-1">
+      <AnimatePresence initial={false}>
+        {(switcher || !collapsed) && <ProjectList>
           {workspaces.length === 0 ? <li className="px-2 py-1.5 text-xs text-muted-foreground">No workspaces yet</li> : null}
           {workspaceOrder.order.map((id) => {
             const w = workspacesById.get(id)!;
@@ -304,8 +307,8 @@ function ProjectNode({ project, reorder, switcher, pulls }: {
               </li>
             );
           })}
-        </ul>
-      ) : null}
+        </ProjectList>}
+      </AnimatePresence>
       <RenameDialog
         open={renaming}
         onOpenChange={setRenaming}
@@ -320,5 +323,23 @@ function ProjectNode({ project, reorder, switcher, pulls }: {
       {editingPostscript && <WorktreePostscriptDialog projectId={project.id} onClose={() => setEditingPostscript(false)} />}
       <DeleteProjectDialog project={project} open={deleting} onOpenChange={setDeleting} />
     </div>
+  );
+}
+
+function ProjectList({ children }: { children: React.ReactNode }) {
+  const reduced = useReduceInterfaceMotion();
+  const present = useIsPresent();
+  return (
+    <motion.ul
+      className="ml-3 flex flex-col gap-0.5 overflow-clip border-l border-border pl-1 before:pointer-events-none before:h-0.5 before:shrink-0 before:content-['']"
+      {...(!present && { inert: '' })}
+      aria-hidden={!present || undefined}
+      initial={{ height: reduced ? 'auto' : 0 }}
+      animate={{ height: 'auto' }}
+      exit={{ height: 0, transition: interfaceTransition(reduced, true) }}
+      transition={interfaceTransition(reduced)}
+    >
+      {children}
+    </motion.ul>
   );
 }

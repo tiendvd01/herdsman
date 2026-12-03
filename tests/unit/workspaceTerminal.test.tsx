@@ -19,6 +19,7 @@ vi.mock('@/lib/api', () => ({
     sessionCreate: vi.fn(async (_workspaceId, engine) => ({
       id: 's2', title: 'New session', status: 'idle', engine, pinned_tab: true,
     })),
+    terminalRead: vi.fn(async () => 'Agent terminal output'),
     workspaceTerminalList: vi.fn(async () => []),
     workspaceTerminalCreate: vi.fn(async () => ({ address: 't1', state: 'live' })),
     workspaceTerminalStop: vi.fn(async () => {}),
@@ -36,7 +37,7 @@ function mountWorkspace(empty = false) {
   const client = new QueryClient({ defaultOptions: { queries: { staleTime: Infinity } } });
   client.setQueryData(qk.projects, [{ id: 'p1', name: 'Project' }]);
   client.setQueryData(qk.workspaces('p1', true), [{ id: 'w1', project_id: 'p1', name: 'Workspace' }]);
-  const existing = { id: 's1', title: 'Existing agent', status: 'idle', pinned_tab: true, engine: 'claude' } as Awaited<ReturnType<typeof api.sessionCreate>>;
+  const existing = { id: 's1', hc_terminal: 'agent-t1', title: 'Existing agent', status: 'idle', pinned_tab: true, engine: 'claude' } as Awaited<ReturnType<typeof api.sessionCreate>>;
   const sessions = empty ? [] : [existing];
   client.setQueryData(qk.sessions('w1'), sessions);
   vi.mocked(api.sessionHistory).mockImplementation(async () => [...sessions, ...await Promise.all(vi.mocked(api.sessionCreate).mock.results.map((result) => result.value))]);
@@ -135,12 +136,28 @@ describe('workspace launcher', () => {
     const secondTab = await screen.findByRole('tab', { name: /New session/ });
     const second = screen.getByTestId('session-view-s2');
 
-    expect(original.closest('[role="tabpanel"]')?.hasAttribute('hidden')).toBe(true);
+    expect(original.closest('[role="tabpanel"][hidden]') !== null).toBe(true);
     fireEvent.click(screen.getByRole('tab', { name: /Existing agent/ }));
     expect(screen.getByTestId('session-view-s1')).toBe(original);
-    expect(second.closest('[role="tabpanel"]')?.hasAttribute('hidden')).toBe(true);
+    expect(second.closest('[role="tabpanel"][hidden]') !== null).toBe(true);
     fireEvent.click(secondTab);
     expect(screen.getByTestId('session-view-s2')).toBe(second);
+  });
+
+  it('switches between chat and the selected session log while keeping chat mounted', async () => {
+    renderWorkspace();
+    const chat = screen.getByRole('tab', { name: 'Chat', selected: true });
+    const sessionView = screen.getByTestId('session-view-s1');
+    expect(api.terminalRead).not.toHaveBeenCalled();
+
+    fireEvent.mouseDown(screen.getByRole('tab', { name: 'Log' }), { button: 0 });
+    expect(await screen.findByText('Agent terminal output')).toBeTruthy();
+    expect(api.terminalRead).toHaveBeenCalledWith('agent-t1', 1500);
+    expect(screen.queryByRole('tabpanel', { name: 'Chat' })).toBeNull();
+
+    fireEvent.mouseDown(chat, { button: 0 });
+    expect(screen.getByRole('tabpanel', { name: 'Chat' }).contains(sessionView)).toBe(true);
+    expect(screen.queryByText('Agent terminal output')).toBeNull();
   });
 
   it('switches between terminal and agent tabs and closes the live terminal directly', async () => {

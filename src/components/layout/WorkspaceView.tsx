@@ -1,3 +1,6 @@
+import { LayoutGroup, motion } from 'motion/react';
+import { interfaceTransition, useReduceInterfaceMotion } from '@/lib/interfaceMotion';
+import { toggleSidebar } from '@/lib/sidebarShortcuts';
 import { usePathLabel } from '@/lib/homePath';
 import { FileChanges } from '@/components/files/FileChanges';
 import { FileEditor } from '@/components/files/FileEditor';
@@ -18,6 +21,8 @@ import { Spinner } from '@/components/ui/spinner';
 import { StatusDot } from '@/components/ui/status-dot';
 import { EngineIcon } from '@/components/ui/engine-icon';
 import { WorktreePostscriptStatus } from '@/components/workspace/WorktreePostscriptStatus';
+import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
+import { SessionLog } from '@/components/conversation/SessionLog';
 import { SessionView } from '@/components/conversation/SessionView';
 import { api, errMsg, type WorkspaceTerminalRef } from '@/lib/api';
 import { toast } from '@/components/ui/toast';
@@ -65,7 +70,8 @@ function SidebarToggle() {
         size="icon-sm"
         aria-label={open ? 'Collapse sidebar' : 'Expand sidebar'}
         aria-keyshortcuts={shortcutLabel(binding, true)}
-        onClick={() => useUiStore.getState().setSidebarOpen(!open)}>
+        aria-expanded={open}
+        onClick={() => toggleSidebar('left')}>
         <PanelLeft />
       </Button>
     </Tooltip>
@@ -80,7 +86,8 @@ function RightPanelToggle({ buttonRef }: { buttonRef?: React.Ref<HTMLButtonEleme
       <Button
         variant="ghost"
         size="icon"
-        onClick={() => useUiStore.getState().setRightOpen(!rightOpen)}
+        aria-expanded={rightOpen}
+        onClick={() => toggleSidebar('right')}
         ref={buttonRef}
         data-right-panel-toggle=""
         aria-label={rightOpen ? 'Hide side panel' : 'Show side panel'}
@@ -112,13 +119,14 @@ function TopBar() {
   );
 }
 
-const tabFrame = 'flex shrink-0 items-center rounded-md border border-transparent pr-0.5 transition-colors hover:bg-muted';
+const tabFrame = 'flex shrink-0 items-center rounded-md border border-transparent pr-0.5 transition-colors motion-reduce:transition-none hover:bg-muted';
 const selectedTabFrame = 'border-border bg-muted';
 const tabTrigger = 'max-w-[240px] justify-start gap-1.5 px-2 hover:bg-transparent focus-visible:ring-inset focus-visible:ring-offset-0 touch-none select-none';
 const tabClose = 'size-6 hover:bg-transparent focus-visible:ring-inset focus-visible:ring-offset-0';
 const contentTabFrame = 'm-2 min-h-0 min-w-0 flex-1 flex-col overflow-hidden rounded-lg';
 
 function WorkspacePane({ project, ws, visible }: { project: Project; ws?: Workspace; visible: boolean }) {
+  const reduced = useReduceInterfaceMotion();
   const pathLabel = usePathLabel();
   const workspaceId = ws?.id ?? null;
   const qc = useQueryClient();
@@ -452,8 +460,17 @@ function WorkspacePane({ project, ws, visible }: { project: Project; ws?: Worksp
         <div
           key={key}
           {...tabReorder.row(reorderKey(key))}
-          className={cn(tabFrame, tabReorder.indicator, selected && selectedTabFrame)}
+          className={cn(tabFrame, tabReorder.indicator, '[&>button]:relative', selected && reduced && selectedTabFrame)}
         >
+          {selected && !reduced && (
+            <motion.span
+              aria-hidden="true"
+              layoutId="selected-session"
+              initial={false}
+              transition={interfaceTransition(false)}
+              className="pointer-events-none absolute -inset-px rounded-md border border-border bg-muted"
+            />
+          )}
           <Button
             variant={selected ? 'ghost' : 'muted'}
             size="xs"
@@ -625,9 +642,11 @@ function WorkspacePane({ project, ws, visible }: { project: Project; ws?: Worksp
       />
       <header className="flex h-11 shrink-0 items-center gap-1 border-b border-border bg-surface px-4">
         <SidebarToggle />
-        <div ref={rowRef} data-workspace-tabs data-reorder-scroll onKeyDown={navigateTabs} className="flex min-w-0 items-center gap-1 overflow-x-auto overflow-y-hidden py-0.5 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden" role="tablist" aria-label={ws ? "Workspace tabs" : "Project tabs"}>
-          {order.map((key) => tabNodes.get(key))}
-        </div>
+        <LayoutGroup>
+          <motion.div layoutScroll ref={rowRef} data-workspace-tabs data-reorder-scroll onKeyDown={navigateTabs} className="flex min-w-0 items-center gap-1 overflow-x-auto overflow-y-hidden py-0.5 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden" role="tablist" aria-label={ws ? "Workspace tabs" : "Project tabs"}>
+            {order.map((key) => tabNodes.get(key))}
+          </motion.div>
+        </LayoutGroup>
         {!showEmptySessionLauncher && sessionLauncher}
         <span className="min-w-4 flex-1 self-stretch" />
         <RightPanelToggle buttonRef={rightPanelRef} />
@@ -690,13 +709,29 @@ function SessionTabPanel({ session, ws, id, tabId, visible }: {
   tabId: string;
   visible: boolean;
 }) {
+  const [mode, setMode] = useState('chat');
   const [opened, setOpened] = useState(visible);
   if (visible && !opened) setOpened(true);
 
   return (
     <div role="tabpanel" id={id} aria-labelledby={tabId}
-      hidden={!visible} className={visible ? cn('flex', contentTabFrame) : undefined}>
-      {opened && <SessionView session={session} ws={ws} />}
+      hidden={!visible} className={visible ? 'flex min-h-0 min-w-0 flex-1 flex-col' : undefined}>
+      {opened && (
+        <Tabs value={mode} onValueChange={setMode} className="flex min-h-0 flex-1 flex-col">
+          <div className="shrink-0 border-b border-border px-4">
+            <TabsList aria-label="Session views" variant="line">
+              <TabsTrigger value="chat">Chat</TabsTrigger>
+              <TabsTrigger value="log">Log</TabsTrigger>
+            </TabsList>
+          </div>
+          <TabsContent forceMount value="chat" hidden={mode !== 'chat'} className={cn(mode === 'chat' && 'flex', contentTabFrame)}>
+            <SessionView session={session} ws={ws} />
+          </TabsContent>
+          <TabsContent value="log" className="flex min-h-0 min-w-0 flex-1 flex-col data-[state=inactive]:hidden">
+            {visible && mode === 'log' && <SessionLog terminal={session.hc_terminal} />}
+          </TabsContent>
+        </Tabs>
+      )}
     </div>
   );
 }

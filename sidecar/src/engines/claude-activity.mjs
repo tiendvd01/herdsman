@@ -7,6 +7,15 @@ const todoStatus = { pending: 'pending', in_progress: 'inProgress', completed: '
 const taskStatus = { pending: 'pending', running: 'running', completed: 'completed', failed: 'failed', stopped: 'stopped', killed: 'stopped' };
 const text = (value) => typeof value === 'string' && value.trim() ? value : undefined;
 const seconds = (ms) => Math.round(ms / 100) / 10;
+const claudeLimitLabels = new Map([
+  ['five_hour', 'Claude 5-hour limit'],
+  ['seven_day', 'Claude weekly limit'],
+  ['seven_day_opus', 'Claude weekly Opus limit'],
+  ['seven_day_sonnet', 'Claude weekly Sonnet limit'],
+  ['seven_day_overage_included', 'Claude weekly limit including extra usage'],
+  ['overage', 'Claude extra usage limit'],
+]);
+const percent = (fraction) => Number.isFinite(fraction) && fraction >= 0 ? Math.floor(fraction * 100 + 1e-9) : undefined;
 const active = (status) => status === 'running' || status === 'pending';
 const terminal = (status) => status === 'completed' || status === 'failed' || status === 'stopped';
 
@@ -150,12 +159,19 @@ export function createClaudeActivity(emit, recordedTodos = []) {
         lastLimit = undefined;
         return;
       }
-      const key = `${info.status}:${info.rateLimitType}:${info.resetsAt}`;
+      const blocked = info.status === 'rejected';
+      const threshold = percent(info.surpassedThreshold);
+      const used = percent(info.utilization);
+      const key = JSON.stringify([info.status, info.rateLimitType, info.resetsAt, threshold ?? used]);
       if (key === lastLimit) return;
       lastLimit = key;
-      const reset = new Date(info.resetsAt * 1000);
-      const next = Number.isFinite(reset.getTime()) ? ` Resets ${reset.toLocaleString('en-US')}.` : '';
-      notice(`${info.status === 'rejected' ? 'Claude usage limit reached.' : 'Approaching the Claude usage limit.'}${next}`);
+      const label = claudeLimitLabels.get(info.rateLimitType) ?? 'Claude usage limit';
+      const reset = new Date(Number.isFinite(info.resetsAt) ? info.resetsAt * 1000 : NaN);
+      const next = Number.isFinite(reset.getTime())
+        ? ` Resets ${reset.toLocaleString('en-US', { dateStyle: 'medium', timeStyle: 'short' })}.`
+        : '';
+      const usage = used !== undefined ? ` ${used}% used.` : threshold !== undefined ? ` At least ${threshold}% used.` : '';
+      notice(`${label} ${blocked ? 'reached. Requests are blocked.' : 'almost reached.'}${usage}${next}`, blocked ? 'error' : 'warning');
     },
     system(msg) {
       if (msg.subtype === 'status' && msg.status === 'compacting' && !compactId) {

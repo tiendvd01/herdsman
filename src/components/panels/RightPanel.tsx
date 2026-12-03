@@ -1,3 +1,4 @@
+import { PanelReveal } from '@/components/layout/PanelReveal';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import { Spinner } from '@/components/ui/spinner';
@@ -7,8 +8,8 @@ import { TruncatedText } from '@/components/ui/truncated-text';
 import { Tooltip } from '@/components/ui/tooltip';
 import { HistoryPanel } from '@/components/history/HistoryPanel';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent } from 'react';
-import { Bot, ChevronDown, ChevronRight, FolderTree, GitBranch, History, Maximize2, Minimize2, RefreshCw, ScrollText } from 'lucide-react';
+import { useLayoutEffect, useRef, useState, type KeyboardEvent } from 'react';
+import { Bot, ChevronDown, ChevronRight, FolderTree, GitBranch, History, Maximize2, Minimize2, RefreshCw } from 'lucide-react';
 import { api, errMsg } from '@/lib/api';
 import { qk, useProjects, useSessions, useWorkspaces } from '@/lib/queries';
 import type { AgentNode, ChangedFile, SessionStatus } from '@/lib/types';
@@ -29,7 +30,6 @@ const TABS: { id: RightTab; label: string; Icon: typeof Bot }[] = [
   { id: 'agents', label: 'Agents', Icon: Bot },
   { id: 'files', label: 'Git', Icon: GitBranch },
   { id: 'history', label: 'History', Icon: History },
-  { id: 'log', label: 'Log', Icon: ScrollText },
 ];
 
 import { GitHistoryRows } from './GitHistoryRows';
@@ -49,9 +49,8 @@ export function RightPanel() {
   const workspace = workspaces.data?.find((item) => item.id === workspaceId);
   const worktreeId = workspace?.dir_kind === 'worktree' ? workspace.id : undefined;
   const sessionId = useUiStore((s) => (s.workspaceId ? s.sessionByWorkspace[s.workspaceId] : undefined));
-  if (!open || width === 0) return null;
   return (
-    <aside style={{ width }} className="relative flex h-full shrink-0 flex-col bg-surface after:pointer-events-none after:absolute after:top-11 after:bottom-0 after:left-0 after:border-l after:border-border" aria-label="Side panel">
+    <PanelReveal width={open ? width : 0} side="right" splitter={
       <ResizeHandle
         side="right"
         label="Resize side panel"
@@ -61,94 +60,95 @@ export function RightPanel() {
         onChange={(px) => useUiStore.getState().setRightWidth(px)}
         onReset={() => useUiStore.getState().setRightWidth(RIGHT.def)}
       />
-      <div data-tauri-drag-region className="h-11 shrink-0 border-b border-border" />
-      <Tabs value={tab} onValueChange={(value) => useUiStore.getState().setRightTab(value as RightTab)}
-        activationMode="manual" className="flex min-h-0 flex-1 flex-col">
-        <div className="flex h-11 shrink-0 items-center justify-between gap-2 border-b border-border px-3">
-          <TabsList aria-label="Side panel content" className="h-auto gap-1 bg-transparent p-0">
-            {TABS.map(({ id, label, Icon }) => (
-              <Tooltip key={id} content={label}>
-                <TabsTrigger
-                  value={id}
-                  aria-label={label}
-                  className={cn(
-                    'size-8 shrink-0 justify-center border-0 p-0 transition-colors motion-reduce:transition-none',
-                    'hover:bg-accent active:bg-accent aria-selected:bg-secondary aria-selected:text-secondary-foreground',
-                    'aria-selected:hover:bg-accent aria-selected:hover:text-accent-foreground',
-                  )}
-                >
-                  <Icon aria-hidden="true" />
-                </TabsTrigger>
-              </Tooltip>
-            ))}
-          </TabsList>
-          <Button
-            variant="ghost"
-            size="icon"
-            onClick={() => useUiStore.getState().setRightWidth(wide ? RIGHT.def : RIGHT.wide)}
-            aria-label={wide ? 'Narrow side panel' : 'Widen side panel'}
-            title={wide ? 'Narrow side panel' : 'Widen side panel'}
-          >
-            {wide ? <Minimize2 className="size-[15px]" /> : <Maximize2 className="size-[15px]" />}
-          </Button>
-        </div>
-        <TabsContent value="agents" className="min-h-0 flex-1 overflow-y-auto">{tab === 'agents' && <AgentsPanel sessionId={sessionId} />}</TabsContent>
-        <TabsContent value="files" className="flex min-h-0 flex-1 flex-col overflow-hidden data-[state=inactive]:hidden">{tab === 'files' && <GitPanel projectId={projectId} workspaceId={workspaceId} graphRatio={graphRatio} setGraphRatio={setGraphRatio} />}</TabsContent>
-        <TabsContent value="project-files" className="flex min-h-0 flex-1 flex-col overflow-y-auto data-[state=inactive]:hidden">
-          {tab === 'project-files' && (
-            <section aria-label="Files" className="flex min-h-0 flex-1 flex-col">
-              {project ? (
-                <>
-                  <div className={filePanelHeader}>
-                    <FolderTree className="size-4 shrink-0 text-muted-foreground" />
-                    <h2 className="min-w-0 text-xs font-medium">
-                      <TruncatedText className="block truncate">{project.name}</TruncatedText>
-                    </h2>
-                  </div>
-                  <div className="flex min-h-0 flex-1 flex-col px-2 py-2">
-                    {workspaceId && !workspace ? (
-                      workspaces.isPending ? (
-                        <p role="status" className="flex items-center gap-2 px-3 py-2 text-xs text-muted-foreground">
-                          <Spinner label="Loading" />Loading files…
-                        </p>
-                      ) : (
-                        <Alert variant="destructive">
-                          <AlertDescription>{workspaces.error ? errMsg(workspaces.error) : 'The workspace folder is unavailable.'}</AlertDescription>
-                        </Alert>
-                      )
-                    ) : (
-                      <FileTree key={worktreeId ?? project.id} project={project} workspaceId={worktreeId} />
+    }>
+      <aside style={{ width }} className="relative flex h-full shrink-0 flex-col bg-surface after:pointer-events-none after:absolute after:top-11 after:bottom-0 after:left-0 after:border-l after:border-border" aria-label="Side panel">
+        <div data-tauri-drag-region className="h-11 shrink-0 border-b border-border" />
+        <Tabs value={tab} onValueChange={(value) => useUiStore.getState().setRightTab(value as RightTab)}
+          activationMode="manual" className="flex min-h-0 flex-1 flex-col">
+          <div className="flex h-11 shrink-0 items-center justify-between gap-2 border-b border-border px-3">
+            <TabsList aria-label="Side panel content" className="h-auto gap-1 bg-transparent p-0">
+              {TABS.map(({ id, label, Icon }) => (
+                <Tooltip key={id} content={label}>
+                  <TabsTrigger
+                    value={id}
+                    aria-label={label}
+                    className={cn(
+                      'size-8 shrink-0 justify-center border-0 p-0 transition-colors motion-reduce:transition-none',
+                      'hover:bg-accent active:bg-accent aria-selected:bg-secondary aria-selected:text-secondary-foreground',
+                      'aria-selected:hover:bg-accent aria-selected:hover:text-accent-foreground',
                     )}
-                  </div>
-                </>
-              ) : (
-                <EmptyState className="m-3">
-                  <EmptyHeader>
-                    <EmptyMedia><FolderTree /></EmptyMedia>
-                    <EmptyDescription>Select a project to browse files.</EmptyDescription>
-                  </EmptyHeader>
-                </EmptyState>
-              )}
-            </section>
-          )}
-        </TabsContent>
-        <TabsContent value="history" forceMount className="flex min-h-0 flex-1 flex-col overflow-hidden data-[state=inactive]:hidden">
-          <HistoryPanel workspaceId={workspaceId} selectedSessionId={sessionId} active={tab === 'history'} />
-        </TabsContent>
-        <TabsContent value="log" className="flex min-h-0 flex-1 flex-col overflow-y-auto data-[state=inactive]:hidden">{tab === 'log' && <LogPanel workspaceId={workspaceId} sessionId={sessionId} />}</TabsContent>
-      </Tabs>
-    </aside>
+                  >
+                    <Icon aria-hidden="true" />
+                  </TabsTrigger>
+                </Tooltip>
+              ))}
+            </TabsList>
+            <Button
+              variant="ghost"
+              size="icon"
+              onClick={() => useUiStore.getState().setRightWidth(wide ? RIGHT.def : RIGHT.wide)}
+              aria-label={wide ? 'Narrow side panel' : 'Widen side panel'}
+              title={wide ? 'Narrow side panel' : 'Widen side panel'}
+            >
+              {wide ? <Minimize2 className="size-[15px]" /> : <Maximize2 className="size-[15px]" />}
+            </Button>
+          </div>
+          <TabsContent value="agents" className="min-h-0 flex-1 overflow-y-auto">{tab === 'agents' && <AgentsPanel sessionId={sessionId} />}</TabsContent>
+          <TabsContent value="files" className="flex min-h-0 flex-1 flex-col overflow-hidden data-[state=inactive]:hidden">{tab === 'files' && <GitPanel projectId={projectId} workspaceId={workspaceId} graphRatio={graphRatio} setGraphRatio={setGraphRatio} />}</TabsContent>
+          <TabsContent value="project-files" className="flex min-h-0 flex-1 flex-col overflow-y-auto data-[state=inactive]:hidden">
+            {tab === 'project-files' && (
+              <section aria-label="Files" className="flex min-h-0 flex-1 flex-col">
+                {project ? (
+                  <>
+                    <div className={filePanelHeader}>
+                      <FolderTree className="size-4 shrink-0 text-muted-foreground" />
+                      <h2 className="min-w-0 text-xs font-medium">
+                        <TruncatedText className="block truncate">{project.name}</TruncatedText>
+                      </h2>
+                    </div>
+                    <div className="flex min-h-0 flex-1 flex-col px-2 py-2">
+                      {workspaceId && !workspace ? (
+                        workspaces.isPending ? (
+                          <p role="status" className="flex items-center gap-2 px-3 py-2 text-xs text-muted-foreground">
+                            <Spinner label="Loading" />Loading files…
+                          </p>
+                        ) : (
+                          <Alert variant="destructive">
+                            <AlertDescription>{workspaces.error ? errMsg(workspaces.error) : 'The workspace folder is unavailable.'}</AlertDescription>
+                          </Alert>
+                        )
+                      ) : (
+                        <FileTree key={worktreeId ?? project.id} project={project} workspaceId={worktreeId} />
+                      )}
+                    </div>
+                  </>
+                ) : (
+                  <EmptyState className="m-3">
+                    <EmptyHeader>
+                      <EmptyMedia><FolderTree /></EmptyMedia>
+                      <EmptyDescription>Select a project to browse files.</EmptyDescription>
+                    </EmptyHeader>
+                  </EmptyState>
+                )}
+              </section>
+            )}
+          </TabsContent>
+          <TabsContent value="history" forceMount className="flex min-h-0 flex-1 flex-col overflow-hidden data-[state=inactive]:hidden">
+            <HistoryPanel workspaceId={workspaceId} selectedSessionId={sessionId} active={tab === 'history'} />
+          </TabsContent>
+        </Tabs>
+      </aside>
+    </PanelReveal>
   );
 }
 
-function SectionHead({ title, desc, children }: { title: string; desc: React.ReactNode; children?: React.ReactNode }) {
+function SectionHead({ title, desc }: { title: string; desc: React.ReactNode }) {
   return (
     <div className="flex items-center justify-between gap-2">
       <div className="flex min-w-0 flex-col gap-0.5">
         <h2 className="text-sm font-semibold">{title}</h2>
         <span className="text-xs text-muted-foreground">{desc}</span>
       </div>
-      {children}
     </div>
   );
 }
@@ -457,50 +457,5 @@ function ChangesPanel({ projectId, workspaceId }: { projectId: string | null; wo
         ) : null}
       </div>
     </section>
-  );
-}
-
-// ── Log (FR-024): the agent's real terminal screen ──
-function LogPanel({ workspaceId, sessionId }: { workspaceId: string | null; sessionId?: string }) {
-  const { data: sessions, isLoading, error } = useSessions(workspaceId);
-  const s = sessions?.find((x) => x.id === sessionId);
-  return (
-    <section aria-label="Log" className="flex min-h-0 flex-1 flex-col gap-3 p-4">
-      <SectionHead title="Log" desc="Terminal in hc, for debugging only">
-        {s?.hc_terminal ? (
-          <code className="h-6 shrink-0 rounded-md border border-border px-2 font-mono text-xs leading-5">hc attach {s.hc_terminal}</code>
-        ) : null}
-      </SectionHead>
-      {sessionId && sessions === undefined && isLoading ? <Loading /> : sessionId && sessions === undefined && error ? <LoadError error={error} /> : !s ? <Empty>Pick a session.</Empty> : !s.hc_terminal ? <Empty>This session has no terminal in hc yet.</Empty> : <TerminalView terminal={s.hc_terminal} fill />}
-    </section>
-  );
-}
-
-// Strip ANSI/OSC control codes from text read out of hc.
-// eslint-disable-next-line no-control-regex
-const ANSI = /\x1b\[[0-9;?]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(\x07|\x1b\\)/g;
-
-function TerminalView({ terminal, height, fill }: { terminal: string; height?: number; fill?: boolean }) {
-  const ref = useRef<HTMLPreElement>(null);
-  const { data, error, isLoading } = useQuery({ queryKey: ['term', terminal], queryFn: () => api.terminalRead(terminal, 1500), refetchInterval: 1000 });
-  useEffect(() => {
-    const el = ref.current;
-    if (el && el.scrollHeight - el.scrollTop - el.clientHeight < 60) el.scrollTop = el.scrollHeight;
-  }, [data]);
-  if (data === undefined && isLoading) return <Loading />;
-  if (data === undefined && error) return <LoadError error={error} />;
-  if (!data) return <Empty>No terminal output yet.</Empty>;
-  return (
-    <pre
-      ref={ref}
-      className={cn(
-        'm-0 overflow-auto rounded-lg border border-border bg-term-bg px-3 py-3 font-mono text-content-code leading-[1.8] text-term-fg whitespace-pre-wrap',
-        fill && 'min-h-[560px] flex-1',
-      )}
-      style={height ? { height } : undefined}
-      data-testid="terminal-view"
-    >
-      {data.replace(ANSI, '')}
-    </pre>
   );
 }

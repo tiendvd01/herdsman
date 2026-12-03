@@ -23,6 +23,8 @@ it.each(['Claude', 'Codex'])('shows and restores live elapsed time for %s', (age
   const ts = Date.now();
   const store = useSessionStore.getState();
   const start = { type: 'status', state: 'working', kind: null, seq: 1, ts } as const;
+  const pause = { ...start, state: 'blocked', kind: 'permission', seq: 2, ts: ts + 2000 } as const;
+  const resume = { ...start, seq: 3, ts: ts + 3000 };
   store.applyEvents('session', [start]);
   const open = (id = 'session') => <MessageList sessionId={id} working agentName={agentName} />;
   const view = render(open());
@@ -33,12 +35,14 @@ it.each(['Claude', 'Codex'])('shows and restores live elapsed time for %s', (age
   act(() => store.applyEvents('session', [
     { type: 'delta', message_id: 'message', text: 'Still here', seq: null, ts: Date.now() },
     { type: 'turn_usage', output_tokens: 120, seq: null, ts: Date.now() },
-    { ...start, state: 'blocked', kind: 'permission', seq: 2, ts: Date.now() },
+    pause,
   ]));
   expect(screen.getByText('Still here')).toBeTruthy();
+  expect(screen.getByText('Waiting for input (2s · ↓ 120 tokens)')).toBeTruthy();
   act(() => vi.advanceTimersByTime(1000));
-  expect(screen.getByText('Working (3s · ↓ 120 tokens)')).toBeTruthy();
-  act(() => store.applyEvents('session', [{ ...start, seq: 3, ts: Date.now() }]));
+  expect(screen.getByText('Waiting for input (2s · ↓ 120 tokens)')).toBeTruthy();
+  act(() => store.applyEvents('session', [resume]));
+  expect(screen.getByText('Working (2s · ↓ 120 tokens)')).toBeTruthy();
 
   store.applyEvents('other', [{ ...start, ts: Date.now() }]);
   view.rerender(open('other'));
@@ -46,19 +50,24 @@ it.each(['Claude', 'Codex'])('shows and restores live elapsed time for %s', (age
   view.unmount();
   store.release('session');
   vi.advanceTimersByTime(60_000);
-  store.applyEvents('session', [start]);
+  store.applyEvents('session', [start, pause, resume]);
   render(open());
-  expect(screen.getByText('Working (1m 3s)')).toBeTruthy();
+  expect(screen.getByText('Working (1m 2s)')).toBeTruthy();
   act(() => store.applyEvents('session', [{ type: 'turn_usage', output_tokens: 150, seq: null, ts: Date.now() }]));
-  expect(screen.getByText('Working (1m 3s · ↓ 150 tokens)')).toBeTruthy();
+  expect(screen.getByText('Working (1m 2s · ↓ 150 tokens)')).toBeTruthy();
 
   act(() => store.applyEvents('session', [
-    { type: 'turn_end', seq: 2, interrupted: true, ts: Date.now() },
-    { ...start, state: 'idle', seq: 3, ts: Date.now() },
+    { ...pause, seq: 4, ts: Date.now() },
+  ]));
+  act(() => vi.advanceTimersByTime(10_000));
+  expect(screen.getByText('Waiting for input (1m 2s · ↓ 150 tokens)')).toBeTruthy();
+  act(() => store.applyEvents('session', [
+    { type: 'turn_end', seq: 5, interrupted: true, ts: Date.now(), duration_ms: 73000 },
+    { ...start, state: 'idle', seq: 6, ts: Date.now() },
   ]));
   expect(screen.queryByText(/^Working \(/)).toBeNull();
-  expect(screen.getByText(/stopped/)).toBeTruthy();
-  act(() => store.applyEvents('session', [{ ...start, seq: 4, ts: Date.now() }]));
+  expect(screen.getByText(/Worked for 1m 2s · stopped/)).toBeTruthy();
+  act(() => store.applyEvents('session', [{ ...start, seq: 7, ts: Date.now() }]));
   expect(screen.getByText('Working (0s)')).toBeTruthy();
 });
 

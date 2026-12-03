@@ -2,7 +2,7 @@
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { skipToken, useQuery } from '@tanstack/react-query';
 import { useVirtualizer } from '@tanstack/react-virtual';
-import { AlertCircle, ArrowUp, FileIcon, Info, Terminal } from 'lucide-react';
+import { AlertCircle, ArrowUp, FileIcon, Info, Terminal, TriangleAlert } from 'lucide-react';
 import { useSessionStore, type Item } from '@/stores/useSessionStore';
 import { api, errMsg } from '@/lib/api';
 import { toast } from '@/components/ui/toast';
@@ -375,18 +375,24 @@ function ItemView({ item, sessionId, onSelect, openFile }: {
         </div>
       );
     }
-    case 'notice':
+    case 'notice': {
+      const { Icon, style } = {
+        info: { Icon: Info, style: 'border-border bg-background' },
+        warning: { Icon: TriangleAlert, style: 'border-warn-border bg-warn-bg text-warn-fg' },
+        error: { Icon: AlertCircle, style: 'border-destructive/40 bg-danger-bg text-destructive' },
+      }[item.tone];
       return (
         <div className="pt-6">
           <div
             role={item.tone === 'error' ? 'alert' : 'status'}
-            className={`flex items-start gap-3 rounded-lg border px-4 py-3 text-xs ${item.tone === 'error' ? 'border-destructive/40 bg-danger-bg text-destructive' : 'border-border bg-background'}`}
+            className={`flex items-start gap-3 rounded-lg border px-4 py-3 text-xs ${style}`}
           >
-            {item.tone === 'error' ? <AlertCircle className="mt-0.5 size-4 shrink-0" /> : <Info className="mt-0.5 size-4 shrink-0" />}
+            <Icon aria-hidden="true" className="mt-0.5 size-4 shrink-0" />
             <span className="whitespace-pre-wrap break-words">{item.text}</span>
           </div>
         </div>
       );
+    }
   }
 }
 
@@ -395,20 +401,23 @@ function formatElapsed(seconds: number) {
   return `${minutes ? `${minutes}m ` : ''}${seconds % 60}s`;
 }
 
-function WorkingDetails({ startedAt, outputTokens }: { startedAt: number; outputTokens?: number }) {
+function WorkingDetails({ startedAt, workedMs, outputTokens }: { startedAt: number | null; workedMs: number; outputTokens?: number }) {
   const [now, setNow] = useState(Date.now);
   useEffect(() => {
+    if (startedAt == null) return;
+    const resumedAt = startedAt;
     let timeout: number;
     function tick() {
       const current = Date.now();
       setNow(current);
-      const elapsed = Math.max(0, current - startedAt);
+      const elapsed = workedMs + Math.max(0, current - resumedAt);
       timeout = window.setTimeout(tick, 1000 - (elapsed % 1000));
     }
     tick();
     return () => window.clearTimeout(timeout);
-  }, [startedAt]);
-  const seconds = Math.max(0, Math.floor((now - startedAt) / 1000));
+  }, [startedAt, workedMs]);
+  const elapsed = workedMs + (startedAt == null ? 0 : Math.max(0, now - startedAt));
+  const seconds = Math.floor(elapsed / 1000);
   const tokens = outputTokens == null ? '' : ` · ↓ ${outputTokens.toLocaleString()} tokens`;
   return ` (${formatElapsed(seconds)}${tokens})`;
 }
@@ -422,6 +431,8 @@ function StreamRow({ sessionId, show, working, agentName, openFile }: {
 }) {
   const text = useSessionStore((s) => s.sessions[sessionId]?.streaming?.text);
   const startedAt = useSessionStore((s) => s.sessions[sessionId]?.turnStartedAt);
+  const workedMs = useSessionStore((s) => s.sessions[sessionId]?.turnWorkedMs);
+  const blocked = useSessionStore((s) => s.sessions[sessionId]?.status === 'blocked');
   const outputTokens = useSessionStore((s) => s.sessions[sessionId]?.turnOutputTokens);
   const lastKind = useSessionStore((s) => {
     const items = s.sessions[sessionId]?.items;
@@ -441,7 +452,12 @@ function StreamRow({ sessionId, show, working, agentName, openFile }: {
         {working && (
           <div className="flex items-center gap-2 font-sans text-sm tabular-nums text-muted-foreground">
             <span aria-hidden="true" className="size-1.5 shrink-0 rounded-full bg-current" />
-            <span>Working{startedAt != null && <WorkingDetails key={`${sessionId}:${startedAt}`} startedAt={startedAt} outputTokens={outputTokens} />}</span>
+            <span>
+              {blocked ? 'Waiting for input' : 'Working'}
+              {(startedAt != null || workedMs != null) && (
+                <WorkingDetails key={`${sessionId}:${startedAt}`} startedAt={startedAt} workedMs={workedMs ?? 0} outputTokens={outputTokens} />
+              )}
+            </span>
           </div>
         )}
       </div>

@@ -75,6 +75,22 @@ function openPalette(showSidebar = false) {
 }
 
 describe('CommandDialog', () => {
+  it('focuses search on open and restores the invoking control on Escape', async () => {
+    render(<QueryClientProvider client={new QueryClient()}>
+      <button onClick={() => useUiStore.getState().setCmdOpen(true)}>Open commands</button>
+      <CommandDialog />
+    </QueryClientProvider>);
+
+    const trigger = screen.getByRole('button', { name: 'Open commands' });
+    trigger.focus();
+    fireEvent.click(trigger);
+    const search = screen.getByRole('combobox', { name: 'Search sessions, projects or commands' });
+    expect(document.activeElement).toBe(search);
+
+    fireEvent.keyDown(search, { key: 'Escape' });
+    await waitFor(() => expect(document.activeElement).toBe(trigger));
+  });
+
   it('retains the query through scope changes and opens an archived session', async () => {
     const input = openPalette(true);
     expect(await screen.findByText('Recent workspaces')).toBeTruthy();

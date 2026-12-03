@@ -64,7 +64,7 @@ describe('closing the last workspace session', () => {
     expect(screen.getByText(/stops the agent/)).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
     expect(api.sessionClose).not.toHaveBeenCalled();
-    expect(screen.getByRole('tab')).toBeTruthy();
+    expect(screen.getByRole('tab', { name: /Final task/ })).toBeTruthy();
     expect(useUiStore.getState().workspaceId).toBe('w1');
   });
 

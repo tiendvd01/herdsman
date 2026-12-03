@@ -180,16 +180,16 @@ it('groups the current workspace changes and keeps the same diff when switching 
   expect(folder('ui').getAttribute('aria-expanded')).toBe('true');
   expect(screen.queryByRole('button', { name: 'lib' })).toBeNull();
   expect(screen.getByRole('heading', { name: 'Changes (1)' })).toBeTruthy();
-  act(() => useUiStore.setState({ rightTab: 'log' }));
+  act(() => useUiStore.setState({ rightTab: 'history' }));
   act(() => useUiStore.setState({ rightTab: 'files' }));
   expect(toggle().getAttribute('aria-pressed')).toBe('true');
 });
 
-it('restores the Agents tab when an older preference selected Tasks', async () => {
+it.each(['tasks', 'log'])('restores the Agents tab when an older preference selected %s', async (rightTab) => {
   const stored = JSON.parse(localStorage.getItem('herdsman-ui')!);
   localStorage.setItem('herdsman-ui', JSON.stringify({
     ...stored,
-    state: { ...stored.state, rightTab: 'tasks' },
+    state: { ...stored.state, rightTab },
   }));
   await useUiStore.persist.rehydrate();
   expect(useUiStore.getState().rightTab).toBe('agents');

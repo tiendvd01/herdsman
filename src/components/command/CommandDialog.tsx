@@ -39,6 +39,7 @@ export function CommandDialog() {
   const qc = useQueryClient();
   const open = useUiStore((s) => s.cmdOpen);
   const setOpen = useUiStore((s) => s.setCmdOpen);
+  const previousFocus = useRef<HTMLElement | null>(null);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -92,13 +93,27 @@ export function CommandDialog() {
   return (
     <D.Root open={open} onOpenChange={setOpen}>
       <D.Portal>
-        <D.Overlay className="fixed inset-0 z-50 bg-scrim" />
+        <D.Overlay className="command-backdrop fixed inset-0 z-50 bg-scrim" />
         <D.Content
           aria-describedby={undefined}
-          className="fixed left-1/2 top-[min(12%,120px)] z-50 flex max-h-[82%] w-[min(600px,calc(100%-32px))] -translate-x-1/2 flex-col overflow-hidden rounded-xl border border-border bg-surface focus:outline-none"
+          {...(!open && { inert: '' })}
+          onOpenAutoFocus={() => {
+            previousFocus.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+          }}
+          onCloseAutoFocus={(event) => {
+            event.preventDefault();
+            const target = previousFocus.current;
+            previousFocus.current = null;
+            if (!target || useUiStore.getState().cmdOpen || document.activeElement !== document.body) return;
+            const destination = target.isConnected && !target.closest('[inert], [hidden]')
+              ? target
+              : document.querySelector<HTMLElement>('main');
+            destination?.focus({ preventScroll: true });
+          }}
+          className="command-palette fixed left-1/2 top-[min(12%,120px)] z-50 flex max-h-[82%] w-[min(600px,calc(100%-32px))] -translate-x-1/2 flex-col overflow-hidden rounded-xl border border-border bg-surface focus:outline-none"
         >
           <D.Title className="sr-only">Command menu</D.Title>
-          {open ? <CommandBody close={() => setOpen(false)} /> : null}
+          <CommandBody close={() => setOpen(false)} />
         </D.Content>
       </D.Portal>
     </D.Root>
@@ -292,8 +307,8 @@ function CommandBody({ close }: { close: () => void }) {
     { label: `New workspace in ${project?.name ?? 'project'}`, kbd: hotkey('new-workspace'), Icon: Plus, run: () => { if (project) { ui.setScreen('projects'); ui.setNewWorkspaceFor(project.id); } }, show: !!project },
     { label: 'New session in workspace', kbd: hotkey('new-session'), Icon: SquarePlus, run: () => ui.setSessionLauncherOpen(true), show: !!ws && ws.archived_at === null },
     { label: 'Add project', kbd: hotkey('add-project'), Icon: FolderPlus, run: () => { ui.setScreen('projects'); ui.setAddProjectOpen(true); } },
-    { label: sidebarOpen ? 'Hide sidebar' : 'Show sidebar', kbd: hotkey('sidebar'), Icon: PanelLeft, run: () => ui.setSidebarOpen(!sidebarOpen) },
-    { label: rightOpen ? 'Hide side panel' : 'Show side panel', kbd: hotkey('side-panel'), Icon: PanelRight, run: () => ui.setRightOpen(!rightOpen) },
+    { label: sidebarOpen ? 'Hide sidebar' : 'Show sidebar', kbd: hotkey('sidebar'), Icon: PanelLeft, run: () => toggleSidebar('left') },
+    { label: rightOpen ? 'Hide side panel' : 'Show side panel', kbd: hotkey('side-panel'), Icon: PanelRight, run: () => toggleSidebar('right') },
     { label: 'Toggle theme', kbd: hotkey('theme'), Icon: Moon, run: cycleTheme },
     // Spec 006: zoom and content text size
     { label: `Zoom in (${formatZoom(zoom)})`, kbd: hotkey('in'), Icon: ZoomIn, run: ui.zoomIn, keywords: 'zoom bigger larger' },
@@ -367,7 +382,6 @@ function CommandBody({ close }: { close: () => void }) {
             aria-controls={resultsId}
             aria-activedescendant={selectedEntry ? optionId(selectedEntry.key) : undefined}
             aria-label="Search sessions, projects or commands"
-            autoFocus
             value={q}
             onChange={(e) => setQ(e.target.value)}
             onKeyDown={(e) => {
