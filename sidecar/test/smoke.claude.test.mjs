@@ -161,3 +161,46 @@ test('Claude Bash finds tools on the PATH the app passes, not the launcher PATH'
     fs.rmSync(bin, { recursive: true, force: true });
   }
 });
+
+test('Claude session commands return a side answer and a resumable fork', {
+  skip: process.env.HERDSMAN_SKIP_SMOKE === '1', timeout: 90000,
+}, async () => {
+  const { getSessionMessages } = await import('@anthropic-ai/claude-agent-sdk');
+  const dataDir = tmpDataDir();
+  const cwd = path.join(dataDir, 'workspace');
+  fs.mkdirSync(cwd);
+  const sc = await startSidecar({ dataDir, cwd, engine: 'claude', model: CLAUDE_SMOKE_MODEL });
+  let client;
+  try {
+    client = await Client.connect(sc.sock);
+    await client.hello();
+    await client.subscribe(0);
+    client.send({ cmd: 'fork_session', req: 1 });
+    assert.equal((await client.waitFor((e) => e.req === 1)).type, 'error');
+    client.send({ cmd: 'prompt', text: 'The config is basalt-6193.toml. Acknowledge with OK.' });
+    const started = await client.waitFor((e) => e.type === 'engine_session' && e.engine_session_id, 25000);
+    await client.waitFor((e) => e.type === 'status' && e.kind === 'turn_complete', 35000);
+
+    client.send({ cmd: 'side_question', question: 'Name the config file exactly.', req: 2 });
+    const answer = await client.waitFor((e) => e.req === 2, 30000);
+    assert.equal(answer.type, 'side_answer', JSON.stringify(answer));
+    assert.match(answer.answer, /basalt-6193\.toml/);
+
+    client.send({ cmd: 'fork_session', req: 3 });
+    const fork = await client.waitFor((e) => e.req === 3);
+    assert.equal(fork.type, 'forked', JSON.stringify(fork));
+    assert.notEqual(fork.engine_session_id, started.engine_session_id);
+    assert.equal(fork.permission_mode, 'ask');
+    assert.ok(fork.model);
+    for (const id of [started.engine_session_id, fork.engine_session_id]) {
+      const messages = await getSessionMessages(id, { dir: cwd });
+      const users = messages.filter(({ type }) => type === 'user');
+      assert.equal(users.length, 1);
+      assert.match(JSON.stringify(users[0]), /basalt-6193\.toml/);
+    }
+  } finally {
+    client?.close();
+    await sc.stop();
+    fs.rmSync(dataDir, { recursive: true, force: true });
+  }
+});

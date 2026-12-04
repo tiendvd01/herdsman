@@ -38,7 +38,8 @@ interface FileState {
   active: Record<string, string | undefined>;
   open: (project: Project, path: string, name: string, workspaceId?: string) => Promise<void>;
   openSessionFile: (sessionId: string, path: string, isCurrent: () => boolean, position?: FilePosition, allowExternal?: boolean) => Promise<void>;
-  activate: (projectId: string, id?: string) => void;
+  activate: (projectId: string, id?: string) => Promise<void>;
+  refresh: (id: string) => void;
   edit: (id: string, draft: string) => void;
   save: (id: string) => Promise<void>;
   close: (id: string) => void;
@@ -47,6 +48,31 @@ interface FileState {
 export const useFileStore = create<FileState>((set, get) => {
   function update(id: string, apply: (file: FileTab) => FileTab) {
     set((state) => ({ tabs: state.tabs.map((file) => file.id === id ? apply(file) : file) }));
+  }
+
+  const reads = new WeakMap<FileTab, Promise<void>>();
+
+  function refresh(tab: FileTab) {
+    if (tab.saving || isDirty(tab)) return;
+    const pending = reads.get(tab);
+    if (pending) return pending;
+
+    const settle = (patch: Partial<FileTab>) => update(tab.id, (file) => file === tab ? { ...file, ...patch } : file);
+    const read = (async () => {
+      try {
+        const scope = tab.workspaceId ? [tab.workspaceId] as const : [] as const;
+        const document = tab.path.startsWith('/')
+          ? await api.absoluteFileRead(tab.path)
+          : await api.projectFileRead(tab.projectId, tab.path, ...scope);
+        if (document.text !== tab.document?.text || document.writable !== tab.document?.writable || tab.loadError) {
+          settle({ document, draft: document.text, loadError: undefined });
+        }
+      } catch (error) {
+        settle({ loadError: errMsg(error) });
+      }
+    })();
+    reads.set(tab, read);
+    return read.finally(() => reads.delete(tab));
   }
 
   return {
@@ -71,27 +97,22 @@ export const useFileStore = create<FileState>((set, get) => {
       };
     }),
     active: {},
-    activate: (projectId, id) => set((state) => ({ active: { ...state.active, [projectId]: id } })),
+    activate: async (projectId, id) => {
+      set((state) => ({ active: { ...state.active, [projectId]: id } }));
+      const tab = get().tabs.find((file) => file.id === id);
+      if (tab && (tab.document || tab.loadError)) await refresh(tab);
+    },
     open: async (project, path, name, workspaceId) => {
       const projectId = project.id;
       const scope = workspaceId ? [workspaceId] as const : [] as const;
       const id = JSON.stringify([projectId, path, ...scope]);
-      const existing = get().tabs.find((file) => file.id === id);
-      get().activate(projectId, id);
-      if (existing) return;
+      if (get().tabs.some((file) => file.id === id)) return get().activate(projectId, id);
       const tab = { id, openedId: crypto.randomUUID(), projectId, workspaceId, path, name };
-      set((state) => ({ tabs: [...state.tabs, tab] }));
-      const settle = (patch: Partial<FileTab>) => update(id, (file) => file === tab ? { ...file, ...patch } : file);
-      try {
-        const document = path.startsWith('/')
-          ? await api.absoluteFileRead(path)
-          : await api.projectFileRead(projectId, path, ...scope);
-        settle({ document, draft: document.text });
-      } catch (error) {
-        settle({ loadError: errMsg(error) });
-      }
+      set((state) => ({ tabs: [...state.tabs, tab], active: { ...state.active, [projectId]: id } }));
+      await refresh(tab);
     },
     openSessionFile: async (sessionId, reference, isCurrent, position, allowExternal) => {
+      const previousTabs = get().tabs;
       const { projectId, path, document } = await api.sessionFileRead(sessionId, reference, allowExternal);
       if (!isCurrent()) return;
       const id = JSON.stringify([projectId, path]);
@@ -99,7 +120,13 @@ export const useFileStore = create<FileState>((set, get) => {
         const active = { ...state.active, [projectId]: id };
         const existing = state.tabs.find((file) => file.id === id);
         if (existing?.document) {
-          return position ? { active, tabs: state.tabs.map((file) => file === existing ? { ...file, position } : file) } : { active };
+          const refresh = previousTabs.includes(existing) && !existing.saving && !isDirty(existing);
+          const tab = {
+            ...existing,
+            ...(refresh ? { document, draft: document.text, loadError: undefined } : {}),
+            ...(position ? { position } : {}),
+          };
+          return { active, tabs: state.tabs.map((file) => file === existing ? tab : file) };
         }
         const tab = {
           id, openedId: existing?.openedId ?? crypto.randomUUID(), projectId, path,
@@ -110,6 +137,10 @@ export const useFileStore = create<FileState>((set, get) => {
           : [...state.tabs, tab];
         return { active, tabs };
       });
+    },
+    refresh: (id) => {
+      const tab = get().tabs.find((file) => file.id === id);
+      if (tab) void refresh(tab);
     },
     edit: (id, draft) => update(id, (file) => ({ ...file, draft })),
     save: async (id) => {

@@ -659,6 +659,7 @@ export function createCodexEngine(ctx) {
       });
     },
     async interrupt() {
+      for (const controller of approvals.values()) controller.abort();
       if (turnId) await rpc.request('turn/interrupt', { threadId, turnId });
       else if (active) interruptOnStart = true;
     },

@@ -31,7 +31,9 @@ const fill: Record<UsageLevel, string> = {
 export function AccountUsage() {
   const client = useQueryClient();
   const desktop = isTauri();
-  useQueries({ queries: engines.map((engine) => ({ ...usageQuery(engine), enabled: desktop })) });
+  const usage = useQueries({
+    queries: engines.map((engine) => ({ ...usageQuery(engine), enabled: desktop })),
+  });
   useEffect(() => {
     if (!desktop) return;
     const refresh = () => {
@@ -48,8 +50,9 @@ export function AccountUsage() {
     return () => window.clearInterval(timer);
   }, [limits]);
   const now = Date.now();
-  const providers = engines.map((engine) => {
-    const snapshot = limits[engine];
+  const providers = engines.map((engine, index) => {
+    const unavailable = desktop && (usage[index].isError || usage[index].data === null);
+    const snapshot = unavailable ? undefined : limits[engine];
     const week = limitView(snapshot?.seven_day, snapshot?.seven_day?.ts ?? now, now);
     const windows = [
       { label: 'Session (5h)', view: limitView(snapshot?.five_hour, snapshot?.five_hour?.ts ?? now, now) },

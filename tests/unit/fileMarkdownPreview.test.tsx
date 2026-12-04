@@ -100,3 +100,30 @@ it('moves the existing editor selection to a referenced location and clamps it t
     useFileStore.setState({ tabs });
   }
 });
+
+it('refreshes the mounted editor when the window regains focus', async () => {
+  const tab = { ...file, draft: file.document!.text };
+  const { tabs } = useFileStore.getState();
+  useFileStore.setState({ tabs: [tab] });
+  const read = vi.spyOn(api, 'projectFileRead').mockResolvedValue({ text: '# External change', writable: true });
+  function OpenFile() {
+    const current = useFileStore((state) => state.tabs[0]);
+    return <FileEditor file={current} />;
+  }
+
+  const { unmount } = render(
+    <QueryClientProvider client={new QueryClient()}>
+      <TooltipProvider><OpenFile /></TooltipProvider>
+    </QueryClientProvider>,
+  );
+  try {
+    const editor = EditorView.findFromDOM(screen.getByLabelText('File contents'))!;
+    fireEvent.focus(window);
+    await waitFor(() => expect(editor.state.sliceDoc()).toBe('# External change'));
+    expect(read).toHaveBeenCalledWith(tab.projectId, tab.path);
+    expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Save' }).disabled).toBe(true);
+  } finally {
+    unmount();
+    useFileStore.setState({ tabs });
+  }
+});

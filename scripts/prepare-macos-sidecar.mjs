@@ -36,7 +36,7 @@ try {
 
   const deployed = path.join(staging, 'sidecar');
   run('pnpm', ['--filter', 'herdsman-agent', '--config.node-linker=hoisted',
-    '--config.cpu=' + nodeArch, 'deploy', '--legacy', '--prod', deployed]);
+    '--config.cpu=' + nodeArch, 'deploy', '--legacy', '--prod', '--frozen-lockfile', deployed]);
 
   for (const [source, name] of [
     [deployed, 'installer-sidecar'],

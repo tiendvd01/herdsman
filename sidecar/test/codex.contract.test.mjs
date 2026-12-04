@@ -484,13 +484,16 @@ test('Codex history, live turns, approval reconnect and interrupt use the existi
     client = await attach();
     assert.equal((await client.waitFor((e) => e.type === 'permission_request')).id, request.id);
     client.send({ cmd: 'permission_response', id: request.id, decision: 'deny' });
-    await client.waitFor((e) => e.type === 'assistant_message' && e.blocks[0].text === 'decline');
+    // The assistant message can arrive before Codex releases the current turn.
+    const declined = await client.waitFor((e) => e.type === 'assistant_message' && e.blocks[0].text === 'decline');
+    await client.waitFor((e) => e.type === 'turn_end' && e.seq > declined.seq);
 
     client.send({ cmd: 'prompt', text: 'approve edit' });
     const edit = await client.waitFor((e) => e.type === 'permission_request' && e.tool === 'Edit');
     assert.match(edit.input.unified_diff, /-before\n\+after/);
     client.send({ cmd: 'permission_response', id: edit.id, decision: 'allow' });
-    await client.waitFor((e) => e.type === 'assistant_message' && e.blocks[0].text === 'accept');
+    const accepted = await client.waitFor((e) => e.type === 'assistant_message' && e.blocks[0].text === 'accept');
+    await client.waitFor((e) => e.type === 'turn_end' && e.seq > accepted.seq);
 
     client.send({ cmd: 'prompt', text: 'interrupt' });
     await client.waitFor((e) => e.type === 'delta' && e.message_id === 'item-3');
@@ -513,13 +516,15 @@ test('Codex history, live turns, approval reconnect and interrupt use the existi
       updated_input: { answers: { scope: ['Small'], detail: ['typed answer'] } },
     });
     const answer = await client.waitFor((e) => e.type === 'assistant_message' && e.message_id === 'answers-4');
+    await client.waitFor((e) => e.type === 'turn_end' && e.seq > answer.seq);
     assert.deepEqual(JSON.parse(answer.blocks[0].text), { scope: ['Small'], detailMatches: true });
     assert.equal(fs.readFileSync(path.join(dir, 'events.ndjson'), 'utf8').includes('typed answer'), false);
 
     client.send({ cmd: 'prompt', text: 'ask questions' });
     const skipped = await client.waitFor((e) => e.type === 'permission_request' && e.tool === 'UserQuestion' && e.id !== question.id);
     client.send({ cmd: 'permission_response', id: skipped.id, decision: 'deny' });
-    await client.waitFor((e) => e.type === 'assistant_message' && e.blocks[0].text === 'Skipped questions');
+    const skippedReply = await client.waitFor((e) => e.type === 'assistant_message' && e.blocks[0].text === 'Skipped questions');
+    await client.waitFor((e) => e.type === 'turn_end' && e.seq > skippedReply.seq);
 
     client.send({ cmd: 'prompt', text: 'ask questions' });
     const stopped = await client.waitFor((e) => e.type === 'permission_request' && e.tool === 'UserQuestion' &&
@@ -539,6 +544,7 @@ test('Codex history, live turns, approval reconnect and interrupt use the existi
       const changed = await client.waitFor((e) => e.type === 'permission_mode_changed' && e.mode === mode);
       client.send({ cmd: 'prompt', text: 'show permissions' });
       const reply = await client.waitFor((e) => e.type === 'assistant_message' && e.seq > changed.seq);
+      await client.waitFor((e) => e.type === 'turn_end' && e.seq > reply.seq);
       const params = JSON.parse(reply.blocks[0].text);
       assert.equal(params.approvalPolicy, expectedPolicy);
       assert.equal(params.approvalsReviewer, expectedReviewer);

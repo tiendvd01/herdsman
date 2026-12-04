@@ -3,12 +3,16 @@ import { useEffect } from 'react';
 import { listen } from '@tauri-apps/api/event';
 import { useQueryClient } from '@tanstack/react-query';
 import { isPermissionGranted, requestPermission, sendNotification } from '@tauri-apps/plugin-notification';
+import contract from '../../sidecar/src/runtime-contract.json';
+import { runtimeContract } from '../../sidecar/src/runtime-contract.mjs';
 import { useSessionStore } from '@/stores/useSessionStore';
 import { useUiStore } from '@/stores/useUiStore';
 import { api } from './api';
 import { IS_MAC } from './platform';
 import { qk } from './queries';
 import type { AgentEvent, SessionStatus } from './types';
+
+const { eventDisposition } = runtimeContract(contract);
 
 const NOTIFY: Partial<Record<SessionStatus, string>> = {
   blocked: 'Agent needs your approval',
@@ -46,10 +50,26 @@ export function useBackendEvents() {
       }>('session:events', (e) => {
         const { session_id, events, delivery_id, closed, error, sync_error, synced, clear_streaming } = e.payload;
         const store = useSessionStore.getState();
-        if (delivery_id && !store.sessions[session_id]) return;
-        const appliedSeq = store.applyEvents(session_id, events, {
+        if (typeof session_id !== 'string' || !session_id
+            || (delivery_id !== undefined && (typeof delivery_id !== 'string' || !store.sessions[session_id]))) return;
+        const verified: AgentEvent[] = [];
+        const invalidMessage = 'The agent sent an invalid message. Reconnect or restart the agent.';
+        let contractError = Array.isArray(events) ? undefined : invalidMessage;
+        for (const event of Array.isArray(events) ? events : []) {
+          const disposition = eventDisposition(event);
+          if (disposition === 'invalid' || disposition === 'unsupported') {
+            contractError = disposition === 'unsupported'
+              ? 'This session contains an unsupported required update. Update Herdsman to continue.'
+              : invalidMessage;
+            break;
+          }
+          verified.push(disposition === 'optional'
+            ? { type: 'history_checkpoint', seq: event.seq, ts: event.ts }
+            : event);
+        }
+        const appliedSeq = store.applyEvents(session_id, verified, {
           closed, error: error?.message, sequenced: delivery_id !== undefined,
-          syncError: sync_error, synced, clearStreaming: clear_streaming,
+          syncError: contractError ?? sync_error, synced: synced && !contractError, clearStreaming: clear_streaming,
         });
         if (delivery_id) void api.sessionAckEvents(session_id, delivery_id, appliedSeq).catch(console.error);
       }),

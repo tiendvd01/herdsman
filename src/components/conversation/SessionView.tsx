@@ -1,6 +1,6 @@
 // Keep streaming after the tab is first shown, until its panel is removed.
 import { useEffect, useState } from 'react';
-import { Bot, RotateCcw } from 'lucide-react';
+import { Bot, Download, RotateCcw } from 'lucide-react';
 import { api, errMsg } from '@/lib/api';
 import type { Session, Workspace } from '@/lib/types';
 import { useUiStore } from '@/stores/useUiStore';
@@ -23,6 +23,7 @@ export function SessionView({ session, ws }: { session: Session; ws: Workspace }
   const status = useLiveStatus(session);
   const [opening, setOpening] = useState(true);
   const [resuming, setResuming] = useState(false);
+  const [exporting, setExporting] = useState(false);
   const [nonce, setNonce] = useState(0);
   const agentName = ENGINE_LABEL[session.engine] ?? 'Agent';
   const historyOnly = ws.deleted_at != null;
@@ -45,7 +46,7 @@ export function SessionView({ session, ws }: { session: Session; ws: Workspace }
     };
   }, [session.id, historyOnly, nonce]);
 
-  const needsResume = !opening && (status === 'error' || (status === 'done' && view?.closed));
+  const needsResume = !opening && !!view?.closed && (status === 'error' || status === 'done');
 
   async function resume() {
     setResuming(true);
@@ -57,6 +58,17 @@ export function SessionView({ session, ws }: { session: Session; ws: Workspace }
       toast(errMsg(e), 'error');
     } finally {
       setResuming(false);
+    }
+  }
+
+  async function exportDiagnostics() {
+    setExporting(true);
+    try {
+      if (await api.sessionExportDiagnostics(session.id)) toast('Session diagnostics exported');
+    } catch (e) {
+      toast(errMsg(e), 'error');
+    } finally {
+      setExporting(false);
     }
   }
 
@@ -86,7 +98,7 @@ export function SessionView({ session, ws }: { session: Session; ws: Workspace }
         <div className={`${COLUMN} pb-2`}>
           <div role="status" className="flex items-start gap-3 rounded-lg border border-border bg-background py-3 pl-4 pr-2">
             <div className="flex min-w-0 flex-1 flex-col gap-0.5">
-              <span className="text-sm font-medium">{view?.error ? 'Could not connect to the agent' : status === 'error' ? 'The agent stopped unexpectedly' : 'The agent has finished'}</span>
+              <span className="text-sm font-medium">{view?.error ? 'Could not connect to the agent' : status === 'error' ? 'The agent stopped unexpectedly' : 'The agent is stopped'}</span>
               <span className="text-xs text-muted-foreground">{view?.error ?? 'Resume to continue the conversation.'}</span>
             </div>
             <Button size="sm" variant="outline" onClick={resume} disabled={resuming}>
@@ -95,21 +107,26 @@ export function SessionView({ session, ws }: { session: Session; ws: Workspace }
           </div>
         </div>
       ) : null}
-      {view?.pending.map((p) => p.tool === 'UserQuestion'
+      {!view?.closed && !view?.error && view?.pending.map((p) => p.tool === 'UserQuestion'
         ? <QuestionCard key={`${session.id}:${p.id}`} sessionId={session.id} requestId={p.id} questions={p.input.questions as UserQuestion[]} agentName={agentName} />
         : <PermissionCard key={`${session.id}:${p.id}`} sessionId={session.id} req={p} agentName={agentName} />)}
-      {view?.loaded && (
-        <div className={`${COLUMN} flex shrink-0 justify-end pb-1`}>
-          <Button size="xs" variant="ghost" onClick={() => useUiStore.getState().setRightTab('agents')}>
-            <Bot /> Agents
+      {(view?.loaded || view?.error) && (
+        <div className={`${COLUMN} flex shrink-0 flex-wrap justify-end gap-1 pb-1`}>
+          <Button size="xs" variant="ghost" onClick={exportDiagnostics} disabled={exporting}>
+            <Download /> Export diagnostics
           </Button>
+          {view.loaded && (
+            <Button size="xs" variant="ghost" onClick={() => useUiStore.getState().setRightTab('agents')}>
+              <Bot /> Agents
+            </Button>
+          )}
         </div>
       )}
       {!historyOnly && <Composer
         session={session}
         status={status}
         mode={view?.mode ?? session.permission_mode}
-        disabled={opening || !!view?.error}
+        disabled={opening || !!view?.error || (!!view?.closed && !needsResume)}
         onNeedResume={needsResume ? resume : undefined}
         agentName={agentName}
         firstPrompt={!!isEmpty}

@@ -32,6 +32,29 @@ describe('project file tabs', () => {
     expect(useFileStore.getState().tabs).toMatchObject([{ draft: 'draft' }]);
   });
 
+  it('refreshes a clean tab on selection and preserves edits made during a refresh', async () => {
+    const project = projectAt('one', '/project');
+    const read = vi.mocked(api.projectFileRead);
+    read.mockResolvedValue({ text: 'before', writable: true });
+    const store = useFileStore.getState();
+    await store.open(project, 'test.txt', 'test.txt', 'worktree');
+    const [tab] = useFileStore.getState().tabs;
+
+    read.mockResolvedValueOnce({ text: 'external', writable: true });
+    await store.activate(project.id, tab.id);
+    expect(read).toHaveBeenLastCalledWith(project.id, tab.path, 'worktree');
+    expect(useFileStore.getState().tabs).toMatchObject([{ id: tab.id, draft: 'external' }]);
+    expect(isDirty(useFileStore.getState().tabs[0])).toBe(false);
+
+    let finishRead!: (document: { text: string; writable: boolean }) => void;
+    read.mockReturnValueOnce(new Promise((resolve) => { finishRead = resolve; }));
+    const refresh = store.open(project, tab.path, tab.name, 'worktree');
+    store.edit(tab.id, 'my draft');
+    finishRead({ text: 'new external change', writable: true });
+    await refresh;
+    expect(useFileStore.getState().tabs).toMatchObject([{ draft: 'my draft', document: { text: 'external' } }]);
+  });
+
   it('isolates projects and retains the draft when saving fails', async () => {
     const project = projectAt('one', '/project');
     const otherProject = projectAt('two', '/otherProject');

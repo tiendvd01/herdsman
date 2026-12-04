@@ -36,6 +36,8 @@ const TABS: { id: RightTab; label: string; Icon: typeof Bot }[] = [
 
 import { GitHistoryRows } from './GitHistoryRows';
 
+const rightPanelHeader = cn(filePanelHeader, 'box-content h-9');
+
 export function RightPanel() {
   const [graphRatio, setGraphRatio] = useState(0.5);
   const tab = useUiStore((s) => s.rightTab);
@@ -102,7 +104,7 @@ export function RightPanel() {
               <section aria-label="Files" className="flex min-h-0 flex-1 flex-col">
                 {project ? (
                   <>
-                    <div className={filePanelHeader}>
+                    <div className={rightPanelHeader}>
                       <FolderTree className="size-4 shrink-0 text-muted-foreground" />
                       <h2 className="min-w-0 text-xs font-medium">
                         <TruncatedText className="block truncate">{project.name}</TruncatedText>
@@ -403,7 +405,7 @@ function GitHistoryPanel({ projectId, workspaceId }: { projectId: string | null;
   });
   return (
     <section aria-label="Git Graph" className="flex h-full min-h-0 flex-col">
-      <div className={filePanelHeader}>
+      <div className={rightPanelHeader}>
         <GitBranch className="size-4 shrink-0 text-muted-foreground" />
         <h2 className="text-xs font-medium">Git Graph</h2>
       </div>
@@ -457,7 +459,7 @@ function ChangesPanel({ projectId, workspaceId }: { projectId: string | null; wo
 
   return (
     <section aria-label="Git changes" className="flex min-h-0 flex-1 flex-col">
-      <div className={filePanelHeader}>
+      <div className={rightPanelHeader}>
         <GitBranch className="size-4 shrink-0 text-muted-foreground" />
         <h2 className="min-w-0 flex-1 text-xs font-medium">Changes{files ? ` (${files.length})` : ''}</h2>
         <Button variant={treeView ? 'secondary' : 'ghost'} size="icon-sm" aria-label="Tree view"

@@ -4,6 +4,7 @@ mod project_files;
 mod project_codegraph;
 mod project_skills;
 mod mcp;
+mod diagnostics;
 pub mod secrets;
 mod editor_lsp;
 mod workspace_terminal;
@@ -217,7 +218,17 @@ pub fn run() {
                 Some(path) => PathBuf::from(path),
                 None => app.path().app_data_dir()?,
             };
-            std::fs::create_dir_all(data_dir.join("sock"))?;
+            let sock_dir = data_dir.join("sock");
+            std::fs::create_dir_all(&sock_dir)?;
+            if !std::fs::symlink_metadata(&sock_dir)?.is_dir() {
+                return Err("Invalid session socket directory".into());
+            }
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                std::fs::set_permissions(&sock_dir, std::fs::Permissions::from_mode(0o700))?;
+            }
+            mcp::clean_expired_launch_files(&data_dir.join("sessions"));
             let db = store::open(&data_dir.join("herdsman.db")).map_err(|e| e.message)?;
             worktree_postscript::interrupt_unfinished(&db).map_err(|e| e.message)?;
             let st = Arc::new(AppState {
@@ -258,6 +269,7 @@ pub fn run() {
         .manage(editor_lsp::EditorLsp::default())
         .manage(pull_requests::PullRequests::default())
         .invoke_handler(tauri::generate_handler![
+            commands::browser::open_web_url,
             pull_requests::github_accounts,
             pull_requests::pull_requests_refresh,
             pull_requests::pull_requests_read,
@@ -307,6 +319,8 @@ pub fn run() {
             commands::workspaces::git_branches,
             commands::sessions::session_history,
             commands::sessions::session_create,
+            commands::sessions::session_side_question,
+            commands::sessions::session_fork,
             commands::sessions::session_open,
             commands::sessions::session_close_view,
             commands::sessions::session_ack_events,
@@ -314,6 +328,7 @@ pub fn run() {
             commands::sessions::session_prompt_queue,
             commands::sessions::session_image,
             commands::sessions::session_attachment_available,
+            commands::sessions::session_tool_content,
             commands::sessions::session_interrupt,
             commands::sessions::session_permission,
             commands::sessions::session_set_permission_mode,
@@ -327,6 +342,7 @@ pub fn run() {
             commands::sessions::session_close,
             commands::sessions::session_set_pinned,
             commands::sessions::session_get,
+            diagnostics::session_export_diagnostics,
             commands::history::search,
             commands::history::claude_search,
             commands::history::history_stored,

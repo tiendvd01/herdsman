@@ -8,6 +8,7 @@ import rehypeSanitize, { defaultSchema } from 'rehype-sanitize';
 import { CodeBlock } from './CodeBlock';
 import { Mermaid } from './Mermaid';
 import { Chart } from './Chart';
+import { WebLink } from './WebLink';
 import { FileLink, fileReference, type OpenFile, markdownFilePath, rehypeFileLinks } from './fileLinks';
 
 const schema = {
@@ -23,9 +24,9 @@ function makeComponents(streaming: boolean, sessionId?: string, openFile?: OpenF
     a: ({ href, children }) => {
       const path = openFile && markdownFilePath(href);
       return path && sessionId && openFile ? (
-        <FileLink sessionId={sessionId} {...fileReference(path)} open={openFile} allowExternal>{children}</FileLink>
+        <FileLink sessionId={sessionId} {...fileReference(path)} open={openFile}>{children}</FileLink>
       ) : (
-        <a href={href} target="_blank" rel="noreferrer noopener">{children}</a>
+        <WebLink href={href}>{children}</WebLink>
       );
     },
     pre: ({ node, children }) => {

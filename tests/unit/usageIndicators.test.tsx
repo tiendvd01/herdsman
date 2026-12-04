@@ -29,7 +29,7 @@ beforeEach(() => useSessionStore.setState({ sessions: {}, limits: {} }));
 describe('UsageIndicators', () => {
   it('shows 0% context usage for a new session', async () => {
     show({ contextWindow: 200_000 });
-    const indicator = screen.getByRole('status', { name: /^Context used 0%/ });
+    expect(screen.getByRole('status', { name: /^Context used 0%/ })).toBeTruthy();
     expect(screen.getByText('0%')).toBeTruthy();
     expect(screen.queryByText(/5h/)).toBeNull();
     expect(screen.getByText('0 / 200K')).toBeTruthy();
@@ -39,7 +39,6 @@ describe('UsageIndicators', () => {
     useSessionStore.getState().applyEvents('s1', [snap(1, 42, null)]);
     show();
     const indicator = screen.getByRole('status', { name: /^Context used 42%/ });
-    expect(screen.queryByText(/42%/)).toBeNull();
     expect(indicator.getAttribute('data-level')).toBe('normal');
     expect(screen.getByText('42%')).toBeTruthy();
     act(() => useSessionStore.getState().applyEvents('s1', [{
@@ -163,6 +162,28 @@ describe('UsageIndicators', () => {
       five_hour: { pct: 4, resets_at: '2026-12-01T05:00:00Z' },
     } });
     expect(useSessionStore.getState().limits.codex?.five_hour?.pct).toBe(4);
+  });
+
+  it.each(['missing', 'error'])('shows unavailable after an account probe reports %s', async (failure) => {
+    vi.mocked(isTauri).mockReturnValue(true);
+    const snapshot = { ts: Date.now(), limits: { seven_day: { pct: 22, resets_at: null } } };
+    const request = vi.spyOn(api, 'accountUsage').mockImplementation(async (engine) =>
+      engine === 'claude' ? snapshot : null);
+    try {
+      const client = showAccount(<UsageIndicators sessionId="s1" />);
+      await screen.findByRole('button', { name: 'Claude usage 22% 7d' });
+      request.mockImplementation(async (engine) => {
+        if (engine === 'claude' && failure === 'error') throw new Error('probe failed');
+        return null;
+      });
+      await act(async () => { await client.invalidateQueries({ queryKey: ['account-usage', 'claude'] }); });
+      fireEvent.focus(await screen.findByRole('button', { name: 'Claude usage — 7d' }));
+      expect(screen.getByRole('tooltip').textContent).toContain('Usage data unavailable.');
+      expect(screen.getByRole('status', { name: /^Context used/ })).toBeTruthy();
+    } finally {
+      request.mockRestore();
+      vi.mocked(isTauri).mockReturnValue(false);
+    }
   });
 
   it('refreshes account limits on open and window focus and merges partial poll results', async () => {

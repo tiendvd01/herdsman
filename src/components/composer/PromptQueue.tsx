@@ -18,7 +18,9 @@ export function PromptQueue({ queue, sessionId, blocked, updating, updateQueue, 
   onSelect: (image: ImageSelection) => void;
 }) {
   const [retryId, setRetryId] = useState<string | null>(null);
-  const head = queue.entries[0];
+  const entries = queue.entries.filter((entry) => entry.id !== queue.immediate_id);
+  if (!entries.length) return null;
+  const head = entries[0];
   const unconfirmed = head?.state === 'uncertain';
 
   return (
@@ -27,7 +29,7 @@ export function PromptQueue({ queue, sessionId, blocked, updating, updateQueue, 
         <summary className="w-fit cursor-pointer list-none rounded-md focus-visible:ring-2 focus-visible:ring-ring">
           <TraceLine>
             <TraceIcon><ListTodo /></TraceIcon>
-            <TraceTitle role="status">{queue.entries.length} queued{unconfirmed ? ' · Delivery unconfirmed' : queue.reason ? ' · Paused' : ''}</TraceTitle>
+            <TraceTitle role="status">{entries.length} queued{unconfirmed ? ' · Delivery unconfirmed' : queue.reason ? ' · Paused' : ''}</TraceTitle>
             <TraceIcon><ChevronDown className="group-open/queue:rotate-180" /></TraceIcon>
           </TraceLine>
         </summary>
@@ -41,7 +43,7 @@ export function PromptQueue({ queue, sessionId, blocked, updating, updateQueue, 
           )}
           {queue.reason && <p className="mt-1 text-xs text-muted-foreground">{queue.reason}</p>}
           <ol className="mt-1 flex max-h-36 flex-col gap-1 overflow-y-auto">
-            {queue.entries.map((entry, index) => (
+            {entries.map((entry, index) => (
               <li key={entry.id} className="rounded border border-border px-2 py-1">
                 <div className="flex items-center gap-2">
                   <span className="min-w-0 flex-1 truncate text-sm text-content" title={entry.text}>{entry.text}</span>

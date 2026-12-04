@@ -1,8 +1,8 @@
 import { TruncatedText } from '@/components/ui/truncated-text';
 // Message box (FR-016): send, paste/attach images, slash commands, interrupt a turn; permission mode (FR-022a/b).
 import { useEffect, useRef, useState } from 'react';
-import { ArrowUp, FileIcon, ImageIcon, Maximize2, Minimize2, Paperclip, Square, X } from 'lucide-react';
-import { useIsMutating, useQuery, useQueryClient } from '@tanstack/react-query';
+import { ArrowUp, FileIcon, Gauge, ImageIcon, Maximize2, Minimize2, Paperclip, Square, X } from 'lucide-react';
+import { skipToken, useIsMutating, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api, errCode, errMsg, type PromptQueueAction } from '@/lib/api';
 import { createWorkspaceSession } from '@/lib/actions';
 import { qk } from '@/lib/queries';
@@ -16,6 +16,8 @@ import { Button } from '@/components/ui/button';
 import { Tooltip } from '@/components/ui/tooltip';
 import { toast } from '@/components/ui/toast';
 import { ImagePreview, type ImageSelection } from '@/components/conversation/ImagePreview';
+import { Markdown } from '@/components/conversation/Markdown';
+import { Alert, AlertDescription } from '@/components/ui/alert';
 import { COLUMN } from '@/components/conversation/MessageList';
 import { ResizeHandle } from '@/components/layout/ResizeHandle';
 import {
@@ -53,6 +55,18 @@ const namespaceOf = (c: SlashCommandInfo) => {
 const shortName = (c: SlashCommandInfo) => {
   const ns = namespaceOf(c);
   return ns ? c.name.slice(ns.length + 1) : c.name;
+};
+
+const CLAUDE_COMMANDS: SlashItem[] = [
+  { cmd: '/btw', desc: 'Ask about this conversation in a side panel', hint: '<question>' },
+  { cmd: '/fork', desc: 'Open a new session with this conversation’s history' },
+];
+
+type SideQuestion = {
+  pending: boolean;
+  hidden?: boolean;
+  answer?: string;
+  error?: string;
 };
 
 const CLEAR: SlashItem = { cmd: '/clear', desc: 'Start a new conversation', hint: '[name]' };
@@ -132,7 +146,30 @@ interface Draft {
 }
 
 const drafts = new Map<string, Draft>();
+const forkRequests = new Map<string, string>();
 const queuedDrafts = new Map<string, Draft & { id: string }>();
+
+function UsageLimitBanner({ text, blocked, resetsAt }: { text: string; blocked: boolean; resetsAt?: number }) {
+  const [hidden, setHidden] = useState(false);
+  useEffect(() => {
+    if (resetsAt == null) return;
+    const timer = window.setTimeout(() => setHidden(true), Math.max(0, resetsAt - Date.now()));
+    return () => window.clearTimeout(timer);
+  }, [resetsAt]);
+
+  if (hidden || (resetsAt != null && resetsAt <= Date.now())) return null;
+  return (
+    <div className={cn('flex shrink-0 items-center gap-2 rounded-lg border px-3 py-1.5 text-xs',
+      blocked ? 'border-destructive/40 bg-danger-bg text-destructive' : 'border-warn-border bg-warn-bg text-warn-fg')}>
+      <Gauge aria-hidden="true" className="size-4 shrink-0" />
+      <span role={blocked ? 'alert' : 'status'} className="min-w-0 flex-1 break-words">{text}</span>
+      <Button size="icon-sm" variant="ghost" aria-label="Dismiss usage limit warning" onClick={() => setHidden(true)}>
+        <X />
+      </Button>
+    </div>
+  );
+}
+
 export function Composer({
   session,
   status,
@@ -178,6 +215,7 @@ export function Composer({
   const fileRef = useRef<HTMLInputElement>(null);
   const working = status === 'working' || status === 'blocked';
   const queue = useSessionStore((state) => state.sessions[session.id]?.promptQueue);
+  const usageLimit = useSessionStore((state) => state.sessions[session.id]?.usageLimit);
   const queueOnSend = working || !!queue?.entries.length;
   const [queueUpdating, setQueueUpdating] = useState(false);
   const outcomes = useSessionStore((state) => state.sessions[session.id]?.submissions);
@@ -221,10 +259,18 @@ export function Composer({
     retry: (n, e) => errCode(e) !== 'unsupported' && n < 1,
   });
   const engineCommands = commands.data?.commands;
-  const all: SlashItem[] = engineCommands?.length
+  const sessionCommand = /^\/(btw|fork)(?:\s+([\s\S]*))?$/.exec(text.trim());
+  const sideQuestionKey = ['side-question', session.id] as const;
+  const { data: sideQuestion } = useQuery<SideQuestion>({
+    queryKey: sideQuestionKey,
+    queryFn: skipToken,
+    gcTime: Infinity,
+  });
+  const available: SlashItem[] = engineCommands?.length
     ? [
         ...engineCommands
           // Project/user skills first: they're what people come to the menu for.
+          .filter((c) => !['btw', 'fork'].includes(c.name) || (session.engine === 'codex' && !c.builtin))
           .filter((c) => c.name !== 'clear' || (session.engine === 'codex' && !c.builtin))
           .sort((a, b) => Number(a.builtin) - Number(b.builtin) || shortName(a).localeCompare(shortName(b)))
           .map((c) => ({
@@ -238,6 +284,9 @@ export function Composer({
         CLEAR,
       ]
     : SLASH;
+  const all = session.engine === 'claude'
+    ? [...available, ...CLAUDE_COMMANDS.filter(({ cmd }) => cmd !== '/fork' || !queueOnSend)]
+    : available;
   const menuShown = typedSlash || typedSkill || slashOpen;
   const { refetch: refetchCommands } = commands;
   // Pick up skills added mid-session when the menu opens (cached for 30s).
@@ -253,9 +302,50 @@ export function Composer({
     slashListRef.current?.querySelector('[aria-selected="true"]')?.scrollIntoView?.({ block: 'nearest' });
   }, [slashIdx, slash.length]);
 
+  async function askSideQuestion(question: string) {
+    if (qc.getQueryData<SideQuestion>(sideQuestionKey)?.pending) {
+      toast('A side question is already running.', 'error');
+      return;
+    }
+    if (!question || images.length) {
+      qc.setQueryData<SideQuestion>(sideQuestionKey, {
+        pending: false,
+        error: images.length ? 'Remove attachments before asking a side question.' : 'Enter a question after /btw.',
+      });
+      return;
+    }
+    qc.setQueryData<SideQuestion>(sideQuestionKey, { pending: true });
+    try {
+      if (onNeedResume) await onNeedResume();
+      const answer = await api.sessionSideQuestion(session.id, question);
+      qc.setQueryData<SideQuestion>(sideQuestionKey, (current) => ({ ...current, answer, pending: false }));
+      if (drafts.get(session.id)?.text === text && drafts.get(session.id)?.images === images) {
+        drafts.delete(session.id);
+        if (draftOwner.current === session.id) setText((value) => value === text ? '' : value);
+      }
+    } catch (error) {
+      qc.setQueryData<SideQuestion>(sideQuestionKey, (current) => ({ ...current, error: errMsg(error), pending: false }));
+    }
+  }
+
   async function send(compact = false) {
     const body = compact ? '/compact' : text.trim();
     if (!body || disabled || sendInFlight.current || (!compact && (changingReasoning || readingAttachments))) return;
+    if (!compact && sessionCommand && session.engine !== 'claude') {
+      toast('This command is only available for Claude sessions.', 'error');
+      return;
+    }
+    if (!compact && sessionCommand?.[1] === 'btw') {
+      await askSideQuestion(sessionCommand[2] ?? '');
+      return;
+    }
+    const forking = !compact && sessionCommand?.[1] === 'fork';
+    if (forking && (sessionCommand[2] || images.length || working || !!queue?.entries.length)) {
+      toast(sessionCommand[2] || images.length
+        ? 'Use /fork without a prompt or attachments.'
+        : 'Wait for Claude and its prompt queue to finish before forking.', 'error');
+      return;
+    }
     if (!compact && !clearCommand &&
         (images.length > 100 || images.reduce((total, file) => total + file.size, 0) > 20 * MIB)) {
       toast('A message supports up to 100 attachments and 20 MiB in total.', 'error');
@@ -264,7 +354,21 @@ export function Composer({
     sendInFlight.current = true;
     setSending(true);
     try {
-      if (clearCommand && !compact) {
+      if (forking) {
+        if (onNeedResume) await onNeedResume();
+        const requestId = forkRequests.get(session.id) ?? crypto.randomUUID();
+        forkRequests.set(session.id, requestId);
+        const next = await api.sessionFork(session.id, requestId);
+        forkRequests.delete(session.id);
+        qc.setQueryData<Session[]>(qk.sessions(session.workspace_id), (old) =>
+          [next, ...(old ?? []).filter((item) => item.id !== next.id)]);
+        void qc.invalidateQueries({ queryKey: qk.sessions(session.workspace_id) });
+        const ui = useUiStore.getState();
+        if (ui.workspaceId === session.workspace_id && ui.sessionByWorkspace[session.workspace_id] === session.id) {
+          ui.addTempTab(session.workspace_id, next.id);
+          ui.selectSession(session.workspace_id, next.id);
+        }
+      } else if (clearCommand && !compact) {
         const next = await createWorkspaceSession(qc, session.workspace_id, session.engine, clearCommand[1]);
         drafts.delete(session.id);
         const ui = useUiStore.getState();
@@ -374,8 +478,25 @@ export function Composer({
       ? 'First prompt for this workspace…'
       : `Message ${agentName}… type / for commands`;
 
+  const showStop = working && !sessionCommand;
+
   return (
     <div className={cn(COLUMN, 'flex flex-col gap-1.5 pb-6', expanded ? 'min-h-0 shrink' : 'shrink-0')}>
+      {sideQuestion && !sideQuestion.hidden && (
+        <Alert role="region" aria-label="Side question" className="flex max-h-48 flex-col gap-1 overflow-y-auto" variant={sideQuestion.error ? 'destructive' : 'default'}>
+          <div className="flex items-center justify-between gap-2">
+            <span className="font-medium">Side question</span>
+            <Button variant="ghost" size="icon-sm" aria-label="Close side question" onClick={() => {
+              qc.setQueryData<SideQuestion>(sideQuestionKey, (current) => current && { ...current, hidden: true });
+            }}>
+              <X aria-hidden="true" />
+            </Button>
+          </div>
+          {sideQuestion.answer
+            ? <div role="status"><Markdown text={sideQuestion.answer} /></div>
+            : <AlertDescription role="status">{sideQuestion.error ?? 'Asking Claude…'}</AlertDescription>}
+        </Alert>
+      )}
       {!!queue?.entries.length && (
         <PromptQueue key={session.id} queue={queue} sessionId={session.id}
           blocked={working || stopping || queueUpdating} updating={queueUpdating}
@@ -407,6 +528,7 @@ export function Composer({
           </div>
         </div>
       ) : null}
+      {usageLimit && <UsageLimitBanner key={JSON.stringify([session.id, usageLimit.text, usageLimit.blocked, usageLimit.resetsAt])} {...usageLimit} />}
       <PromptInput
         onSubmit={(event) => { event.preventDefault(); void send(); }}
         onDragOver={(event) => {
@@ -501,6 +623,8 @@ export function Composer({
               if (slash.length) {
                 setSlashOpen(false);
                 if (typedSlash || typedSkill) setText('');
+              } else if (sideQuestion && !sideQuestion.hidden) {
+                qc.setQueryData<SideQuestion>(sideQuestionKey, { ...sideQuestion, hidden: true });
               } else if (expanded) setExpanded(false);
               else if (working) interrupt();
               return;
@@ -563,17 +687,23 @@ export function Composer({
             <ModelSwitcher session={session} disabled={disabled || !!onNeedResume} />
             {(session.engine === 'codex' || session.engine === 'claude') && <ReasoningSwitcher session={session} disabled={!!disabled || !!onNeedResume || working || sending} />}
           </div>
+          {working && sessionCommand && (
+            <Button size="icon-sm" className="shrink-0" variant="destructive" type="button"
+              onClick={interrupt} disabled={disabled || stopping} aria-label="Stop" title="Stop">
+              <Square aria-hidden="true" fill="currentColor" />
+            </Button>
+          )}
           <Button
             size="icon-sm"
             className="shrink-0"
-            variant={working ? 'destructive' : 'default'}
-            type={working ? 'button' : 'submit'}
-            onClick={working ? interrupt : undefined}
-            disabled={disabled || (working ? stopping : !text.trim() || sending || changingReasoning || readingAttachments > 0)}
-            aria-label={working ? 'Stop' : queueOnSend ? 'Queue message' : 'Send'}
-            title={working ? 'Stop' : queueOnSend ? 'Queue message' : 'Send'}
+            variant={showStop ? 'destructive' : 'default'}
+            type={showStop ? 'button' : 'submit'}
+            onClick={showStop ? interrupt : undefined}
+            disabled={disabled || (showStop ? stopping : !text.trim() || sending || changingReasoning || readingAttachments > 0)}
+            aria-label={showStop ? 'Stop' : queueOnSend && !sessionCommand ? 'Queue message' : 'Send'}
+            title={showStop ? 'Stop' : queueOnSend && !sessionCommand ? 'Queue message' : 'Send'}
           >
-            {working ? <Square aria-hidden="true" fill="currentColor" /> : <ArrowUp aria-hidden="true" />}
+            {showStop ? <Square aria-hidden="true" fill="currentColor" /> : <ArrowUp aria-hidden="true" />}
           </Button>
         </PromptInputFooter>
       </PromptInput>

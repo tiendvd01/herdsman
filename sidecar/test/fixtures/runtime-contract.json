@@ -1,0 +1,41 @@
+{
+  "commands": [
+    { "value": { "cmd": "hello", "proto": 1, "req": 0 }, "valid": true },
+    { "value": { "cmd": "hello", "proto": "1", "req": 0 }, "valid": false },
+    { "value": { "cmd": "subscribe", "from_seq": 2, "req": "replay" }, "valid": true },
+    { "value": { "cmd": "subscribe", "from_seq": "2" }, "valid": false },
+    { "value": { "cmd": "subscribe", "from_seq": -1 }, "valid": false },
+    { "value": { "cmd": "subscribe", "from_seq": 9007199254740992 }, "valid": false },
+    { "value": { "cmd": "permission_response", "id": "p1", "decision": "deny" }, "valid": true },
+    { "value": { "cmd": "permission_response", "id": "p1", "decision": true }, "valid": false },
+    { "value": { "cmd": "prompt", "text": "Review", "images": [{ "media_type": "image/png", "data_b64": "AA==" }] }, "valid": true },
+    { "value": { "cmd": "prompt", "text": "Review", "images": [null] }, "valid": false },
+    { "value": { "cmd": "check_reasoning", "model": null, "effort": "high" }, "valid": true }
+  ],
+  "replies": [
+    { "value": { "type": "hello", "proto": 1, "last_seq": 12, "session_id": "s1", "req": 0 }, "valid": true },
+    { "value": { "type": "hello", "proto": 1, "last_seq": "12", "session_id": "s1", "req": 0 }, "valid": false },
+    { "value": { "type": "error", "code": "proto_mismatch", "expected": 1, "req": 0 }, "valid": true },
+    { "value": { "type": "live", "last_seq": 12 }, "valid": true },
+    { "value": { "type": "live" }, "valid": false }
+  ],
+  "events": [
+    { "value": { "type": "assistant_message", "message_id": "m1", "blocks": [{ "kind": "text", "text": "Done" }], "seq": 1, "ts": 10, "provider_metadata": { "usage": 42 } }, "disposition": "known" },
+    { "value": { "type": "assistant_message", "message_id": "m1", "blocks": [null], "seq": 1, "ts": 10 }, "disposition": "invalid" },
+    { "value": { "type": "session_started", "engine": "claude", "model": null, "cwd": "/project", "permission_mode": "ask", "resumed": false, "seq": 1.0, "ts": 10 }, "disposition": "known" },
+    { "value": { "type": "user_message", "text": "Legacy image", "images": [{ "media_type": "image/png" }], "source": "app", "seq": 2, "ts": 20 }, "disposition": "known" },
+    { "value": { "type": "tool_result", "tool_use_id": "t1", "is_error": false, "content": "Legacy text", "seq": 3, "ts": 30 }, "disposition": "known" },
+    { "value": { "type": "turn_end", "interrupted": false, "usage": { "input_tokens": 4, "output_tokens": 2 }, "cost_usd": null, "duration_ms": null, "seq": 4, "ts": 40 }, "disposition": "known" },
+    { "value": { "type": "tool_result", "tool_use_id": "t1", "is_error": false, "content": "Preview", "parts": [{ "kind": "image", "media_type": "image/png", "data_b64": "AA==" }, { "kind": "json", "value": null }, { "kind": "future_media", "provider_field": 1 }], "seq": 2, "ts": 20 }, "disposition": "known" },
+    { "value": { "type": "tool_result", "tool_use_id": "t1", "is_error": false, "content": "Preview", "parts": [{ "kind": "text", "text": 7 }], "seq": 2, "ts": 20 }, "disposition": "invalid" },
+    { "value": { "type": "tool_result", "tool_use_id": "t1", "is_error": false, "content": "Preview", "content_ref": { "id": "f1", "bytes": 50 }, "seq": 2, "ts": 20 }, "disposition": "known" },
+    { "value": { "type": "permission_request", "id": "p1", "tool": "Read", "input": {}, "cwd": "/project", "seq": 2, "ts": 20 }, "disposition": "known" },
+    { "value": { "type": "permission_snapshot", "ids": ["p1"], "seq": null, "ts": 20 }, "disposition": "known" },
+    { "value": { "type": "permission_snapshot", "ids": {}, "seq": null, "ts": 20 }, "disposition": "invalid" },
+    { "value": { "type": "future_activity", "seq": 3, "ts": 30, "provider_metadata": { "message": "Updated" } }, "disposition": "optional" },
+    { "value": { "type": "future_activity", "seq": 3, "ts": 30, "required": true }, "disposition": "unsupported" },
+    { "value": { "type": "future_activity", "ts": 30 }, "disposition": "invalid" },
+    { "value": { "type": "status", "seq": 4, "ts": 40, "state": "done" }, "disposition": "known" },
+    { "value": { "type": "status", "seq": 4, "ts": 40, "state": "ready" }, "disposition": "invalid" }
+  ]
+}

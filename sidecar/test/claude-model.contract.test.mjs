@@ -409,6 +409,7 @@ test('Claude surfaces compaction, retry, usage limit, and a failed turn with rep
     ['warning', 'Claude weekly Sonnet limit almost reached. 92% used.'],
   ]);
   assert.equal(notices[3].tone, 'error');
+  assert.deepEqual(notices[3].usage_limit, { resets_at: 2_000_000_000_000 });
   assert.match(notices[3].message, /usage limit reached\. Requests are blocked\. Resets/);
   assert.deepEqual(notices[4], { type: 'session_notice', message: 'Usage details', tone: 'info' });
   assert.deepEqual(notices[5], { type: 'session_notice', message: 'Claude reported a rate limit.', tone: 'error' });

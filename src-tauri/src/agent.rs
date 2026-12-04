@@ -1,5 +1,6 @@
 //! Quản lý session: chạy sidecar qua hc, kết nối socket, đẩy event lên UI, đồng bộ trạng thái.
 use crate::claude_history;
+use crate::diagnostics::{record, BridgeEvent};
 use crate::error::{AppError, AppResult};
 use crate::hc::Terminal;
 use crate::state::AppState;
@@ -18,7 +19,9 @@ use std::time::Duration;
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 use tokio::net::UnixStream;
 
-pub const PROTO: u64 = 1;
+#[path = "runtime_contract.rs"]
+mod runtime_contract;
+use runtime_contract::{event_disposition, proto, safe_integer, valid_command, valid_reply, Event};
 const HISTORY_BATCH_EVENTS: usize = 100;
 const HISTORY_BATCH_BYTES: usize = 8 * 1024 * 1024;
 const MAX_COMMAND_BYTES: usize = 32 * 1024 * 1024;
@@ -112,11 +115,15 @@ fn prepare_session_storage(st: &AppState, s: &Session, fresh: bool) -> AppResult
 }
 
 pub async fn spawn_sidecar(st: &AppState, s: &Session, ws: &Workspace) -> AppResult<Terminal> {
+    match UnixStream::connect(st.sock_path(&s.id)).await {
+        Ok(_) => return Err(AppError::new("session_busy", "A running agent still owns this session. Try again shortly.")),
+        Err(error) if matches!(error.kind(), std::io::ErrorKind::NotFound | std::io::ErrorKind::ConnectionRefused) => {}
+        Err(error) => return Err(error.into()),
+    }
     let recovered = prepare_session_storage(st, s, false)?;
     let mut warnings = Vec::new();
     if s.engine == "claude" {
         warnings = crate::project_skills::prepare_missing(st, ws, &s.id).await;
-        warnings.extend(crate::mcp::prepare_launch(st, ws, &s.id, false));
     }
     spawn_with_skills(st, s, ws, warnings, false, recovered).await
 }
@@ -126,12 +133,11 @@ pub async fn spawn_new_sidecar(st: &AppState, s: &Session, ws: &Workspace) -> Ap
     let mut warnings = Vec::new();
     if s.engine == "claude" {
         warnings = crate::project_skills::prepare(st, ws, &s.id).await;
-        warnings.extend(crate::mcp::prepare_launch(st, ws, &s.id, true));
     }
     spawn_with_skills(st, s, ws, warnings, true, recovered).await
 }
 
-async fn spawn_with_skills(st: &AppState, s: &Session, ws: &Workspace, warnings: Vec<String>, fresh: bool, recovered: bool) -> AppResult<Terminal> {
+async fn spawn_with_skills(st: &AppState, s: &Session, ws: &Workspace, mut warnings: Vec<String>, fresh: bool, recovered: bool) -> AppResult<Terminal> {
     let hc = st.hc()?;
     let node = st
         .node
@@ -175,6 +181,7 @@ async fn spawn_with_skills(st: &AppState, s: &Session, ws: &Workspace, warnings:
         }
     }
     if s.engine == "claude" {
+        warnings.extend(crate::mcp::prepare_launch(st, ws, &s.id, fresh));
         let plugin = crate::project_skills::plugin_path(&st.session_dir(&s.id));
         if plugin.is_dir() {
             argv.extend(["--project-skills-plugin".into(), plugin.to_string_lossy().into()]);
@@ -199,7 +206,8 @@ async fn spawn_with_skills(st: &AppState, s: &Session, ws: &Workspace, warnings:
         ("herdsman.session", s.id.clone()),
         ("herdsman.engine", s.engine.clone()),
     ];
-    let term = match hc.run(&argv, &ws.work_dir, &labels).await {
+    let name = format!("hs-{}", s.id);
+    let term = match hc.run_named(&argv, &ws.work_dir, &labels, Some(&name)).await {
         Ok(term) => term,
         Err(error) => {
             // The sidecar never started, so nobody will delete the secrets file it was meant to read.
@@ -240,7 +248,38 @@ async fn connect(st: &AppState, sid: &str, attempts: u32) -> AppResult<UnixStrea
 
 /// Gửi một lệnh tới sidecar (kết nối riêng, chờ phản hồi có cùng `req`).
 pub async fn command(st: &AppState, sid: &str, cmd: Value) -> AppResult<Value> {
-    send_command(connect(st, sid, 25).await?, cmd).await
+    send_command(connect(st, sid, 25).await?, sid, cmd).await
+}
+
+pub(crate) async fn wait_for_sidecar(st: &AppState, sid: &str) -> AppResult<()> {
+    let stream = connect(st, sid, 25).await?;
+    let (reader, mut writer) = stream.into_split();
+    exchange_agent_hello(&mut BufReader::new(reader), &mut writer, sid).await?;
+    Ok(())
+}
+
+pub fn lock_session_lifecycle(st: &AppState, session: &Session) -> AppResult<File> {
+    let dir = st.data_dir.join("session-locks");
+    std::fs::create_dir_all(&dir)?;
+    let lock = File::options().read(true).write(true).create(true).truncate(false)
+        .open(dir.join(&session.id))?;
+    match lock.try_lock() {
+        Ok(()) => Ok(lock),
+        Err(std::fs::TryLockError::WouldBlock) => Err(AppError::new(
+            "session_busy", "The session is already starting or stopping. Try again shortly.",
+        )),
+        Err(std::fs::TryLockError::Error(error)) => Err(error.into()),
+    }
+}
+
+pub async fn session_terminals(st: &AppState, session: &Session) -> AppResult<Vec<Terminal>> {
+    st.hc()?.list(&[
+        ("herdsman.app", "1"),
+        ("herdsman.kind", "session"),
+        ("herdsman.session", &session.id),
+        ("herdsman.workspace", &session.workspace_id),
+        ("herdsman.engine", &session.engine),
+    ], true).await
 }
 
 async fn read_socket_frame(
@@ -262,11 +301,77 @@ async fn read_socket_frame(
     Ok(false)
 }
 
-async fn send_command(stream: UnixStream, mut cmd: Value) -> AppResult<Value> {
+fn invalid_frame() -> AppError {
+    AppError::new("agent_frame_invalid", "The agent sent an invalid message. Reconnect or restart the agent.")
+}
+
+fn protocol_mismatch() -> AppError {
+    AppError::new("proto_mismatch", "The agent uses an unsupported protocol version. Resume the session with the current Herdsman version.")
+}
+
+fn unsupported_event() -> AppError {
+    AppError::new("agent_event_unsupported", "This session contains an unsupported required update. Update Herdsman to continue.")
+}
+
+fn reply_error(reply: &Value) -> AppError {
+    let code = reply["code"].as_str().unwrap_or("agent_error");
+    if code == "proto_mismatch" {
+        return protocol_mismatch();
+    }
+    AppError::new(code, reply["message"].as_str().unwrap_or(code))
+}
+
+async fn exchange_agent_hello(
+    reader: &mut (impl tokio::io::AsyncBufRead + Unpin),
+    writer: &mut (impl tokio::io::AsyncWrite + Unpin),
+    sid: &str,
+) -> AppResult<Value> {
+    let mut frame = Vec::new();
+    let hello = json!({"cmd": "hello", "proto": proto(), "req": 0});
+    let exchange = async {
+        writer.write_all(format!("{hello}\n").as_bytes()).await?;
+        if !read_socket_frame(reader, &mut frame).await? {
+            return Err(AppError::new("sidecar_closed", "The agent closed the connection before confirming its version."));
+        }
+        let reply: Value = serde_json::from_slice(&frame).map_err(|_| invalid_frame())?;
+        if !valid_reply(&reply) || safe_integer(&reply["req"]) != Some(0) {
+            return Err(invalid_frame());
+        }
+        if reply["type"] == "error" {
+            return Err(reply_error(&reply));
+        }
+        if reply["type"] != "hello" {
+            return Err(invalid_frame());
+        }
+        if safe_integer(&reply["proto"]) != Some(proto()) {
+            return Err(protocol_mismatch());
+        }
+        if reply["session_id"] != sid {
+            return Err(AppError::new("agent_session_mismatch", "The agent belongs to a different session. Reconnect to the original session."));
+        }
+        Ok(reply)
+    };
+    tokio::time::timeout(Duration::from_secs(5), exchange)
+        .await
+        .map_err(|_| AppError::new("timeout", "The agent did not confirm its protocol version."))?
+}
+
+async fn send_command(stream: UnixStream, sid: &str, mut cmd: Value) -> AppResult<Value> {
+    let timeout_seconds = if cmd["cmd"] == "side_question" { 120 } else { 15 };
     let (r, mut w) = stream.into_split();
     let mut reader = BufReader::new(r);
-    let hello = json!({"cmd": "hello", "proto": PROTO, "req": 0});
+    let expected_reply = match cmd["cmd"].as_str() {
+        Some("list_models") => "models",
+        Some("list_commands") => "commands",
+        Some("fork_session") => "forked",
+        Some("side_question") => "side_answer",
+        Some("read_subagent_output") => "subagent_output",
+        _ => "ack",
+    };
     cmd["req"] = json!(1);
+    if !valid_command(&cmd) {
+        return Err(AppError::new("invalid_command", "The agent command has invalid fields."));
+    }
     let mut frame = serde_json::to_vec(&cmd)?;
     if frame.len() > MAX_COMMAND_BYTES {
         return Err(AppError::new("agent_command_too_large", "The message is too large. Reduce its text or attachments and try again."));
@@ -274,26 +379,25 @@ async fn send_command(stream: UnixStream, mut cmd: Value) -> AppResult<Value> {
     frame.push(b'\n');
     drop(cmd);
     let wait = async {
-        w.write_all(format!("{hello}\n").as_bytes()).await?;
+        exchange_agent_hello(&mut reader, &mut w, sid).await?;
         w.write_all(&frame).await?;
         frame = Vec::new();
-        while read_socket_frame(&mut reader, &mut frame).await? {
-            let v: Value = serde_json::from_slice(&frame).unwrap_or(Value::Null);
-            if v.get("req") == Some(&json!(0)) && v.get("type") == Some(&json!("error")) {
-                return Err(AppError::new("proto_mismatch", "Agent protocol version mismatch"));
-            }
-            if v.get("req") == Some(&json!(1)) {
-                if v.get("type") == Some(&json!("error")) {
-                    let code = v.get("code").and_then(|c| c.as_str()).unwrap_or("agent_error");
-                    let msg = v.get("message").and_then(|c| c.as_str()).unwrap_or(code);
-                    return Err(AppError::new(code, msg.to_string()));
-                }
-                return Ok(v);
-            }
+        if !read_socket_frame(&mut reader, &mut frame).await? {
+            return Err(AppError::new("sidecar_closed", "The agent closed the connection."));
         }
-        Err(AppError::new("sidecar_closed", "The agent closed the connection"))
+        let reply: Value = serde_json::from_slice(&frame).map_err(|_| invalid_frame())?;
+        if safe_integer(&reply["req"]) != Some(1) || !valid_reply(&reply) {
+            return Err(invalid_frame());
+        }
+        if reply["type"] == "error" {
+            return Err(reply_error(&reply));
+        }
+        if reply["type"] != expected_reply {
+            return Err(invalid_frame());
+        }
+        Ok(reply)
     };
-    tokio::time::timeout(Duration::from_secs(15), wait)
+    tokio::time::timeout(Duration::from_secs(timeout_seconds), wait)
         .await
         .map_err(|_| AppError::new("timeout", "The agent is not responding"))?
 }
@@ -306,11 +410,14 @@ pub fn open_view(st: Arc<AppState>, sid: String) {
     let mut views = st.views.lock();
     let task = tokio::spawn(async move {
         if let Err(e) = run_view(st2.clone(), &sid2).await {
-            let error = if e.code == "sidecar_unreachable" {
+            let error = if matches!(e.code.as_str(), "metadata_startup" | "hc_missing") {
                 emit_saved_history(&st2, &sid2).await.err().unwrap_or(e)
-            } else {
-                e
-            };
+            } else if matches!(e.code.as_str(), "proto_mismatch" | "agent_session_mismatch") {
+                match emit_saved_history(&st2, &sid2).await {
+                    Err(error) if error.code == "view_replaced" => error,
+                    _ => e,
+                }
+            } else { e };
             if error.code != "view_replaced" {
                 st2.emit("session:events", json!({"session_id": sid2, "events": [], "closed": true, "error": error}));
             }
@@ -396,7 +503,7 @@ async fn deliver_events(
 // A stopped agent has no socket. The transcript is still available on disk.
 pub(crate) async fn emit_saved_history(st: &AppState, sid: &str) -> AppResult<()> {
     read_saved_history(&st.session_dir(sid).join("events.ndjson"), |events| async move {
-        let last = events.last().and_then(|event| event["seq"].as_u64()).unwrap_or(0);
+        let last = events.last().and_then(|event| safe_integer(&event["seq"])).unwrap_or(0);
         if deliver_events(st, sid, &events, None).await? < last {
             return Err(history_gap());
         }
@@ -446,19 +553,20 @@ where
             Err(error) if !terminated && error.is_eof() => break Ok(()),
             Err(_) => break Err(corrupt()),
         };
-        let Some(seq) = event["seq"].as_u64().filter(|seq| *seq > last_seq && *seq <= 9_007_199_254_740_991) else {
+        let Some(seq) = safe_integer(&event["seq"]).filter(|seq| *seq > last_seq) else {
             break Err(corrupt());
         };
         if seq != last_seq + 1 {
             break Err(history_gap());
         }
+        match event_disposition(&event) {
+            Event::Invalid => break Err(corrupt()),
+            Event::Unsupported => break Err(unsupported_event()),
+            Event::Known | Event::Optional => {},
+        }
         last_seq = seq;
-        match event["type"].as_str() {
-            None => break Err(corrupt()),
-            Some("permission_request") => {
-                event = json!({"type": "history_checkpoint", "seq": seq, "ts": event["ts"]});
-            }
-            Some(_) => {}
+        if event["type"] == "permission_request" {
+            event = json!({"type": "history_checkpoint", "seq": seq, "ts": event["ts"]});
         }
         if events.len() == HISTORY_BATCH_EVENTS || batch_bytes + bytes > HISTORY_BATCH_BYTES {
             if !events.is_empty() {
@@ -481,18 +589,46 @@ fn history_gap() -> AppError {
 
 async fn run_view(st: Arc<AppState>, sid: &str) -> AppResult<()> {
     let mut cursor = 0;
+    let session_dir = st.session_dir(sid);
     loop {
-        let stopped = store::session_get(&st.db.lock(), sid)
-            .is_ok_and(|s| matches!(s.status.as_str(), "done" | "error"));
-        let stream = connect(&st, sid, if stopped { 1 } else { 50 }).await?;
+        let stream = match connect(&st, sid, 5).await {
+            Ok(stream) => stream,
+            Err(error) if error.code == "sidecar_unreachable" => {
+                st.hc()?;
+                let session = store::session_get(&st.db.lock(), sid)?;
+                if let Ok(terminals) = session_terminals(&st, &session).await {
+                    if !terminals.iter().any(|term| term.state == "live") {
+                        let state = terminals.iter()
+                            .find(|term| Some(term.address.as_str()) == session.hc_terminal.as_deref())
+                            .map(derive_status)
+                            .unwrap_or(if session.status == "done" { "done" } else { "error" });
+                        if store::session_set_status(&st.db.lock(), sid, state)? {
+                            st.emit("status:changed", json!({"session_id": sid, "workspace_id": session.workspace_id, "state": state}));
+                        }
+                        record(&session_dir, BridgeEvent::ReadingSavedHistory, cursor);
+                        emit_saved_history(&st, sid).await?;
+                        st.emit("session:events", json!({"session_id": sid, "events": [], "closed": true}));
+                        return Ok(());
+                    }
+                }
+                record(&session_dir, BridgeEvent::Reconnecting, cursor);
+                st.emit("session:events", json!({"session_id": sid, "events": [], "clear_streaming": true, "sync_error": "Reconnecting to the agent…"}));
+                tokio::time::sleep(Duration::from_secs(2)).await;
+                continue;
+            }
+            Err(error) => return Err(error),
+        };
+        record(&session_dir, BridgeEvent::Connected, cursor);
         let delay = match stream_view(&st, sid, stream, &mut cursor).await {
             Ok(()) => 250,
             Err(error) if matches!(error.code.as_str(), "eventlog_gap" | "eventlog_read" | "eventlog_corrupt") => {
+                record(&session_dir, BridgeEvent::RestoringHistory, cursor);
                 st.emit("session:events", json!({"session_id": sid, "events": [], "sync_error": error.message}));
                 2000
             }
             Err(error) => return Err(error),
         };
+        record(&session_dir, BridgeEvent::Reconnecting, cursor);
         st.emit("session:events", json!({"session_id": sid, "events": [], "clear_streaming": true}));
         tokio::time::sleep(Duration::from_millis(delay)).await;
     }
@@ -506,23 +642,29 @@ async fn stream_view(st: &AppState, sid: &str, stream: UnixStream, cursor: &mut 
         let (r, mut w) = stream.into_split();
         let mut reader = BufReader::new(r);
         let mut frame = Vec::new();
-        w.write_all(format!("{}\n", json!({"cmd": "hello", "proto": PROTO})).as_bytes()).await?;
+        let hello = exchange_agent_hello(&mut reader, &mut w, sid).await?;
+        st.emit("session:info", json!({"session_id": sid, "info": hello}));
         w.write_all(format!("{}\n", json!({"cmd": "subscribe", "from_seq": from_seq})).as_bytes()).await?;
         while read_socket_frame(&mut reader, &mut frame).await? {
-            let Ok(v) = serde_json::from_slice::<Value>(&frame) else { continue };
-            match v.get("type").and_then(|t| t.as_str()) {
-                Some("hello") => st.emit("session:info", json!({"session_id": sid, "info": v})),
-                Some("ack") => {}
-                Some("error") if v["replay"] == true || v["code"] == "proto_mismatch" => {
-                    let code = v["code"].as_str().unwrap_or("eventlog_read");
-                    let message = v["message"].as_str().unwrap_or("Could not read session history.");
-                    return Err(AppError::new(code, message));
+            let event: Value = serde_json::from_slice(&frame).map_err(|_| invalid_frame())?;
+            if event["type"] == "live" {
+                if !valid_reply(&event) {
+                    return Err(invalid_frame());
                 }
-                _ => {
-                    if tx.send((v, frame.len())).await.is_err() {
-                        break;
-                    }
+            } else if event["type"] == "error" && event.get("seq").is_none() {
+                if !valid_reply(&event) {
+                    return Err(invalid_frame());
                 }
+                return Err(reply_error(&event));
+            } else {
+                match event_disposition(&event) {
+                    Event::Known | Event::Optional => {},
+                    Event::Unsupported => return Err(unsupported_event()),
+                    Event::Invalid => return Err(invalid_frame()),
+                }
+            }
+            if tx.send((event, frame.len())).await.is_err() {
+                break;
             }
         }
         Ok(())
@@ -560,7 +702,7 @@ async fn stream_view(st: &AppState, sid: &str, stream: UnixStream, cursor: &mut 
                 let applied = deliver_events(st, sid, &events, Some(&stalled)).await?;
                 *cursor = applied.min(last);
                 if applied < last {
-                    events.retain(|event| event["seq"].as_u64().is_none_or(|seq| seq <= applied));
+                    events.retain(|event| safe_integer(&event["seq"]).is_none_or(|seq| seq <= applied));
                     persist_events(st, sid, &events);
                     return Err(history_gap());
                 }
@@ -580,7 +722,7 @@ async fn stream_view(st: &AppState, sid: &str, stream: UnixStream, cursor: &mut 
     };
     let (read_result, ()) = tokio::try_join!(read_connection, batch)?;
     match read_result {
-        Err(error) if error.code == "io" => Ok(()),
+        Err(error) if matches!(error.code.as_str(), "io" | "sidecar_closed") => Ok(()),
         result => result,
     }
 }
@@ -594,16 +736,16 @@ fn contiguous_events(events: &mut Vec<Value>, mut cursor: u64) -> (u64, bool, bo
             return false;
         }
         if event["type"] == "live" {
-            gap = event["last_seq"].as_u64() != Some(cursor);
+            gap = safe_integer(&event["last_seq"]) != Some(cursor);
             reached_live = !gap;
             return false;
         }
         if event["seq"].is_null() {
             return true;
         }
-        match event["seq"].as_u64() {
+        match safe_integer(&event["seq"]) {
             Some(seq) if seq <= cursor && seq > 0 => false,
-            Some(seq) if seq == cursor + 1 && seq <= 9_007_199_254_740_991 => {
+            Some(seq) if seq == cursor + 1 => {
                 cursor = seq;
                 true
             }
@@ -624,7 +766,7 @@ fn persist_events(st: &AppState, sid: &str, events: &[Value]) {
     let mut max_seq = session.last_seen_seq;
     let mut items: Vec<(i64, String, String)> = Vec::new();
     for ev in events {
-        let seq = ev.get("seq").and_then(|s| s.as_i64()).unwrap_or(0);
+        let seq = safe_integer(&ev["seq"]).unwrap_or(0) as i64;
         max_seq = max_seq.max(seq);
         // Event đã thấy (phát lại khi mở lại view) không được ghi đè trạng thái hiện tại.
         let fresh = seq > session.last_seen_seq;
@@ -838,8 +980,17 @@ pub(crate) fn backfill_session_index(st: &AppState, session: &Session) {
     let Ok(text) = std::fs::read_to_string(&path) else { return };
     let events: Vec<Value> = text
         .lines()
-        .filter_map(|line| serde_json::from_str::<Value>(line).ok())
-        .filter(|event| event.get("seq").and_then(Value::as_i64).unwrap_or(0) > session.indexed_seq)
+        .filter(|line| !line.trim().is_empty())
+        .scan(0, |cursor, line| {
+            let event: Value = serde_json::from_str(line).ok()?;
+            let seq = safe_integer(&event["seq"])?;
+            if seq != *cursor + 1 || !matches!(event_disposition(&event), Event::Known | Event::Optional) {
+                return None;
+            }
+            *cursor = seq;
+            Some((seq, event))
+        })
+        .filter_map(|(seq, event)| ((seq as i64) > session.indexed_seq).then_some(event))
         .collect();
     if !events.is_empty() {
         persist_events(st, &session.id, &events);
@@ -848,7 +999,7 @@ pub(crate) fn backfill_session_index(st: &AppState, session: &Session) {
 
 // ───────────────────────────── Theo dõi hc ─────────────────────────────
 
-fn derive_status(t: &Terminal) -> &'static str {
+pub(crate) fn derive_status(t: &Terminal) -> &'static str {
     if t.state == "live" {
         match t.status.as_ref().map(|s| s.state.as_str()) {
             Some("working") => "working",
@@ -885,7 +1036,7 @@ pub(crate) fn completed_turn(log: &Path) -> Option<(u64, i64)> {
                 let Ok(event) = serde_json::from_slice::<Value>(line) else { continue };
                 match event["type"].as_str() {
                     Some("turn_end") if event["interrupted"] != true && event["is_error"] != true => {
-                        return Ok(event["seq"].as_u64().zip(event["ts"].as_i64()));
+                        return Ok(safe_integer(&event["seq"]).zip(event["ts"].as_i64()));
                     }
                     Some("turn_end" | "user_message" | "session_started") => return Ok(None),
                     _ => {}
@@ -1048,10 +1199,40 @@ mod tests {
         let (bridge, mut peer) = UnixStream::pair().unwrap();
         let message = json!({"cmd": "prompt", "text": "x".repeat(MAX_COMMAND_BYTES)});
         assert_eq!(
-            send_command(bridge, message).await.unwrap_err().code,
+            send_command(bridge, "test", message).await.unwrap_err().code,
             "agent_command_too_large"
         );
         assert_eq!(peer.read(&mut [0; 1]).await.unwrap(), 0);
+    }
+
+    #[tokio::test]
+    async fn command_waits_for_version_and_session_identity() {
+        for (version, sid, expected) in [
+            (proto(), "test", None),
+            (proto() + 1, "test", Some("proto_mismatch")),
+            (proto(), "other", Some("agent_session_mismatch")),
+        ] {
+            let (bridge, peer) = UnixStream::pair().unwrap();
+            let server = async {
+                let (read, mut write) = peer.into_split();
+                let mut commands = BufReader::new(read).lines();
+                let hello: Value = serde_json::from_str(&commands.next_line().await.unwrap().unwrap()).unwrap();
+                assert_eq!(hello, json!({"cmd": "hello", "proto": proto(), "req": 0}));
+                let reply = json!({"type": "hello", "proto": version, "req": 0, "last_seq": 0, "session_id": sid});
+                write.write_all(format!("{reply}\n").as_bytes()).await.unwrap();
+                let next = commands.next_line().await.unwrap();
+                if expected.is_none() {
+                    let command: Value = serde_json::from_str(&next.unwrap()).unwrap();
+                    assert_eq!(command, json!({"cmd": "interrupt", "req": 1}));
+                    write.write_all(b"{\"type\":\"ack\",\"req\":1}\n").await.unwrap();
+                } else {
+                    assert_eq!(next, None);
+                }
+            };
+            let client = send_command(bridge, "test", json!({"cmd": "interrupt"}));
+            let (result, ()) = tokio::time::timeout(Duration::from_secs(3), async { tokio::join!(client, server) }).await.unwrap();
+            assert_eq!(result.err().as_ref().map(|error| error.code.as_str()), expected);
+        }
     }
 
     #[tokio::test]
@@ -1075,11 +1256,13 @@ mod tests {
         let check = async {
             let (read, mut write) = peer.into_split();
             let mut commands = BufReader::new(read).lines();
-            commands.next_line().await.unwrap().unwrap();
+            let hello: Value = serde_json::from_str(&commands.next_line().await.unwrap().unwrap()).unwrap();
+            assert_eq!(hello, json!({"cmd": "hello", "proto": proto(), "req": 0}));
+            write.write_all(b"{\"type\":\"hello\",\"proto\":1,\"req\":0,\"last_seq\":0,\"session_id\":\"test\"}\n").await.unwrap();
             assert_eq!(commands.next_line().await.unwrap().unwrap(), r#"{"cmd":"subscribe","from_seq":0}"#);
-            write.write_all(b"{\"type\":\"status\",\"seq\":1}\n").await.unwrap();
+            write.write_all(b"{\"type\":\"status\",\"state\":\"working\",\"ts\":1,\"seq\":1}\n").await.unwrap();
             let first = delivery_rx.recv().await.unwrap();
-            write.write_all(b"{\"type\":\"status\",\"seq\":2}\n").await.unwrap();
+            write.write_all(b"{\"type\":\"status\",\"state\":\"working\",\"ts\":1,\"seq\":2}\n").await.unwrap();
             ack_events(&st, "another-session", first["delivery_id"].as_str().unwrap(), 1);
             ack_events(&st, "test", "old-delivery", 99);
             // EOF occurs without a GUI acknowledgement. The GUI has only one batch.
@@ -1099,20 +1282,28 @@ mod tests {
 
         for (frames, expected_from, delivered_seq, applied_seq, expected_error) in [
             (
-                "{\"type\":\"status\",\"seq\":3}\n",
+                "{\"type\":\"status\",\"state\":\"working\",\"ts\":1,\"seq\":3}\n",
                 2, 3, 2, Some("eventlog_gap"),
             ),
             (
-                "{\"type\":\"status\",\"seq\":3}\n{\"type\":\"status\",\"seq\":5}\n",
+                "{\"type\":\"status\",\"state\":\"working\",\"ts\":1,\"seq\":3}\n{\"type\":\"status\",\"state\":\"working\",\"ts\":1,\"seq\":5}\n",
                 2, 3, 3, Some("eventlog_gap"),
             ),
             (
-                "{\"type\":\"status\",\"seq\":3}\n{\"type\":\"status\",\"seq\":4}\n{\"type\":\"live\",\"last_seq\":5}\n",
+                "{\"type\":\"status\",\"state\":\"working\",\"ts\":1,\"seq\":3}\n{\"type\":\"status\",\"state\":\"working\",\"ts\":1,\"seq\":4}\n{\"type\":\"live\",\"last_seq\":5}\n",
                 3, 4, 4, Some("eventlog_gap"),
             ),
             (
-                "{\"type\":\"status\",\"seq\":5}\n{\"type\":\"live\",\"last_seq\":5}\n",
+                "{\"type\":\"status\",\"state\":\"working\",\"ts\":1,\"seq\":5}\n{\"type\":\"live\",\"last_seq\":5}\n",
                 4, 5, 5, None,
+            ),
+            (
+                "{\"type\":\"future_activity\",\"ts\":1,\"seq\":6.0}\n{\"type\":\"assistant_message\",\"blocks\":[null],\"ts\":2,\"seq\":7}\n",
+                5, 6, 6, Some("agent_frame_invalid"),
+            ),
+            (
+                "{\"type\":\"status\",\"state\":\"idle\",\"ts\":1,\"seq\":7}\n{\"type\":\"future_activity\",\"required\":true,\"ts\":1,\"seq\":8}\n",
+                6, 7, 7, Some("agent_event_unsupported"),
             ),
         ] {
             let (bridge, peer) = UnixStream::pair().unwrap();
@@ -1120,13 +1311,14 @@ mod tests {
                 let (read, mut write) = peer.into_split();
                 let mut commands = BufReader::new(read).lines();
                 commands.next_line().await.unwrap().unwrap();
+                write.write_all(b"{\"type\":\"hello\",\"proto\":1,\"req\":0,\"last_seq\":5,\"session_id\":\"test\"}\n").await.unwrap();
                 let subscribe: Value = serde_json::from_str(&commands.next_line().await.unwrap().unwrap()).unwrap();
                 assert_eq!(subscribe["from_seq"], expected_from);
                 write.write_all(frames.as_bytes()).await.unwrap();
                 let replay = delivery_rx.recv().await.unwrap();
                 let delivered = replay["events"].as_array().unwrap();
                 assert_eq!(delivered.len(), 1);
-                assert_eq!(delivered[0]["seq"], delivered_seq);
+                assert_eq!(safe_integer(&delivered[0]["seq"]), Some(delivered_seq));
                 ack_events(&st, "test", replay["delivery_id"].as_str().unwrap(), applied_seq);
             };
             let (result, ()) = tokio::time::timeout(
@@ -1135,8 +1327,10 @@ mod tests {
             ).await.unwrap();
             assert_eq!(result.err().as_ref().map(|error| error.code.as_str()), expected_error);
             assert_eq!(cursor, applied_seq);
+            if expected_error.is_none() {
+                assert_eq!(delivery_rx.try_recv().unwrap()["synced"], true);
+            }
         }
-        assert_eq!(delivery_rx.try_recv().unwrap()["synced"], true);
     }
 
     #[tokio::test]
@@ -1144,7 +1338,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("events.ndjson");
         let prefix: String = (1..=105).map(|seq| {
-            format!("{}\n", json!({"seq": seq, "type": "status"}))
+            format!("{}\n", json!({"seq": seq, "type": "status", "state": "idle", "ts": 1}))
         }).collect();
         let mut lengths = Vec::new();
         for (tail, expected_error) in [
@@ -1161,6 +1355,32 @@ mod tests {
             assert_eq!(result.err().as_ref().map(|e| e.code.as_str()), expected_error);
             assert_eq!(lengths, [100, 5]);
             lengths.clear();
+        }
+    }
+
+    #[test]
+    fn startup_index_stops_at_a_required_unknown_or_invalid_event() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = store::open(&dir.path().join("herdsman.db")).unwrap();
+        let project = store::project_add(&db, "Project", "/project").unwrap();
+        store::workspace_insert(&db, "ws", &project.id, None, "project", "/project", None, None).unwrap();
+        let st = AppState::new(Box::new(|_, _| {}), db, dir.path().into(), None, None, Default::default());
+
+        for bad in [
+            json!({"type": "future_activity", "required": true, "seq": 3, "ts": 3}),
+            json!({"type": "status", "state": 42, "seq": 3, "ts": 3}),
+        ] {
+            let session = store::session_insert(&st.db.lock(), "ws", "claude", "ask", None).unwrap();
+            let directory = st.session_dir(&session.id);
+            std::fs::create_dir_all(&directory).unwrap();
+            let working = json!({"type": "status", "state": "working", "seq": 1, "ts": 1});
+            let optional = json!({"type": "future_activity", "seq": 2, "ts": 2});
+            let done = json!({"type": "status", "state": "done", "seq": 4, "ts": 4});
+            std::fs::write(directory.join("events.ndjson"), format!("{working}\n{optional}\n{bad}\n{done}\n")).unwrap();
+            backfill_session_index(&st, &session);
+            let saved = store::session_get(&st.db.lock(), &session.id).unwrap();
+            assert_eq!(saved.last_seen_seq, 2);
+            assert_eq!(saved.status, "working");
         }
     }
 

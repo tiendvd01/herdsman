@@ -49,8 +49,8 @@ it('opens both original paths from shortened plain and inline-code links', async
       fireEvent.click(await screen.findByRole('link', { name: '~/' + folder + '/a.ts' }));
     }
     expect(open.mock.calls).toEqual([
-      ['/Users/me/one/a.ts', undefined, true],
-      ['/Users/me/two/a.ts', undefined, true],
+      ['/Users/me/one/a.ts'],
+      ['/Users/me/two/a.ts'],
     ]);
   } finally {
     exists.mockRestore();

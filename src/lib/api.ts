@@ -152,6 +152,7 @@ export interface WorkspaceTerminalRef {
 }
 
 export const api = {
+  openWebUrl: (url: string) => invoke<void>('open_web_url', { url }),
   floatingTerminalCreate: (workspaceId: string | null, projectId: string | null) =>
     invoke<WorkspaceTerminalRef>('floating_terminal_create', { workspaceId, projectId }),
   floatingTerminalStop: (address: string) => invoke<void>('floating_terminal_stop', { address }),
@@ -245,6 +246,7 @@ export const api = {
 
   sessionHistory: (workspaceId: string) => invoke<Session[]>('session_history', { workspaceId }),
   sessionGet: (id: string) => invoke<Session>('session_get', { id }),
+  sessionExportDiagnostics: (id: string) => invoke<boolean>('session_export_diagnostics', { id }),
   sessionCreate: (workspaceId: string, engine: Engine, permissionMode?: PermissionMode, title?: string) =>
     invoke<Session>('session_create', { workspaceId, engine, permissionMode, title }),
   sessionOpen: (id: string) => invoke<void>('session_open', { id }),
@@ -256,6 +258,8 @@ export const api = {
     invoke<void>('session_prompt_queue', { id, action }),
   sessionImage: (id: string, attachmentId: string) =>
     invoke<string>('session_image', { id, attachmentId }),
+  sessionToolContent: (id: string, contentId: string, bytes: number, offset: number) =>
+    invoke<ArrayBuffer>('session_tool_content', { id, contentId, bytes, offset }),
   sessionAttachmentAvailable: (id: string, attachmentId: string) =>
     invoke<boolean>('session_attachment_available', { id, attachmentId }),
   sessionInterrupt: (id: string) => invoke<void>('session_interrupt', { id }),
@@ -264,6 +268,8 @@ export const api = {
   sessionSetPermissionMode: (id: string, mode: PermissionMode, confirmBypass = false) =>
     invoke<void>('session_set_permission_mode', { id, mode, confirmBypass }),
   sessionListModels: (id: string) => invoke<ModelList>('session_list_models', { id }),
+  sessionSideQuestion: (id: string, question: string) => invoke<string>('session_side_question', { id, question }),
+  sessionFork: (id: string, requestId: string) => invoke<Session>('session_fork', { id, requestId }),
   sessionListCommands: (id: string) => invoke<{ commands: SlashCommandInfo[] }>('session_list_commands', { id }),
   accountUsage: (provider: UsageProvider) => invoke<AccountUsageSnapshot | null>('account_usage', { provider }),
   sessionSetModel: (id: string, model: string) => invoke<void>('session_set_model', { id, model }),

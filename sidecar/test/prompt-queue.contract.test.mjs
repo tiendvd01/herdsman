@@ -31,6 +31,9 @@ test('queue survives a client disconnect and dispatches uncancelled messages in 
     for (const [id, text] of [[second, 'second'], [removed, 'removed'], [third, 'third'], [third, 'third']]) {
       await command(client, { cmd: 'queue_prompt', id, text });
     }
+    const waiting = client.events.find((event) => event.type === 'prompt_queue' && event.entries[0]?.id === second);
+    assert.equal(waiting.entries[0].state, 'waiting');
+    assert.equal(waiting.immediate_id, undefined);
     await command(client, { cmd: 'cancel_queued_prompt', id: removed });
     client.close();
     client = await connect(sidecar);
@@ -142,6 +145,9 @@ test('restart reconciles saved acceptance and replaces a stale nonempty queue pr
     const id = randomUUID();
     await command(client, { cmd: 'queue_prompt', id, text: 'already received' });
     await client.waitFor((event) => event.type === 'user_message' && event.submission_id === id);
+    const preparing = client.events.find((event) => event.type === 'prompt_queue' && event.entries[0]?.id === id);
+    assert.equal(preparing.entries[0].state, 'waiting');
+    assert.equal(preparing.immediate_id, id);
     const incoming = client.events.find((event) => event.type === 'prompt_queue' && event.entries[0]?.state === 'dispatching');
     client.close();
     await sidecar.stop();
@@ -156,6 +162,7 @@ test('restart reconciles saved acceptance and replaces a stale nonempty queue pr
     assert.notEqual(acceptance, -1);
     fs.writeFileSync(history, records.slice(0, acceptance + 1).join('\n') + '\n');
     assert.ok(incoming);
+    assert.equal(incoming.immediate_id, id);
     // Crash after the history append, before removing the dispatch from the saved queue.
     fs.writeFileSync(queueFile, JSON.stringify({ seen: [id], entries: [incoming.entries[0]], reason: null }));
     sidecar = await startSidecar({ dataDir });

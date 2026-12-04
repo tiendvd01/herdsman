@@ -9,6 +9,7 @@ import type { Item } from '@/stores/useSessionStore';
 import { cn } from '@/lib/utils';
 import { Diff, DiffStat, diffStats } from './Diff';
 import { toolDiff } from './lineDiff';
+import { ToolResultContent } from './ToolResultContent';
 
 type ToolItem = Extract<Item, { kind: 'tool' }>;
 
@@ -94,6 +95,8 @@ export function ToolCard({ item, disconnected = false, action, openFile, session
   const pending = shell ? shellStatus === 'running' && !permission : !item.result && !disconnected;
   const open = expanded ?? (pending && !!diff && item.tool !== 'Turn diff');
   const error = shellStatus ? shellStatus === 'failed' : item.result?.is_error;
+  const result = item.result;
+  const typedResult = !!(result?.parts?.length || result?.content_ref);
   const finalOutput = shell && !shell.background && shellStatus !== 'running'
     ? (item.result?.content || (item.previewOutput ? shell.output : undefined)) : undefined;
   const liveOutput = item.previewOutput && finalOutput ? undefined
@@ -118,6 +121,9 @@ export function ToolCard({ item, disconnected = false, action, openFile, session
   const linkedOutput = (text: string) => sessionId && openFile
     ? <ToolOutputLinks text={text} tool={item.tool} sessionId={sessionId} open={openFile} />
     : text;
+  const renderText = item.tool === 'Grep' || item.tool === 'Glob' || (item.tool === 'Bash' && error)
+    ? linkedOutput
+    : (text: string) => text;
   const toolLabel = (
     <>
       <TraceIcon><Icon /></TraceIcon>
@@ -213,7 +219,7 @@ export function ToolCard({ item, disconnected = false, action, openFile, session
                 <p className="px-3 pt-2 text-xs text-muted-foreground">{item.previewOutput ? 'Additional output omitted.' : 'Earlier output omitted.'}</p>
               ) : null}
               {liveOutput ? <pre tabIndex={0} aria-label="Live shell output" className="m-0 max-h-64 overflow-auto whitespace-pre-wrap break-words px-3 py-2 font-mono text-content-code">{liveOutput}</pre> : null}
-              {finalOutput || !liveOutput ? (
+              {!typedResult && (finalOutput || !liveOutput) ? (
                 <pre
                   tabIndex={0}
                   aria-label="Shell output"
@@ -223,17 +229,18 @@ export function ToolCard({ item, disconnected = false, action, openFile, session
                 </pre>
               ) : null}
             </div>
-          ) : item.result && (!diff || item.result.content) ? (
+          ) : !typedResult && result && (!diff || result.content) ? (
             <pre
               className={cn(
                 'm-0 max-h-64 overflow-auto border-t border-border px-3 py-2 font-mono text-content-code whitespace-pre-wrap',
                 error ? 'bg-danger-bg text-destructive' : 'text-muted-foreground',
               )}
             >
-              {item.tool === 'Grep' || item.tool === 'Glob' || (item.tool === 'Bash' && error)
-                ? linkedOutput(resultText)
-                : resultText}
+              {renderText(resultText)}
             </pre>
+          ) : null}
+          {!hideOutput && typedResult && result ? (
+            <ToolResultContent key={result.content_ref?.id ?? item.key} result={result} sessionId={sessionId} renderText={renderText} />
           ) : null}
         </div>
       ) : null}

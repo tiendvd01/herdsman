@@ -2,10 +2,11 @@
 import { accessSync, constants, statSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { delimiter, join, resolve } from 'node:path';
-import { query } from '@anthropic-ai/claude-agent-sdk';
+import { forkSession, getSessionMessages, query } from '@anthropic-ai/claude-agent-sdk';
 import { claudeFailure, createClaudeActivity, trackClaudeTasks } from './claude-activity.mjs';
 import { userQuestions } from './user-question.mjs';
 import { trackClaudeShells } from './claude-shell.mjs';
+import { toolResult } from '../tool-result.mjs';
 
 // Chế độ quyền của Herdsman → permissionMode của SDK (research R2).
 export const MODE_MAP = { ask: 'default', accept_edits: 'acceptEdits', auto: 'auto', bypass: 'bypassPermissions' };
@@ -82,14 +83,6 @@ export async function probeClaudeUsage(cwd, runQuery = query) {
     prompt.close();
     stream.close();
   }
-}
-
-function toolResultText(content) {
-  if (typeof content === 'string') return content;
-  if (Array.isArray(content)) {
-    return content.map((c) => (c.type === 'text' ? c.text : c.type === 'image' ? '[image]' : JSON.stringify(c))).join('\n');
-  }
-  return JSON.stringify(content);
 }
 
 /**
@@ -363,11 +356,11 @@ export function createClaudeEngine(ctx, runQuery = query) {
         case 'user': {
           const content = msg.message?.content;
           if (Array.isArray(content)) {
-            for (const b of content) {
-              if (b.type === 'tool_result') {
-                ctx.emit('tool_result', { tool_use_id: b.tool_use_id, is_error: !!b.is_error, content: toolResultText(b.content) });
-                activity.result(b, msg.tool_use_result);
-              }
+            const results = content.filter((part) => part.type === 'tool_result');
+            for (const b of results) {
+              const structured = results.length === 1 ? msg.tool_use_result?.structuredContent : undefined;
+              ctx.emit('tool_result', { tool_use_id: b.tool_use_id, is_error: !!b.is_error, ...toolResult(b.content, structured) });
+              activity.result(b, msg.tool_use_result);
             }
           }
           break;
@@ -513,6 +506,22 @@ export function createClaudeEngine(ctx, runQuery = query) {
         ...(m.resolvedModel ? { resolved_model: m.resolvedModel } : {}),
       }));
       return models;
+    },
+    async askSideQuestion(question) {
+      if (!resumeId) throw new Error('Send a message to Claude before asking a side question.');
+      if (!running) start();
+      if (typeof q.askSideQuestion !== 'function') throw new Error('This Claude version does not support side questions.');
+      // This SDK runtime method is not declared in the public TypeScript API.
+      await q.initializationResult();
+      const result = await q.askSideQuestion(question, { signal: AbortSignal.timeout(110_000) });
+      if (!result?.response) throw new Error('Claude did not return an answer. Try again.');
+      return result.response;
+    },
+    async forkConversation() {
+      if (!resumeId || !(await getSessionMessages(resumeId, { dir: ctx.cwd, limit: 1 })).length) {
+        throw new Error('Send a message to Claude before forking this session.');
+      }
+      return forkSession(resumeId, { dir: ctx.cwd });
     },
     /** Slash command của Claude Code: built-in + skill + custom command (user/project/plugin). */
     async listCommands() {

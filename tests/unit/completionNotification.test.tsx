@@ -137,3 +137,27 @@ it('acknowledges a delivery after its events have been applied', async () => {
   expect(ack).toHaveBeenCalledExactlyOnceWith('slow-session', 'delivery-1', 1);
   await expect(ack.mock.results[0].value).resolves.toBeUndefined();
 });
+
+it('acknowledges the valid prefix after optional and malformed runtime events', async () => {
+  ack.mockResolvedValue(undefined);
+  mountEvents();
+  act(() => {
+    useSessionStore.getState().reset('runtime-contract');
+    listeners.get('session:events')?.({
+      payload: {
+        session_id: 'runtime-contract',
+        delivery_id: 'delivery-2',
+        events: [
+          { seq: 1, ts: 1, type: 'status', state: 'working' },
+          { seq: 2, ts: 2, type: 'future_activity', provider_metadata: { source: 'test' } },
+          { seq: 3, ts: 3, type: 'assistant_message', message_id: 'm3', blocks: [null] },
+          { seq: 4, ts: 4, type: 'status', state: 'done' },
+        ],
+      },
+    });
+  });
+  expect(ack).toHaveBeenCalledExactlyOnceWith('runtime-contract', 'delivery-2', 2);
+  expect(useSessionStore.getState().sessions['runtime-contract']).toMatchObject({
+    lastSeq: 2, status: 'working', syncError: expect.stringContaining('invalid'),
+  });
+});

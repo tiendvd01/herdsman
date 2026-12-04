@@ -61,6 +61,8 @@ test('the sidecar deletes the MCP file as soon as it starts', async (t) => {
   const sc = await startSidecar({ dataDir, mcpServersFile: file });
   t.after(() => sc.stop());
   assert.equal(fs.existsSync(file), false);
+  assert.equal(fs.statSync(sc.sock).mode & 0o777, 0o600);
+  assert.equal(fs.statSync(path.dirname(sc.sock)).mode & 0o777, 0o700);
 });
 
 test('an unreadable MCP file becomes a warning and the session still opens', async (t) => {

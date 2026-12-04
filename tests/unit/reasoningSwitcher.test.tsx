@@ -62,7 +62,7 @@ function renderComposer(initial: Partial<Session> = {}) {
 }
 
 const openMenu = (level: string) =>
-  fireEvent.keyDown(screen.getByRole('button', { name: `Reasoning Level: ${level}` }), { key: 'Enter' });
+  fireEvent.keyDown(screen.getByRole('button', { name: `Reasoning: ${level}` }), { key: 'Enter' });
 
 it('offers Default and the effective model’s levels through a keyboard-accessible menu', async () => {
   const update = renderComposer({ model: null });
@@ -72,7 +72,7 @@ it('offers Default and the effective model’s levels through a keyboard-accessi
   fireEvent.click(high);
   await waitFor(() => expect(api.sessionSetReasoningEffort).toHaveBeenCalledWith(session.id, 'high', 'test-model', null));
   update({ reasoning_effort: 'high', status: 'blocked' });
-  expect((screen.getByRole('button', { name: 'Reasoning Level: High' }) as HTMLButtonElement).disabled).toBe(true);
+  expect((screen.getByRole('button', { name: 'Reasoning: High' }) as HTMLButtonElement).disabled).toBe(true);
 });
 
 it('offers Claude effort for the default model before the first message', async () => {
@@ -80,7 +80,7 @@ it('offers Claude effort for the default model before the first message', async 
     models, current: null, default_model: 'test-model',
   });
   renderComposer({ engine: 'claude', model: null });
-  await screen.findByRole('button', { name: 'Reasoning Level: Default' });
+  await screen.findByRole('button', { name: 'Reasoning: Default' });
   openMenu('Default');
   fireEvent.click(await screen.findByRole('menuitemradio', { name: /High/ }));
   await waitFor(() => expect(api.sessionSetReasoningEffort).toHaveBeenCalledWith(session.id, 'high', null, null));

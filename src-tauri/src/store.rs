@@ -314,13 +314,16 @@ pub fn new_conversation_insert(c: &Connection, workspace_id: &str, engine: &str,
 }
 
 fn insert_session(c: &Connection, workspace_id: &str, engine: &str, mode: &str, title: Option<&str>, model: Option<&str>) -> AppResult<Session> {
-    let id = new_id();
+    insert_session_with_id(c, &new_id(), workspace_id, engine, mode, title, model)
+}
+
+pub(crate) fn insert_session_with_id(c: &Connection, id: &str, workspace_id: &str, engine: &str, mode: &str, title: Option<&str>, model: Option<&str>) -> AppResult<Session> {
     let now = now_ms();
     c.execute(
         "INSERT INTO sessions (id, workspace_id, engine, permission_mode, title, model, created_at, updated_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?7)",
         params![id, workspace_id, engine, mode, title, model, now],
     )?;
-    session_get(c, &id)
+    session_get(c, id)
 }
 
 pub fn session_get(c: &Connection, id: &str) -> AppResult<Session> {

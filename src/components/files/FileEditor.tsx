@@ -4,7 +4,7 @@ import { useEffect, useRef, useState } from 'react';
 import { defaultKeymap, history, historyKeymap } from '@codemirror/commands';
 import { syntaxHighlighting } from '@codemirror/language';
 import { codeHighlightStyle, languageForFile } from '@/lib/highlightCode';
-import { Compartment, EditorState } from '@codemirror/state';
+import { Compartment, EditorState, Transaction } from '@codemirror/state';
 import { EditorView, keymap, lineNumbers, highlightActiveLine, highlightActiveLineGutter } from '@codemirror/view';
 import { AlertCircle, Download, FileText, Save } from 'lucide-react';
 import { Badge } from '@/components/ui/badge';
@@ -43,6 +43,9 @@ export function FileEditor({ file, workspaceId }: { file: FileTab; workspaceId?:
   const showingPreview = canPreview && preview;
   const text = file.draft ?? file.document?.text ?? '';
 
+  const diskText = file.document?.text ?? '';
+  const lineEnding = diskText.includes('\r\n') && !diskText.replaceAll('\r\n', '').includes('\n') ? '\r\n' : '\n';
+
   async function download() {
     setDownloading(true);
     try {
@@ -56,12 +59,17 @@ export function FileEditor({ file, workspaceId }: { file: FileTab; workspaceId?:
   }
 
   useEffect(() => {
+    const refresh = () => useFileStore.getState().refresh(file.id);
+    window.addEventListener('focus', refresh);
+    return () => window.removeEventListener('focus', refresh);
+  }, [file.id]);
+
+  useEffect(() => {
     if (!host.current || !ready) return;
     const initial = useFileStore.getState().tabs.find((item) => item.id === file.id)?.draft ?? '';
     const hover = /\.(?:[cm]?[jt]s|[jt]sx)$/i.test(file.path)
       ? editorHover(file.projectId, hoverWorkspaceId, file.path, initial, setHoverStatus)
       : undefined;
-    const lineEnding = initial.includes('\r\n') && !initial.replaceAll('\r\n', '').includes('\n') ? '\r\n' : '\n';
     const language = new Compartment();
     const state = EditorState.create({
       doc: initial,
@@ -74,7 +82,9 @@ export function FileEditor({ file, workspaceId }: { file: FileTab; workspaceId?:
         history(), language.of([]), syntaxHighlighting(codeHighlightStyle), hover?.extensions ?? [],
         keymap.of([{ key: 'Mod-s', run: () => { if (writable) save.current(); return true; } }, ...defaultKeymap, ...historyKeymap]),
         EditorView.updateListener.of((update) => {
-          if (update.docChanged) useFileStore.getState().edit(file.id, update.state.sliceDoc());
+          if (update.docChanged && !update.transactions.some((transaction) => transaction.annotation(Transaction.remote))) {
+            useFileStore.getState().edit(file.id, update.state.sliceDoc());
+          }
         }),
         EditorView.theme({
           '&': { height: '100%', color: 'var(--foreground)', background: 'var(--background)' },
@@ -100,7 +110,16 @@ export function FileEditor({ file, workspaceId }: { file: FileTab; workspaceId?:
       editor.current = null;
       view.destroy();
     };
-  }, [file.id, file.path, file.projectId, hoverWorkspaceId, ready, writable]);
+  }, [file.id, file.path, file.projectId, hoverWorkspaceId, lineEnding, ready, writable]);
+
+  useEffect(() => {
+    const view = editor.current;
+    if (!view || view.state.sliceDoc() === text) return;
+    view.dispatch({
+      changes: { from: 0, to: view.state.doc.length, insert: view.state.toText(text) },
+      annotations: [Transaction.remote.of(true), Transaction.addToHistory.of(false)],
+    });
+  }, [text]);
 
   useEffect(() => {
     const view = editor.current;

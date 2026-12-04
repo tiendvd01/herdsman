@@ -3,14 +3,44 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { afterEach, expect, it, vi } from 'vitest';
 import { ToolCard } from '@/components/conversation/ToolCard';
 import { TooltipProvider } from '@/components/ui/tooltip';
+import { MessageList } from '@/components/conversation/MessageList';
 import { Markdown } from '@/components/conversation/Markdown';
+import { splitWebLinks } from '@/components/conversation/WebLink';
 import { api } from '@/lib/api';
+import { HomeDirectory } from '@/lib/homePath';
+
 import { useFileStore } from '@/stores/useFileStore';
+import { useSessionStore } from '@/stores/useSessionStore';
+
+vi.mock('@tanstack/react-virtual', () => ({
+  useVirtualizer: ({ count }: { count: number }) => ({
+    getTotalSize: () => count * 120,
+    scrollToIndex: () => {},
+    getVirtualItems: () => Array.from({ length: count }, (_, index) => ({ key: index, index, start: index * 120 })),
+  }),
+}));
 
 afterEach(() => {
   cleanup();
   vi.restoreAllMocks();
+  vi.unstubAllGlobals();
   useFileStore.setState({ tabs: [], active: {} });
+  useSessionStore.getState().release('session');
+});
+
+it('opens Markdown web links in the desktop browser', () => {
+  vi.stubGlobal('isTauri', true);
+  const openWebUrl = vi.spyOn(api, 'openWebUrl').mockResolvedValue(undefined);
+  render(<Markdown text={'[web](https://example.com/a/b)\n\nhttp://localhost:3000/'} />);
+
+  expect(fireEvent.click(screen.getByRole('link', { name: 'web' }))).toBe(false);
+  expect(fireEvent.click(screen.getByRole('link', { name: 'http://localhost:3000/' }))).toBe(false);
+  expect(openWebUrl.mock.calls).toEqual([['https://example.com/a/b'], ['http://localhost:3000/']]);
+});
+
+it('preserves punctuation around web URLs in plain text', () => {
+  expect(splitWebLinks('See (https://example.com/a(b)?q=1), then src/lib/api.ts.'))
+    .toEqual(['See (', 'https://example.com/a(b)?q=1', '), then src/lib/api.ts.']);
 });
 
 it('opens plain paths, inline paths and Markdown file links while preserving web links and code blocks', async () => {
@@ -31,15 +61,15 @@ it('opens plain paths, inline paths and Markdown file links while preserving web
   for (const label of ['src/lib/api.ts', '/workspace/Report draft.md', 'guide']) {
     fireEvent.click(await screen.findByRole('link', { name: label }));
   }
-  expect(openFile.mock.calls).toEqual([['src/lib/api.ts'], ['/workspace/Report draft.md', undefined, true], ['docs/guide.md']]);
+  expect(openFile.mock.calls).toEqual([['src/lib/api.ts'], ['/workspace/Report draft.md'], ['docs/guide.md']]);
   expect(screen.getByRole('link', { name: 'web' }).getAttribute('href')).toBe('https://example.com/a/b');
   expect(screen.queryByRole('link', { name: 'src/private.txt' })).toBeNull();
-  await waitFor(() => expect(client.getQueryData(['session-file-exists', 'session', 'docs/missing.md'])).toBe(false));
+  await waitFor(() => expect(client.getQueryData(['session-file-exists', 'session', 'docs/missing.md', true])).toBe(false));
   for (const label of ['close/minimize/maximize', 'docs/deleted.md', 'missing']) {
     expect(screen.queryByRole('link', { name: label })).toBeNull();
   }
   expect(screen.getByText('(3 nút close/minimize/maximize),', { exact: false })).toBeTruthy();
-  expect(exists).toHaveBeenCalledWith('session', 'close/minimize/maximize');
+  expect(exists).toHaveBeenCalledWith('session', 'close/minimize/maximize', true);
   rerender(<QueryClientProvider client={client}><Markdown text={text} /></QueryClientProvider>);
   expect(screen.queryByRole('link', { name: 'src/lib/api.ts' })).toBeNull();
   expect(screen.getByRole('link', { name: 'guide' }).getAttribute('href')).toBe('docs/guide.md');
@@ -68,13 +98,13 @@ it('opens the resolved tab, keeps its draft and preserves selection after failur
 
 it('opens external message paths in one read-only tab and keeps the tab if a later read fails', async () => {
   const path = '/vault/issue 292/solution-v4-draft.md';
-  const plain = '/vault/notes.md';
+  const plain = '../vault/notes.md';
   const document = { text: 'original', writable: false };
   const exists = vi.spyOn(api, 'sessionFileExists').mockImplementation(async (_session, reference, allowExternal) =>
     allowExternal === true && (reference === path || reference === plain));
   const read = vi.spyOn(api, 'sessionFileRead').mockResolvedValue({ projectId: 'project', path, document });
-  const openFile = vi.fn((reference, position, allowExternal) =>
-    useFileStore.getState().openSessionFile('session', reference, () => true, position, allowExternal).catch(() => undefined));
+  const openFile = vi.fn((reference, position) =>
+    useFileStore.getState().openSessionFile('session', reference, () => true, position, true).catch(() => undefined));
   render(<QueryClientProvider client={new QueryClient()}>
     <Markdown
       text={`See \`${path}\`, ${plain}, [line 4](</vault/issue 292/solution-v4-draft.md:4:2>), and [missing](/vault/deleted.md).`}
@@ -120,16 +150,17 @@ it('resolves locations and inline filenames while checking only the file path', 
     ['main.ts', { line: 3, column: undefined }],
     ['README.md'],
   ]);
-  expect(exists).toHaveBeenCalledWith('session', 'src/main.ts');
+  expect(exists).toHaveBeenCalledWith('session', 'src/main.ts', true);
 });
 
 it.each([
   ['Grep', 'src/a file.ts:12:match', 'src/a file.ts:12', ['src/a file.ts', { line: 12 }]],
+  ['Glob', '/vault/note.md', '/vault/note.md', ['/vault/note.md']],
   ['Glob', 'src/a, file.ts', 'src/a, file.ts', ['src/a, file.ts']],
   ['Bash', 'error at src/main.ts:12:5: unexpected token', 'src/main.ts:12:5', ['src/main.ts', { line: 12, column: 5 }]],
 ] as const)('links completed %s results', async (tool, content, label, call) => {
   const open = vi.fn();
-  vi.spyOn(api, 'sessionFileExists').mockResolvedValue(true);
+  vi.spyOn(api, 'sessionFileExists').mockImplementation(async (_session, _path, allowExternal) => allowExternal === true);
   render(<QueryClientProvider client={new QueryClient()}><TooltipProvider>
     <ToolCard sessionId="session" openFile={open} item={{
       kind: 'tool', key: 'tool', tool_use_id: 'tool', ts: 1, steps: 0, tool, input: {},
@@ -162,6 +193,41 @@ it('opens each diff target and skips a deleted target even when its name exists'
     fireEvent.click(await screen.findByRole('link', { name: path }));
   }
   expect(open.mock.calls).toEqual([['src/a, file.ts'], ['src/new.ts']]);
-  expect(exists).not.toHaveBeenCalledWith('session', 'src/deleted.ts');
+  expect(exists).not.toHaveBeenCalledWith('session', 'src/deleted.ts', true);
   expect(screen.getByText('src/deleted.ts')).toBeTruthy();
+});
+
+it('opens a bare home path with spaces from a Markdown checklist', async () => {
+  const path = '~/Documents/SoraTech/SoraVaults/168-yahagi-panwall/issue 1479/evidence/solution-comment-draft.md';
+  const target = '/Users/me' + path.slice(1);
+  const openFile = vi.fn();
+  const exists = vi.spyOn(api, 'sessionFileExists').mockImplementation(async (_session, reference, external) =>
+    reference === target && external === true);
+  render(<QueryClientProvider client={new QueryClient()}>
+    <HomeDirectory.Provider value="/Users/me">
+      <Markdown text={`- [ ] Link này ${path} (xem bản nháp)`} sessionId="session" openFile={openFile} />
+    </HomeDirectory.Provider>
+  </QueryClientProvider>);
+
+  fireEvent.click(await screen.findByRole('link', { name: path }));
+  expect(exists).toHaveBeenCalledWith('session', target, true);
+  expect(openFile).toHaveBeenCalledWith(target);
+});
+
+
+it('opens an external Read tool path from the conversation', async () => {
+  const path = '/vault/notes.md';
+  const document = { text: '# Notes', writable: false };
+  const read = vi.spyOn(api, 'sessionFileRead').mockResolvedValue({ projectId: 'project', path, document });
+  useSessionStore.getState().applyEvents('session', [
+    { type: 'tool_use', seq: 1, ts: 1, tool_use_id: 'read', tool: 'Read', input: { file_path: path } },
+    { type: 'tool_result', seq: 2, ts: 2, tool_use_id: 'read', is_error: false, content: '# Notes' },
+  ]);
+  render(<QueryClientProvider client={new QueryClient()}><TooltipProvider>
+    <MessageList sessionId="session" working={false} agentName="Claude" />
+  </TooltipProvider></QueryClientProvider>);
+
+  fireEvent.click(screen.getByRole('link', { name: path }));
+  expect(read).toHaveBeenCalledWith('session', path, true);
+  await waitFor(() => expect(useFileStore.getState().tabs[0]).toMatchObject({ path, document }));
 });

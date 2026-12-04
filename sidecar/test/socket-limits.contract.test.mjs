@@ -7,13 +7,19 @@ import path from 'node:path';
 import readline from 'node:readline';
 import test from 'node:test';
 import { EventLog } from '../src/eventlog.mjs';
+import { recordDiagnostic } from '../src/diagnostics.mjs';
 import { SocketServer, MAX_COMMAND_BYTES } from '../src/socket.mjs';
 
 async function setup(t) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'rt03-'));
   const address = path.join(dir, 'sock');
   const log = new EventLog(dir);
-  const server = new SocketServer(address, { log, info: () => ({}), onCommand: () => ({ type: 'ack' }) });
+  const server = new SocketServer(address, {
+    log,
+    info: () => ({}),
+    diagnostic: (event, value) => recordDiagnostic(dir, event, value),
+    onCommand: () => ({ type: 'ack' }),
+  });
   await server.listen();
   t.after(() => {
     server.close();
@@ -132,6 +138,9 @@ test('live backlog is capped per client', { timeout: 10000 }, async (t) => {
   }
   assert.equal(peer.destroyed, true);
   await dropped;
+  const sample = JSON.parse(fs.readFileSync(path.join(log.dir, 'diagnostic-runtime_backlog_disconnect.json'), 'utf8'));
+  assert.deepEqual(Object.keys(sample).sort(), ['timestamp_ms', 'value']);
+  assert.ok(sample.value > 16 * 1024 * 1024);
   const resumed = await client(t, address);
   resumed.send({ cmd: 'subscribe', from_seq: 10 });
   assert.equal((await resumed.read()).seq, 11);

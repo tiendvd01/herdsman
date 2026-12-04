@@ -106,6 +106,9 @@ test('a failed metadata command reports failure and blocks further prompts', asy
   assert.equal(error.code, 'metadata_write');
   await client.waitFor((e) => e.type === 'status' && e.state === 'error');
   assert.deepEqual(readMeta(sessionDir), previous);
+  const diagnostic = JSON.parse(fs.readFileSync(path.join(sessionDir, 'diagnostic-runtime_metadata_write_failed.json')));
+  assert.deepEqual(Object.keys(diagnostic).sort(), ['timestamp_ms', 'value']);
+  assert.equal(typeof diagnostic.value, 'number');
   client.send({ cmd: 'prompt', text: 'should be blocked', req: 2 });
   assert.equal((await client.waitFor((e) => e.req === 2)).code, 'metadata_write');
   assert.ok(!client.events.some((e) => e.type === 'permission_mode_changed' || e.type === 'user_message'));
@@ -115,6 +118,7 @@ test('startup reports damaged or missing metadata without opening another agent'
   const dataDir = directory(t);
   const dir = path.join(dataDir, 'sessions', 's1');
   const meta = path.join(dir, 'meta.json');
+  const launch = path.join(dir, 'mcp-servers.json');
   const entry = new URL('../src/index.mjs', import.meta.url);
   fs.mkdirSync(dir, { recursive: true });
   for (const [text, message] of [
@@ -124,11 +128,15 @@ test('startup reports damaged or missing metadata without opening another agent'
   ]) {
     fs.rmSync(meta, { force: true });
     if (text !== undefined) fs.writeFileSync(meta, text);
+    fs.writeFileSync(launch, '{"example":{"env":{"TOKEN":"private-token"}}}', { mode: 0o600 });
     const result = spawnSync(process.execPath,
-      [entry.pathname, '--session', 's1', '--cwd', dataDir, '--engine', 'echo', '--data-dir', dataDir, '--resume'],
+      [entry.pathname, '--session', 's1', '--cwd', dataDir, '--engine', 'echo', '--data-dir', dataDir,
+        '--mcp-servers-file', launch, '--resume'],
       { encoding: 'utf8', timeout: 3000 });
     assert.equal(result.status, 74, result.stderr);
     assert.match(result.stderr, message);
+    assert.equal(result.stderr.includes('private-token'), false);
+    assert.equal(fs.existsSync(launch), false);
     assert.match(fs.readFileSync(path.join(dir, 'metadata-startup-error'), 'utf8'), message);
     assert.equal(fs.existsSync(path.join(dataDir, 'sock', 's1.sock')), false);
     if (text !== undefined) assert.equal(fs.readFileSync(meta, 'utf8'), text);

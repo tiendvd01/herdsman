@@ -34,6 +34,8 @@ Khi chạy script tạo feature trực tiếp, truyền `--module <module>` vào
 - [110 · Giới hạn tài nguyên cho client chậm](agent-sessions/110-limit-slow-clients/spec.md)
 - [111 · Đồng bộ hội thoại khi kết nối lại](agent-sessions/111-sync-conversation-reconnect/spec.md)
 - [112 · Khôi phục prompt an toàn](agent-sessions/112-recover-prompt-delivery/spec.md)
+- [116 · Khôi phục phiên và yêu cầu duyệt quyền](agent-sessions/116-recover-agent-sessions/spec.md)
+- [117 · Tương thích runtime và hoàn thiện trải nghiệm agent](agent-sessions/117-runtime-compatibility/spec.md)
 
 ## Hội thoại và soạn tin
 

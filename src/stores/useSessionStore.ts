@@ -2,7 +2,7 @@
 import { create } from 'zustand';
 import { immer } from 'zustand/middleware/immer';
 import { subscribeWithSelector } from 'zustand/middleware';
-import type { AccountUsageSnapshot, ActivityKind, ActivityStatus, ActivityStep, AgentEvent, ChatAttachment, ContextTokens, LimitWindow, UsageLimits, UsageProvider, PromptQueue, PermissionMode, SessionStatus, ShellUpdate } from '@/lib/types';
+import type { AccountUsageSnapshot, ActivityKind, ActivityStatus, ActivityStep, AgentEvent, ChatAttachment, ContextTokens, LimitWindow, UsageLimits, UsageProvider, PromptQueue, PermissionMode, SessionStatus, ShellUpdate, ToolResult } from '@/lib/types';
 import { modelLabel } from '@/lib/model';
 
 export type Item =
@@ -16,7 +16,7 @@ export type Item =
       tool_use_id: string;
       tool: string;
       input: Record<string, unknown>;
-      result?: { is_error: boolean; content: string; status?: string };
+      result?: ToolResult;
       progress?: string;
       previewOutput?: boolean;
       shell?: ShellUpdate & { permission?: 'waiting' | 'denied' | 'cancelled' };
@@ -37,6 +37,7 @@ export interface PermissionReq {
 
 export interface SessionView {
   items: Item[];
+  usageLimit?: { text: string; blocked: boolean; resetsAt?: number };
   toolIndex: Record<string, number>;
   activityIndex?: Record<string, number>;
   streaming: { message_id: string | null; text: string } | null;
@@ -112,7 +113,7 @@ export function applyEvent(v: SessionView, ev: AgentEvent) {
   const key = `${ev.seq ?? 'live'}-${ev.type}`;
   switch (ev.type) {
     case 'prompt_queue':
-      v.promptQueue = { entries: ev.entries, reason: ev.reason };
+      v.promptQueue = { entries: ev.entries, reason: ev.reason, immediate_id: ev.immediate_id };
       for (const entry of ev.entries) {
         v.submissions[entry.id] ??= { status: 'accepted' };
       }
@@ -257,7 +258,10 @@ export function applyEvent(v: SessionView, ev: AgentEvent) {
       const i = v.toolIndex[ev.tool_use_id];
       const it = i != null ? v.items[i] : undefined;
       if (it?.kind === 'tool') {
-        it.result = { is_error: ev.is_error, content: ev.content, ...(ev.status && { status: ev.status }) };
+        it.result = {
+          is_error: ev.is_error, content: ev.content, ...(ev.status && { status: ev.status }),
+          ...(ev.parts && { parts: ev.parts }), ...(ev.content_ref && { content_ref: ev.content_ref }),
+        };
         if (ev.input) it.input = ev.input;
       }
       break;
@@ -275,6 +279,16 @@ export function applyEvent(v: SessionView, ev: AgentEvent) {
         it.shell.permission = ev.decision === 'deny' ? 'denied' : ev.decision === 'cancelled' ? 'cancelled' : undefined;
       }
       v.pending = v.pending.filter((p) => p.id !== ev.id);
+      break;
+    }
+    case 'permission_snapshot': {
+      const active = new Set(ev.ids);
+      v.pending = v.pending.filter((request) => {
+        if (active.has(request.id)) return true;
+        const it = request.tool_use_id ? v.items[v.toolIndex[request.tool_use_id]] : undefined;
+        if (it?.kind === 'tool' && it.shell) it.shell.permission = 'cancelled';
+        return false;
+      });
       break;
     }
     case 'permission_mode_changed':
@@ -332,9 +346,28 @@ export function applyEvent(v: SessionView, ev: AgentEvent) {
       });
       break;
     }
-    case 'session_notice':
-      v.items.push({ kind: 'notice', key, tone: ev.tone ?? 'info', text: ev.message, ts: ev.ts });
+    case 'session_notice': {
+      // Older event logs have the Claude warning text without usage_limit metadata.
+      const legacyLimit = /^Claude .*?limit(?: including extra usage)? (?:almost reached\.|reached\. Requests are blocked\.)/.test(ev.message);
+      if (ev.usage_limit === null) {
+        delete v.usageLimit;
+      } else if (ev.usage_limit || legacyLimit) {
+        const legacyReset = ev.message.match(/ Resets (.+)\.$/)?.[1];
+        const resetsAt = ev.usage_limit?.resets_at ?? (legacyReset ? Date.parse(legacyReset) : NaN);
+        v.usageLimit = {
+          text: ev.message,
+          blocked: ev.tone === 'error',
+          resetsAt: Number.isFinite(resetsAt) ? resetsAt : undefined,
+        };
+      } else if (ev.message === 'Claude reported a rate limit.' && ev.tone === 'error') {
+        if (!v.usageLimit?.blocked || (v.usageLimit.resetsAt ?? Infinity) <= ev.ts) {
+          v.usageLimit = { text: ev.message, blocked: true };
+        }
+      } else {
+        v.items.push({ kind: 'notice', key, tone: ev.tone ?? 'info', text: ev.message, ts: ev.ts });
+      }
       break;
+    }
     case 'project_skills_warning':
       v.items.push({ kind: 'notice', key, tone: 'info', text: `Project skills skipped: ${ev.message}`, ts: ev.ts });
       break;

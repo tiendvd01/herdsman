@@ -227,7 +227,7 @@ fn resolve_reference(
     let path = root.join(reference).canonicalize()?;
     let relative = match path.strip_prefix(&root) {
         Ok(relative) => Some(relative),
-        Err(_) if allow_external && reference.is_absolute() => None,
+        Err(_) if allow_external => None,
         Err(_) => return Err(AppError::new("outside_workspace", "The file is outside this workspace.")),
     };
     let tab_path = relative
@@ -437,7 +437,7 @@ mod tests {
     }
 
     #[test]
-    fn opens_external_absolute_references_only_when_enabled() {
+    fn opens_external_references_only_when_enabled() {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path().join("workspace");
         let outside = dir.path().join("issue 292");
@@ -454,13 +454,14 @@ mod tests {
         assert!(!document.writable);
 
         let escape = Path::new("../issue 292/solution-v4-draft.md");
-        assert!(!reference_exists(&root, escape, true));
-        assert!(read_reference(&root, escape, true, true).is_err());
+        assert!(!reference_exists(&root, escape, false));
+        assert!(reference_exists(&root, escape, true));
+        assert_eq!(read_reference(&root, escape, true, true).unwrap().0, path);
         #[cfg(unix)]
         {
             let alias = root.join("alias.md");
             std::os::unix::fs::symlink(&draft, &alias).unwrap();
-            assert!(!reference_exists(&root, Path::new("alias.md"), true));
+            assert!(reference_exists(&root, Path::new("alias.md"), true));
             assert_eq!(read_reference(&root, &alias, false, true).unwrap().0, path);
         }
 

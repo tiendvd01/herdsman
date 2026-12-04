@@ -9,12 +9,14 @@ import os from 'node:os';
 import { parseArgs } from 'node:util';
 import { EventLog, metadataError, readMeta, writeMeta } from './eventlog.mjs';
 import { SocketServer } from './socket.mjs';
+import { recordDiagnostic } from './diagnostics.mjs';
 import { reportStatus } from './osc.mjs';
 import { printEvent } from './screen.mjs';
 import { listenStdin } from './stdin.mjs';
 import { createClaudeEngine } from './engines/claude.mjs';
 import { createCodexEngine } from './engines/codex.mjs';
 import { createEchoEngine } from './engines/echo.mjs';
+import { prepareToolResult } from './tool-result.mjs';
 
 const { values: args } = parseArgs({
   options: {
@@ -52,7 +54,34 @@ const sid = args.session;
 const sessionDir = path.join(dataDir, 'sessions', sid);
 const sockPath = path.join(dataDir, 'sock', `${sid}.sock`);
 
+const diagnostic = (event, value) => recordDiagnostic(sessionDir, event, value);
+
+// Consume the launch secret before metadata or engine startup can fail.
+let mcpServers;
+let mcpWarning;
+if (args['mcp-servers-file']) {
+  const file = args['mcp-servers-file'];
+  let fd;
+  try {
+    fd = fs.openSync(file, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW | fs.constants.O_NONBLOCK);
+    const stat = fs.fstatSync(fd);
+    fs.unlinkSync(file);
+    if (!stat.isFile() || stat.mode & 0o077 || Date.now() - stat.mtimeMs > 15 * 60_000) {
+      throw new Error('Invalid MCP launch file');
+    }
+    const parsed = JSON.parse(fs.readFileSync(fd, 'utf8'));
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) throw new Error('Invalid MCP configuration');
+    mcpServers = parsed;
+  } catch {
+    mcpWarning = 'Could not load MCP servers for this session';
+    diagnostic('runtime_mcp_file_failed');
+  } finally {
+    if (fd !== undefined) fs.closeSync(fd);
+  }
+}
+
 function failMetadataStartup(error) {
+  diagnostic('runtime_startup_failed');
   try { fs.writeFileSync(path.join(sessionDir, 'metadata-startup-error'), error.message, { mode: 0o600 }); } catch {}
   console.error(error.message);
   reportStatus('error', { kind: 'metadata_startup' });
@@ -88,12 +117,21 @@ try {
 }
 let mode = MODES.has(meta.permission_mode) ? meta.permission_mode : MODES.has(args['permission-mode']) ? args['permission-mode'] : 'auto';
 let status = 'idle';
-const pending = new Map(); // id → resolve
+const pending = new Map();
 
 let server;
 
 function emit(type, fields = {}, { live = false } = {}) {
-  const event = live ? { seq: null, ts: Date.now(), type, ...fields } : log.append(type, fields);
+  const payload = type === 'tool_result' && !live ? prepareToolResult(sessionDir, fields) : fields;
+  let event;
+  try {
+    event = live ? { seq: null, ts: Date.now(), type, ...payload } : log.append(type, payload);
+  } catch (error) {
+    if (payload.content_ref) {
+      try { fs.unlinkSync(path.join(sessionDir, 'tool-results', payload.content_ref.id)); } catch {}
+    }
+    throw error;
+  }
   server?.broadcast(event);
   if (!live) printEvent(event, args.engine);
   return event;
@@ -115,6 +153,7 @@ function saveMeta(patch) {
   try {
     writeMeta(sessionDir, next);
   } catch (error) {
+    diagnostic('runtime_metadata_write_failed', log.seq);
     if (!server) failMetadataStartup(error);
     error.message = 'Could not save session metadata. Check free space and storage permissions. Stop the agent, then try Resume again.';
     if (patch.engine_session_id) {
@@ -142,18 +181,10 @@ function saveMeta(patch) {
 }
 
 function requestPermission(tool, input, extra = {}, signal) {
+  if (signal?.aborted || interruptRequested || shuttingDown) return Promise.resolve({ decision: 'deny' });
   const id = `perm_${log.seq + 1}`;
   return new Promise((resolve) => {
-    const cancel = () => {
-      if (!pending.delete(id)) return;
-      emit('permission_resolved', { id, decision: 'cancelled', by: 'engine' });
-      if (pending.size === 0) setStatus('working');
-      resolve({ decision: 'deny' });
-    };
-    if (signal?.aborted) {
-      resolve({ decision: 'deny' });
-      return;
-    }
+    const cancel = () => cancelPermission(id, 'engine');
     signal?.addEventListener('abort', cancel, { once: true });
     pending.set(id, {
       questions: tool === 'UserQuestion' ? input.questions : undefined,
@@ -162,24 +193,38 @@ function requestPermission(tool, input, extra = {}, signal) {
         resolve(result);
       },
     });
-    emit('permission_request', { id, tool, input, cwd: args.cwd, ...extra });
-    setStatus('blocked', 'permission');
+    try {
+      emit('permission_request', { id, tool, input, cwd: args.cwd, ...extra });
+      setStatus('blocked', 'permission');
+    } catch (error) {
+      cancelPermission(id, 'storage');
+      console.error('Could not save the permission request');
+    }
   });
 }
 
-// spec 071: MCP servers (with secret env/header values) arrive in a 0600 file, never in argv.
-// Read it once and delete it at once, even when it cannot be parsed.
-let mcpServers;
-let mcpWarning;
-if (args['mcp-servers-file']) {
+function cancelPermission(id, by) {
+  const request = pending.get(id);
+  if (!request) return;
+  pending.delete(id);
+  request.finish({ decision: 'deny' });
+  const fields = { id, decision: 'cancelled', by };
   try {
-    const parsed = JSON.parse(fs.readFileSync(args['mcp-servers-file'], 'utf8'));
-    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) throw new Error('bad shape');
-    mcpServers = parsed;
+    emit('permission_resolved', fields);
   } catch {
-    mcpWarning = 'Could not load MCP servers for this session';
-  } finally {
-    try { fs.unlinkSync(args['mcp-servers-file']); } catch {}
+    emit('permission_resolved', fields, { live: true });
+  }
+  if (by === 'engine') leavePermissionWait();
+}
+
+function leavePermissionWait() {
+  if (pending.size !== 0) return;
+  try {
+    setStatus('working');
+  } catch (error) {
+    console.error('Could not save the agent status');
+    emit('status', { state: 'working', kind: null }, { live: true });
+    reportStatus('working');
   }
 }
 
@@ -419,18 +464,23 @@ try {
 let dispatchingPrompt = false;
 let interruptRequested = false;
 let preparingClaude = false;
+let forkingClaude = false;
+let immediatePromptId;
 
-function saveQueue(next) {
+function saveQueue(next, immediateId = immediatePromptId) {
   try {
     fs.writeFileSync(queueFile + '.tmp', JSON.stringify(next), { mode: 0o600 });
     fs.renameSync(queueFile + '.tmp', queueFile);
   } catch {
+    diagnostic('runtime_queue_write_failed', log.seq);
     throw Object.assign(new Error('Could not save the prompt queue. Check free space and storage access.'), { code: 'message_storage' });
   }
   promptQueue = next;
+  immediatePromptId = !next.reason && next.entries[0]?.id === immediateId ? immediateId : undefined;
   emit('prompt_queue', {
     reason: next.reason,
     entries: next.entries.map(({ id, text, attachments, state }) => ({ id, text, attachments, state })),
+    ...(immediatePromptId && { immediate_id: immediatePromptId }),
   });
 }
 
@@ -447,7 +497,7 @@ function settleQueued(entry, state, reason) {
 }
 
 function shouldQueuePrompt() {
-  return promptQueue.entries.length > 0 || preparingClaude || status === 'working' || status === 'blocked';
+  return promptQueue.entries.length > 0 || forkingClaude || preparingClaude || status === 'working' || status === 'blocked';
 }
 
 function enqueuePrompt({ id, text, images = [], files = [], reasoning_effort: effort, source = 'app' }) {
@@ -470,13 +520,14 @@ function enqueuePrompt({ id, text, images = [], files = [], reasoning_effort: ef
   validateAttachmentSizes([...images, ...files]);
   const { attachments, discard } = storePromptAttachments(images, files);
   const entry = { id, text, attachments, effort, source, state: 'waiting' };
+  const next = {
+    entries: [...promptQueue.entries, entry],
+    seen: [...promptQueue.seen, id],
+    reason: promptQueue.reason ?? (interruptRequested ? 'Stopped by you.'
+      : status === 'error' ? 'The agent encountered an error.' : null),
+  };
   try {
-    saveQueue({
-      entries: [...promptQueue.entries, entry],
-      seen: [...promptQueue.seen, id],
-      reason: promptQueue.reason ?? (interruptRequested ? 'Stopped by you.'
-        : status === 'error' ? 'The agent encountered an error.' : null),
-    });
+    saveQueue(next, !promptQueue.entries.length && canDrainQueue(next) ? id : immediatePromptId);
   } catch (error) {
     if (!promptQueue.seen.includes(id)) discard();
     throw error;
@@ -491,9 +542,14 @@ function beginQueueHandoff(entry) {
   return true;
 }
 
+function canDrainQueue(queue) {
+  return !metadataFailure && !shuttingDown && !dispatchingPrompt && !preparingClaude && !forkingClaude
+    && status === 'idle' && !pending.size && !queue.reason && queue.entries[0]?.state === 'waiting';
+}
+
 async function drainQueue() {
+  if (!canDrainQueue(promptQueue)) return;
   const entry = promptQueue.entries[0];
-  if (metadataFailure || shuttingDown || dispatchingPrompt || preparingClaude || status !== 'idle' || pending.size || promptQueue.reason || entry?.state !== 'waiting') return;
   dispatchingPrompt = true;
   try {
     const images = [];
@@ -528,25 +584,35 @@ async function drainQueue() {
 
 async function interrupt() {
   interruptRequested = status === 'working' || status === 'blocked' || dispatchingPrompt;
-  pauseQueue('Stopped by you.');
-  await engine.interrupt();
+  for (const id of pending.keys()) cancelPermission(id, 'interrupt');
+  try {
+    pauseQueue('Stopped by you.');
+  } finally {
+    await engine.interrupt();
+  }
 }
 
 let shuttingDown = false;
 function shutdown(code = 0) {
   if (shuttingDown) return;
   shuttingDown = true;
-  engine.shutdown();
-  setStatus('done');
   setTimeout(() => {
     server?.close();
     process.exit(code);
   }, 200);
+  for (const id of pending.keys()) cancelPermission(id, 'shutdown');
+  engine.shutdown();
+  setStatus('done');
 }
 
 let claudePrompts = Promise.resolve();
 
+let sideQuestionPending = false;
+
 async function onCommand(cmd) {
+  if (shuttingDown && !['shutdown', 'permission_response'].includes(cmd.cmd)) {
+    throw Object.assign(new Error('The agent is stopping.'), { code: 'agent_stopping' });
+  }
   if (metadataFailure && !['interrupt', 'shutdown', 'permission_response'].includes(cmd.cmd)) throw metadataFailure;
   switch (cmd.cmd) {
     case 'read_subagent_output':
@@ -641,7 +707,7 @@ async function onCommand(cmd) {
       return;
     case 'permission_response': {
       const request = pending.get(cmd.id);
-      if (!request) throw Object.assign(new Error('no such request'), { code: 'unknown_request' });
+      if (!request) throw Object.assign(new Error('This request is no longer pending.'), { code: 'unknown_request' });
       const decision = cmd.decision === 'allow' ? 'allow' : 'deny';
       if (decision === 'allow' && request.questions) {
         const answers = cmd.updated_input?.answers;
@@ -653,9 +719,16 @@ async function onCommand(cmd) {
         if (!valid) throw Object.assign(new Error('Answer every question before sending.'), { code: 'invalid_answers' });
       }
       pending.delete(cmd.id);
-      emit('permission_resolved', { id: cmd.id, decision, by: 'user' });
-      if (pending.size === 0) setStatus('working');
+      try {
+        emit('permission_resolved', { id: cmd.id, decision, by: 'user' });
+      } catch (error) {
+        request.finish({ decision: 'deny' });
+        emit('permission_resolved', { id: cmd.id, decision: 'cancelled', by: 'storage' }, { live: true });
+        leavePermissionWait();
+        throw error;
+      }
       request.finish({ decision, updated_input: cmd.updated_input });
+      leavePermissionWait();
       return;
     }
     case 'set_permission_mode':
@@ -689,6 +762,33 @@ async function onCommand(cmd) {
       if (currentModel !== cmd.model) throw Object.assign(new Error('The model changed. Try again.'), { code: 'reasoning_changed' });
       if (status === 'working' || status === 'blocked') throw Object.assign(new Error('Wait for the current turn to finish.'), { code: 'reasoning_unavailable' });
       return;
+    case 'side_question': {
+      if (!engine.askSideQuestion) throw Object.assign(new Error('Side questions are only available for Claude.'), { code: 'unsupported' });
+      const question = typeof cmd.question === 'string' ? cmd.question.trim() : '';
+      if (!question) throw Object.assign(new Error('Enter a question after /btw.'), { code: 'bad_prompt' });
+      if (sideQuestionPending) throw Object.assign(new Error('A side question is already running.'), { code: 'busy' });
+      sideQuestionPending = true;
+      try {
+        return { type: 'side_answer', answer: await engine.askSideQuestion(question) };
+      } finally {
+        sideQuestionPending = false;
+      }
+    }
+    case 'fork_session': {
+      if (!engine.forkConversation) throw Object.assign(new Error('Fork is only available for Claude.'), { code: 'unsupported' });
+      if (status !== 'idle' || dispatchingPrompt || preparingClaude || forkingClaude || pending.size || promptQueue.entries.length) {
+        throw Object.assign(new Error('Wait for Claude and its prompt queue to finish before forking.'), { code: 'busy' });
+      }
+      const settings = { model: currentModel, permission_mode: mode };
+      forkingClaude = true;
+      try {
+        const { sessionId } = await engine.forkConversation();
+        return { type: 'forked', engine_session_id: sessionId, ...settings };
+      } finally {
+        forkingClaude = false;
+        void drainQueue();
+      }
+    }
     case 'list_commands': {
       if (typeof engine.listCommands !== 'function') throw Object.assign(new Error('This engine has no slash commands'), { code: 'unsupported' });
       return { type: 'commands', commands: await engine.listCommands() };
@@ -726,18 +826,26 @@ if (hasSavedQueue) {
     entry.state === 'dispatching' ? { ...entry, state: 'uncertain' } : entry);
   try {
     saveQueue({ ...promptQueue, entries, reason: entries.length ? 'Session restarted.' : null });
+    diagnostic('runtime_queue_recovered', entries.length);
   } catch {
     failMetadataStartup(new Error('Could not recover the prompt queue. Check free space and storage access.'));
   }
 }
 
+const socketDir = path.dirname(sockPath);
+fs.mkdirSync(socketDir, { recursive: true, mode: 0o700 });
+if (!fs.lstatSync(socketDir).isDirectory()) throw new Error('Invalid session socket directory');
+fs.chmodSync(socketDir, 0o700);
 server = new SocketServer(sockPath, {
   log,
+  diagnostic,
   info: () => ({ session_id: sid, engine: args.engine, status, permission_mode: mode, engine_session_id: meta.engine_session_id ?? null }),
+  permissionIds: () => [...pending.keys()],
   onCommand,
 });
 await server.listen();
 if (args['metadata-recovered']) {
+  diagnostic('runtime_metadata_recovered', log.seq);
   emit('session_notice', { message: 'Session metadata was recovered. Review the permission mode before continuing.' });
   emit('permission_mode_changed', { mode });
 }
@@ -751,14 +859,16 @@ emit('session_started', { hc_terminal: process.env.HC_TERMINAL_ID, engine: args.
 reportStatus('idle');
 
 listenStdin({
-  onSubmit: (text) => !metadataFailure && (shouldQueuePrompt()
+  onSubmit: (text) => !shuttingDown && !metadataFailure && (shouldQueuePrompt()
     ? enqueuePrompt({ id: randomUUID(), text, source: 'hc_send' })
     : submitPrompt(text, [], 'hc_send')),
   onInterrupt: interrupt,
 });
 
 for (const sig of ['SIGTERM', 'SIGHUP', 'SIGINT']) process.on(sig, () => shutdown(0));
-process.on('uncaughtException', (err) => {
-  emit('error', { code: 'sidecar', message: String(err?.stack || err), recoverable: false });
-  setStatus('error');
+process.on('uncaughtException', () => {
+  diagnostic('runtime_unexpected_error', log.seq);
+  const details = { code: 'sidecar', message: 'The agent encountered an unexpected error.', recoverable: false };
+  try { emit('error', details); } catch { emit('error', details, { live: true }); }
+  try { setStatus('error'); } catch { reportStatus('error'); }
 });

@@ -219,7 +219,7 @@ export function installDevMock() {
           if (!workspace) throw new Error('Workspace unavailable.');
           const target = new URL(a.path, `file://${workspace.work_dir}/`).pathname;
           if (!target.startsWith(`${workspace.work_dir}/`)) {
-            if (a.allowExternal && a.path.startsWith('/') && decodeURIComponent(target) === EXTERNAL_DRAFT) {
+            if (a.allowExternal && decodeURIComponent(target) === EXTERNAL_DRAFT) {
               if (cmd === 'session_file_exists') return true;
               return { projectId: workspace.project_id, path: EXTERNAL_DRAFT, document: { text: '# External draft\n', writable: false } };
             }

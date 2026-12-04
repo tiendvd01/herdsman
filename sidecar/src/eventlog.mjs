@@ -2,6 +2,7 @@
 import { randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
+import { recordDiagnostic } from './diagnostics.mjs';
 
 const CHUNK_BYTES = 64 * 1024;
 const MAX_RECORD_BYTES = 8 * 1024 * 1024;
@@ -54,7 +55,10 @@ export class EventLog {
       last = record;
     }
     try {
-      if (last?.truncated) fs.truncateSync(this.file, last.offset);
+      if (last?.truncated) {
+        fs.truncateSync(this.file, last.offset);
+        recordDiagnostic(this.dir, 'runtime_history_repaired', this.seq);
+      }
       else if (last && !last.terminated) fs.appendFileSync(this.file, '\n');
     } catch {
       throw logError('write', 'Could not repair the end of session history. Check storage access and try Resume again.');
@@ -81,6 +85,7 @@ export class EventLog {
       if (offset !== undefined) {
         try { fs.ftruncateSync(fd, offset); } catch { this.writeFailed = true; }
       }
+      recordDiagnostic(this.dir, 'runtime_event_write_failed', seq);
       throw logError('write', 'Could not save the session event. Check free space and storage access.');
     } finally {
       if (fd !== undefined) fs.closeSync(fd);

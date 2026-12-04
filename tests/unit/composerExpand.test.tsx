@@ -85,6 +85,33 @@ it('shows context usage above the message field', () => {
   expect(context.compareDocumentPosition(box()) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
 });
 
+it('shows a single usage limit banner above the composer and keeps duplicate warnings dismissed', () => {
+  renderComposer();
+  const message = 'Claude weekly limit almost reached. 92% used.';
+  const warn = (seq: number, notice: string, usage_limit?: { resets_at?: number } | null) => {
+    act(() => {
+      useSessionStore.getState().applyEvents(session.id, [
+        { seq, ts: Date.now(), type: 'session_notice', tone: 'warning', message: notice, usage_limit },
+      ]);
+    });
+  };
+  warn(1, message);
+  warn(2, message, {});
+  const banner = screen.getByText(message);
+  expect(banner.compareDocumentPosition(box()) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  expect(useSessionStore.getState().sessions[session.id].items).toEqual([]);
+
+  fireEvent.click(screen.getByRole('button', { name: 'Dismiss usage limit warning' }));
+  warn(3, message, {});
+  expect(screen.queryByText(message)).toBeNull();
+
+  const updated = 'Claude weekly limit almost reached. 96% used.';
+  warn(4, updated, {});
+  expect(screen.getByText(updated)).toBeTruthy();
+  warn(5, '', null);
+  expect(screen.queryByText(updated)).toBeNull();
+});
+
 it.each(['working', 'blocked'] as const)('replaces Send with Stop when %s and keeps the draft', async (status) => {
   const view = renderComposer();
   fireEvent.change(box(), { target: { value: 'Next message' } });
@@ -127,6 +154,23 @@ it('queues a follow-up without interrupting and exposes remove and resume action
   await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Resume queue' })); });
   expect(api.sessionPromptQueue).toHaveBeenCalledWith('s1', { kind: 'cancel', message_id: 'follow-up' });
   expect(api.sessionPromptQueue).toHaveBeenCalledWith('s1', { kind: 'resume' });
+});
+
+it('shows only messages waiting behind an immediate send', () => {
+  renderComposer();
+  const sending = { id: 'first', text: 'Send now', attachments: [], state: 'waiting' as const };
+  const waiting = { ...sending, id: 'second', text: 'Wait for first turn' };
+  act(() => useSessionStore.getState().applyEvents('s1', [{
+    type: 'prompt_queue', seq: 1, ts: 1, reason: null, immediate_id: sending.id, entries: [sending],
+  }]));
+  expect(screen.queryByRole('region', { name: 'Message queue' })).toBeNull();
+  act(() => useSessionStore.getState().applyEvents('s1', [{
+    type: 'prompt_queue', seq: 2, ts: 2, reason: null, immediate_id: sending.id,
+    entries: [{ ...sending, state: 'dispatching' }, waiting],
+  }]));
+  fireEvent.click(screen.getByText('1 queued').closest('summary')!);
+  expect(screen.getByText(waiting.text)).toBeTruthy();
+  expect(screen.queryByText(sending.text)).toBeNull();
 });
 
 it('requires confirmation before retrying a message with unconfirmed delivery', async () => {

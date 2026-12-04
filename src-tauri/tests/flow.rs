@@ -89,7 +89,7 @@ async fn session_survives_app_restart_and_permission_flow() {
         let db = st.db.lock();
         let p = store::project_add(&db, "demo", work.path().to_str().unwrap()).unwrap();
         let ws = store::workspace_insert(&db, &store::new_id(), &p.id, None, "project", &p.path, None, None).unwrap();
-        let s = store::session_insert(&db, &ws.id, "echo", "ask", None).unwrap();
+        let s = store::session_insert(&db, &ws.id, "echo", "ask", Some("Session recovery")).unwrap();
         (s, ws)
     };
     let term = agent::spawn_new_sidecar(&st, &s, &ws).await.expect("chạy sidecar qua hc");
@@ -139,6 +139,11 @@ async fn session_survives_app_restart_and_permission_flow() {
     // "mở lại app": state mới từ cùng DB; khôi phục view phát lại đủ event, request còn treo
     let env2 = make_state(&data_dir, store::open(&db_path).unwrap()).unwrap();
     let st2 = env2.st.clone();
+    // Recover the owner if GUI exited before it saved the hc address.
+    store::session_set_terminal(&st2.db.lock(), &s.id, None).unwrap();
+    let adopted = commands::resume_session(&st2, &s.id).await.unwrap();
+    assert_eq!(adopted.hc_terminal.as_deref(), Some(term.address.as_str()));
+    assert_eq!(adopted.status, "blocked");
     let sessions = store::session_list(&st2.db.lock(), &ws.id).unwrap();
     assert!(sessions.iter().any(|row| row.id == named.id && row.title.as_deref() == Some("Sửa bộ lọc")));
     assert!(sessions.iter().any(|row| row.id == s.id));
@@ -199,32 +204,41 @@ async fn session_survives_app_restart_and_permission_flow() {
     tokio::time::sleep(Duration::from_millis(300)).await;
     assert!(!store::search(&st2.db.lock(), "README", None, 10).unwrap().is_empty(), "tìm được nội dung hội thoại");
 
-    // T018: kill → finished; rm → biến mất
-    agent::close_view(&st2, &s.id);
-    hcc.kill(&term.address).await.unwrap();
-    for _ in 0..30 {
-        if hcc.get(&term.address).await.map(|t| t.state != "live").unwrap_or(true) {
-            break;
-        }
-        tokio::time::sleep(Duration::from_millis(100)).await;
-    }
+    // Stop waits for hc to confirm the terminal has finished.
+    commands::close_session(&st2, &s.id).await.unwrap();
+    assert_eq!(store::session_get(&st2.db.lock(), &s.id).unwrap().status, "done");
+    assert_ne!(hcc.get(&term.address).await.unwrap().state, "live");
     hcc.rm(&term.address).await.unwrap();
     assert!(hcc.list(&[("herdsman.session", &s.id)], true).await.unwrap().is_empty());
-    store::session_set_status(&st2.db.lock(), &s.id, "done").unwrap();
     env2.events.lock().clear();
     agent::open_view(st2.clone(), s.id.clone());
-    for _ in 0..30 {
-        if env2.events.lock().iter().any(|(_, p)| p["error"]["code"] == "sidecar_unreachable") {
-            break;
+    tokio::time::timeout(Duration::from_secs(5), async {
+        while !env2.events.lock().iter().any(|(_, p)| p["closed"] == true) {
+            tokio::time::sleep(Duration::from_millis(100)).await;
         }
-        tokio::time::sleep(Duration::from_millis(100)).await;
-    }
+    }).await.expect("a stopped session should open its saved history");
     let offline = env2.events.lock().iter()
         .filter(|(name, p)| name == "session:events" && p["session_id"] == s.id.as_str())
         .flat_map(|(_, p)| p["events"].as_array().cloned().unwrap_or_default())
         .collect::<Vec<_>>();
     assert!(offline.iter().any(|e| e["images"][0]["attachment_id"] == image_id));
     assert!(!offline.iter().any(|e| e["type"] == "permission_request"));
+    assert!(agent::session_terminals(&st2, &s).await.unwrap().is_empty());
+
+    let (first, second) = tokio::join!(
+        commands::resume_session(&st2, &s.id),
+        commands::resume_session(&st2, &s.id),
+    );
+    let resumed = first.unwrap();
+    assert_eq!(resumed.hc_terminal, second.unwrap().hc_terminal);
+    let terms = agent::session_terminals(&st2, &s).await.unwrap();
+    assert_eq!(terms.iter().filter(|term| term.state == "live").count(), 1);
+    let resumed_address = resumed.hc_terminal.unwrap();
+    assert_ne!(resumed_address, term.address);
+    let started = wait_for(&data_dir, &s.id, |e| e["type"] == "session_started" && e["resumed"] == true, 10).await;
+    assert_eq!(started["engine"], "echo");
+    commands::close_session(&st2, &s.id).await.unwrap();
+    hcc.rm(&resumed_address).await.unwrap();
 
     hcc.kill(&named_term.address).await.unwrap();
     for _ in 0..30 {

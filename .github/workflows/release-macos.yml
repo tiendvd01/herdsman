@@ -29,6 +29,11 @@ jobs:
       - name: Verify the release tag
         run: node -e 'if (process.env.GITHUB_REF_NAME !== "v" + require("./src-tauri/tauri.conf.json").version) process.exit(1)'
       - run: pnpm install --frozen-lockfile
+      - name: Check agent contracts
+        env:
+          HERDSMAN_SKIP_SMOKE: '1'
+        working-directory: sidecar
+        run: node --test --test-concurrency=1 test/*.test.mjs
       - uses: tauri-apps/tauri-action@v1
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

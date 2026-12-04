@@ -287,11 +287,7 @@ fn import_claude(
             tx.execute("UPDATE sessions SET updated_at = ?2 WHERE id = ?1", rusqlite::params![session.id, hit.updated_at])?;
         }
         let session = store::session_get(&tx, &session.id)?;
-        std::fs::create_dir_all(&dir)?;
-        let mut events = std::io::BufWriter::new(std::fs::File::create(dir.join("events.ndjson"))?);
-        crate::claude_history::import_messages(&path, &mut events)?;
-        std::io::Write::flush(&mut events)?;
-        crate::session_metadata::write(&dir, &json!({"engine_session_id": id}))?;
+        write_claude_history(&path, &dir, &json!({"engine_session_id": id}))?;
         tx.commit()?;
         Ok(session)
     })();
@@ -306,6 +302,51 @@ fn import_claude(
             Err(error)
         }
     }
+}
+
+fn write_claude_history(path: &Path, dir: &Path, metadata: &Value) -> AppResult<()> {
+    std::fs::create_dir_all(dir)?;
+    let mut events = std::io::BufWriter::new(std::fs::File::create(dir.join("events.ndjson"))?);
+    crate::claude_history::import_messages(path, &mut events)?;
+    std::io::Write::flush(&mut events)?;
+    crate::session_metadata::write(dir, metadata)
+}
+
+pub(crate) fn save_claude_fork(
+    st: &AppState, source: &Session, id: &str, engine_id: &str, model: Option<&str>, mode: &str,
+) -> AppResult<Session> {
+    let path = crate::claude_history::claude_dir()
+        .and_then(|dir| crate::claude_history::session_path(&dir.join("projects"), engine_id))
+        .ok_or_else(|| AppError::new("claude_transcript_missing", "The fork transcript could not be read. Try again."))?;
+    save_claude_fork_from_path(st, source, id, engine_id, model, mode, &path)
+}
+
+fn save_claude_fork_from_path(
+    st: &AppState, source: &Session, id: &str, engine_id: &str, model: Option<&str>, mode: &str, path: &Path,
+) -> AppResult<Session> {
+    let title = format!("{} (fork)", source.title.as_deref().unwrap_or("Claude conversation"));
+    let dir = st.session_dir(id);
+    let mut db = st.db.lock();
+    let tx = db.transaction()?;
+    let result = (|| -> AppResult<Session> {
+        store::insert_session_with_id(&tx, id, &source.workspace_id, "claude", mode, Some(&title), model)?;
+        store::session_set_field(&tx, id, "engine_session_id", Some(engine_id))?;
+        store::session_set_status(&tx, id, "done")?;
+        store::session_set_pinned(&tx, id, true)?;
+        write_claude_history(path, &dir, &json!({
+            "engine_session_id": engine_id, "model": model, "permission_mode": mode,
+        }))?;
+        let session = store::session_get(&tx, id)?;
+        tx.commit()?;
+        Ok(session)
+    })();
+    drop(db);
+    if let Ok(session) = &result {
+        agent::backfill_session_index(st, session);
+    } else {
+        let _ = std::fs::remove_dir_all(dir);
+    }
+    result
 }
 
 #[tauri::command]
@@ -462,6 +503,40 @@ mod retained_session_tests {
         assert_eq!(reopened.session.hc_terminal, None);
         assert_eq!(reopened.session.id, opened.session.id);
         assert_eq!(reopened.workspace.id, opened.workspace.id);
+    }
+
+    #[test]
+    fn persists_a_fork_in_the_source_workspace_and_rolls_back_on_import_failure() {
+        let root = tempfile::tempdir().unwrap();
+        let db_path = root.path().join("db.sqlite");
+        let open_app = || AppState::new(
+            Box::new(|_, _| {}), store::open(&db_path).unwrap(), root.path().join("app"), None, None, "sidecar".into(),
+        );
+        let app = open_app();
+        let cwd = root.path().to_str().unwrap();
+        let source = {
+            let db = app.db.lock();
+            let project = store::project_add(&db, "Example", cwd).unwrap();
+            let ws = store::workspace_insert(&db, "workspace", &project.id, None, "project", cwd, None, None).unwrap();
+            store::session_insert(&db, &ws.id, "claude", "accept_edits", Some("Source")).unwrap()
+        };
+        let transcript = root.path().join("fork.jsonl");
+        assert!(save_claude_fork_from_path(&app, &source, "fork", "claude-fork", Some("sonnet"), "accept_edits", &transcript).is_err());
+        assert!(store::session_get(&app.db.lock(), "fork").is_err());
+        assert!(!app.session_dir("fork").exists());
+
+        std::fs::write(&transcript, br#"{"type":"user","message":{"content":"Previous context"}}"#).unwrap();
+        save_claude_fork_from_path(&app, &source, "fork", "claude-fork", Some("sonnet"), "accept_edits", &transcript).unwrap();
+        drop(app);
+
+        let app = open_app();
+        let fork = store::session_get(&app.db.lock(), "fork").unwrap();
+        assert_eq!(fork.workspace_id, source.workspace_id);
+        assert_eq!(fork.engine_session_id.as_deref(), Some("claude-fork"));
+        assert_eq!(fork.model.as_deref(), Some("sonnet"));
+        assert_eq!(fork.permission_mode, "accept_edits");
+        assert!(std::fs::read_to_string(app.session_dir("fork").join("events.ndjson")).unwrap().contains("Previous context"));
+        assert!(!app.session_dir(&source.id).exists());
     }
 
     #[test]

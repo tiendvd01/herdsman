@@ -37,6 +37,17 @@ describe('applyEvent', () => {
     expect(tool.kind === 'tool' && tool.result?.content).toBe('ok');
   });
 
+  it('removes replayed permission requests that are no longer pending in the runtime', () => {
+    const v = view();
+    applyEvent(v, ev({ seq: 1, type: 'tool_use', tool_use_id: 't1', tool: 'Bash', input: {}, live_shell: true }));
+    applyEvent(v, ev({ seq: 2, type: 'permission_request', id: 'p1', tool: 'Bash', input: {}, cwd: '/', tool_use_id: 't1' }));
+    applyEvent(v, ev({ seq: 3, type: 'permission_request', id: 'p2', tool: 'Edit', input: {}, cwd: '/' }));
+    applyEvent(v, ev({ seq: null, type: 'permission_snapshot', ids: ['p2'] }));
+    expect(v.pending.map((request) => request.id)).toEqual(['p2']);
+    expect(v.items[0]).toMatchObject({ shell: { permission: 'cancelled' } });
+    expect(v.lastSeq).toBe(3);
+  });
+
   it('event của sub-agent không chen vào hội thoại chính mà đếm bước', () => {
     const v = view();
     applyEvent(v, ev({ seq: 1, type: 'tool_use', tool_use_id: 'task1', tool: 'Task', input: { description: 'x' } }));

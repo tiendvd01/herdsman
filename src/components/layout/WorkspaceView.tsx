@@ -718,10 +718,10 @@ function SessionTabPanel({ session, ws, id, tabId, visible }: {
       hidden={!visible} className={visible ? 'flex min-h-0 min-w-0 flex-1 flex-col' : undefined}>
       {opened && (
         <Tabs value={mode} onValueChange={setMode} className="flex min-h-0 flex-1 flex-col">
-          <div className="shrink-0 border-b border-border px-4">
+          <div className="flex shrink-0 border-b border-border px-4">
             <TabsList aria-label="Session views" variant="line">
-              <TabsTrigger value="chat">Chat</TabsTrigger>
-              <TabsTrigger value="log">Log</TabsTrigger>
+              <TabsTrigger value="chat" className="pt-0.5">Chat</TabsTrigger>
+              <TabsTrigger value="log" className="pt-0.5">Log</TabsTrigger>
             </TabsList>
           </div>
           <TabsContent forceMount value="chat" hidden={mode !== 'chat'} className={cn(mode === 'chat' && 'flex', contentTabFrame)}>

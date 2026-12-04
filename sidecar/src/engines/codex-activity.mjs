@@ -1,5 +1,6 @@
+import { toolResult } from '../tool-result.mjs';
+
 const COMMAND_OUTPUT_LIMIT = 128 * 1024;
-const TOOL_OUTPUT_LIMIT = 32 * 1024;
 const HOOK_REVEAL_DELAY_MS = 300;
 
 const SHELL_STATUS = {
@@ -76,13 +77,17 @@ function describeTool(item) {
 }
 
 function toolOutput(item) {
-  const result = item.result && { content: item.result.content, structuredContent: item.result.structuredContent };
+  const failure = item.error?.message ?? item.failure;
+  if (failure != null) return toolResult(failure);
+  const result = item.result;
+  if (result && typeof result === 'object' && ('content' in result || 'structuredContent' in result)) {
+    return toolResult(result.content, result.structuredContent);
+  }
+  if (item.contentItems != null) return toolResult(item.contentItems);
   const hookOutput = item.entries?.filter(({ kind }) => kind !== 'context').map(({ text }) => text).join('\n');
-  const value = item.error?.message ?? item.failure ?? result ?? item.contentItems ??
-    item.agentsStates ?? item.agentStatus ?? item.results ?? item.output ?? hookOutput;
-  if (Array.isArray(value) && value.length === 0) return '';
-  const text = typeof value === 'string' ? value : value == null ? '' : JSON.stringify(value, null, 2);
-  return text.length > TOOL_OUTPUT_LIMIT ? `${text.slice(0, TOOL_OUTPUT_LIMIT)}\n… (output truncated)` : text;
+  const value = result ?? item.agentsStates ?? item.agentStatus ?? item.results ?? item.output ?? hookOutput;
+  if (Array.isArray(value) && value.length === 0) return { content: '' };
+  return Array.isArray(value) ? toolResult(null, value) : toolResult(value);
 }
 
 export function createCodexActivity(emit, recordedActivity) {
@@ -115,7 +120,7 @@ export function createCodexActivity(emit, recordedActivity) {
       pendingHooks.delete(id);
       const status = fallbackStatus ?? item.status ?? 'completed';
       if (!active.has(id) && status === 'completed' && item.success !== false &&
-          !item.error && !item.failure && !toolOutput(item)) {
+          !item.error && !item.failure && !toolOutput(item).content) {
         finished.add(id);
         return;
       }
@@ -132,10 +137,10 @@ export function createCodexActivity(emit, recordedActivity) {
       const descriptor = previous && describeTool(item);
       const status = fallbackStatus ?? item.status ?? 'completed';
       const command = item.type === 'commandExecution';
-      let content;
+      let result;
       if (command) {
         const output = typeof item.aggregatedOutput === 'string' ? item.aggregatedOutput : '';
-        content = output.slice(0, COMMAND_OUTPUT_LIMIT);
+        result = { content: output.slice(0, COMMAND_OUTPUT_LIMIT) };
         emit('shell_update', {
           tool_use_id: id,
           status: SHELL_STATUS[status] ?? 'unknown',
@@ -144,12 +149,12 @@ export function createCodexActivity(emit, recordedActivity) {
           ...(Number.isFinite(item.durationMs) && { duration_ms: item.durationMs }),
         });
       } else {
-        content = toolOutput(item);
+        result = toolOutput(item);
       }
       emit('tool_result', {
         tool_use_id: id,
         is_error: ['failed', 'blocked'].includes(status) || item.success === false || Boolean(item.error || item.failure),
-        content,
+        ...result,
         ...(descriptor && { input: descriptor[1] }),
         ...(!command && TOOL_STATUS[status] && { status: TOOL_STATUS[status] }),
       });

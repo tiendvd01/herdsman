@@ -217,6 +217,7 @@ export interface ActivityStep {
 
 export interface PromptQueue {
   reason: string | null;
+  immediate_id?: string;
   entries: {
     id: string;
     text: string;
@@ -226,6 +227,25 @@ export interface PromptQueue {
 }
 
 export type ContextTokens = { used: number; max: number | null };
+
+export type ToolResultPart =
+  | { kind: 'text'; text: string }
+  | { kind: 'image'; media_type: string; data_b64: string }
+  | { kind: 'json'; value: unknown }
+  | { kind: 'unsupported'; format: string };
+
+export interface ToolContentRef {
+  id: string;
+  bytes: number;
+}
+
+export interface ToolResult {
+  is_error: boolean;
+  content: string;
+  parts?: ToolResultPart[];
+  content_ref?: ToolContentRef;
+  status?: string;
+}
 
 export type AgentEvent = Base &
   (
@@ -238,13 +258,14 @@ export type AgentEvent = Base &
     | { type: 'assistant_message'; message_id: string | null; blocks: { kind: 'text' | 'thinking'; text: string }[]; parent_tool_use_id?: string | null }
     | { type: 'activity_text'; activity_id: string; activity: ActivityKind; sections?: string[]; section?: number; delta?: string; steps?: ActivityStep[]; complete?: boolean }
     | { type: 'activity_status'; activity_id: string; label?: string; status?: ActivityStatus; detail?: string; background?: boolean; agent_id?: string; agent_tool_use_id?: string }
-    | { type: 'session_notice'; message: string; tone?: 'info' | 'warning' | 'error' }
+    | { type: 'session_notice'; message: string; tone?: 'info' | 'warning' | 'error'; usage_limit?: { resets_at?: number } | null }
     | { type: 'tool_use'; tool_use_id: string; tool: string; input: Record<string, unknown>; parent_tool_use_id?: string | null; live_shell?: boolean; preview_output?: boolean }
     | { type: 'tool_update'; tool_use_id: string; input?: Record<string, unknown>; progress?: string }
     | ({ type: 'shell_update'; tool_use_id: string; output_delta?: string } & ShellUpdate)
-    | { type: 'tool_result'; tool_use_id: string; is_error: boolean; content: string; input?: Record<string, unknown>; status?: string }
+    | ({ type: 'tool_result'; tool_use_id: string; input?: Record<string, unknown> } & ToolResult)
     | { type: 'permission_request'; id: string; tool: string; input: Record<string, unknown>; cwd: string; tool_use_id?: string }
     | { type: 'permission_resolved'; id: string; decision: 'allow' | 'deny' | 'cancelled'; by: string }
+    | { type: 'permission_snapshot'; ids: string[] }
     | { type: 'permission_mode_changed'; mode: PermissionMode }
     | { type: 'model_fallback'; unavailable_model: string; message: string }
     | { type: 'model_changed'; model: string; previous: string | null }

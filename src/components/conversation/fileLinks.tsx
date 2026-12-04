@@ -1,10 +1,10 @@
-import { usePathLabel } from '@/lib/homePath';
-import { cloneElement, isValidElement, type ReactNode } from 'react';
+import { HomeDirectory, usePathLabel } from '@/lib/homePath';
+import { cloneElement, isValidElement, useContext, type ReactNode } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { api } from '@/lib/api';
 import type { FilePosition } from '@/stores/useFileStore';
 
-export type OpenFile = (path: string, position?: FilePosition, allowExternal?: boolean) => void;
+export type OpenFile = (path: string, position?: FilePosition) => void;
 
 export function fileReference(reference: string) {
   const match = /^(.+?):([1-9]\d*)(?::([1-9]\d*))?$/.exec(reference);
@@ -12,19 +12,19 @@ export function fileReference(reference: string) {
     : { path: reference };
 }
 
-export function FileLink({ sessionId, path, position, open, allowExternal, children }: {
+export function FileLink({ sessionId, path, position, open, children }: {
   sessionId: string;
   path: string;
   position?: FilePosition;
   open: OpenFile;
-  allowExternal?: boolean;
   children: ReactNode;
 }) {
   const pathLabel = usePathLabel();
-  const external: [true] | [] = allowExternal && path.startsWith('/') ? [true] : [];
+  const home = useContext(HomeDirectory);
+  const target = home?.startsWith('/') && path.startsWith('~/') ? home.replace(/\/+$/, '') + path.slice(1) : path;
   const { data: exists } = useQuery({
-    queryKey: ['session-file-exists', sessionId, path, ...external],
-    queryFn: () => api.sessionFileExists(sessionId, path, ...external),
+    queryKey: ['session-file-exists', sessionId, target, true],
+    queryFn: () => api.sessionFileExists(sessionId, target, true),
     retry: false,
     staleTime: 5_000,
   });
@@ -37,7 +37,7 @@ export function FileLink({ sessionId, path, position, open, allowExternal, child
       type="button"
       role="link"
       className="max-w-full cursor-pointer wrap-anywhere text-left text-primary underline underline-offset-2 focus-visible:outline-ring"
-      onClick={() => position || external.length ? open(path, position, ...external) : open(path)}
+      onClick={() => position ? open(target, position) : open(target)}
     >
       {label}
     </button>
@@ -54,8 +54,15 @@ export function markdownFilePath(href?: string) {
 }
 
 const pathToken = /^(?:\.{1,2}\/|\/)?(?:[\p{L}\p{N}_@.+~-]+\/)+[\p{L}\p{N}_@.+~-]+$|^\/[\p{L}\p{N}_@.+~-]+$/u;
+// shortcut: bare home and absolute paths with spaces end at a file extension, use Markdown links for ambiguous names.
+const absoluteFile = /(?<![^\s"'“”‘’`()[\]{}<>,;!?])(~?\/(?:[\p{L}\p{N}_@.+~-]+(?: +[\p{L}\p{N}_@.+~-]+)*\/)*?[\p{L}\p{N}_@.+~-]+?(?: +[\p{L}\p{N}_@.+~-]+?)*\.[\p{L}\p{N}_+-]+(?::[1-9]\d*){0,2}(?![\/\p{L}\p{N}_@+~-]|\.[\p{L}\p{N}]))/u;
 
 export function fileParts(text: string) {
+  return text.split(absoluteFile).flatMap((part, index) =>
+    index % 2 ? [{ text: part, path: part }] : fileTokens(part));
+}
+
+function fileTokens(text: string) {
   return text.split(/([\s"'“”‘’`()[\]{}<>,;!?]+)/u).flatMap((token) => {
     const candidate = token.replace(/[.:]+$/, '');
     const { path, position } = fileReference(candidate);

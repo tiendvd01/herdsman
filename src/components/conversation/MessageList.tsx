@@ -19,6 +19,7 @@ import { clockTime } from '@/lib/utils';
 import type { ChatAttachment } from '@/lib/types';
 import { ImagePreview, ImageThumbnail, UnavailableImage, type ImageSelection } from './ImagePreview';
 import { Markdown } from './Markdown';
+import { splitWebLinks, WebLink } from './WebLink';
 import { FileLink, fileParts, fileReference, type OpenFile } from './fileLinks';
 import { ToolCard } from './ToolCard';
 
@@ -53,10 +54,10 @@ export function MessageList({ sessionId, working, agentName }: { sessionId: stri
   const [selection, setSelection] = useState<ImageSelection | null>(null);
   const fileRequest = useRef(0);
   useEffect(() => () => { fileRequest.current += 1; }, [sessionId]);
-  const openFile = useCallback<OpenFile>((path, position, allowExternal) => {
+  const openFile = useCallback<OpenFile>((path, position) => {
     const request = ++fileRequest.current;
     const isCurrent = () => request === fileRequest.current;
-    void useFileStore.getState().openSessionFile(sessionId, path, isCurrent, position, allowExternal).catch((error) => {
+    void useFileStore.getState().openSessionFile(sessionId, path, isCurrent, position, true).catch((error) => {
       if (isCurrent()) toast(`Could not open file: ${errMsg(error)}`, 'error');
     });
   }, [sessionId]);
@@ -262,7 +263,7 @@ function ItemView({ item, sessionId, onSelect, openFile }: {
   switch (item.kind) {
     case 'user':
       return (
-        <Bubble align="end" className="items-end gap-2 pt-6">
+        <Bubble align="end" className="items-end gap-2 pt-4">
           {item.images.length > 0 && (
             <div className="flex flex-wrap justify-end gap-2">
               {item.images.map((image, index) => (
@@ -282,15 +283,17 @@ function ItemView({ item, sessionId, onSelect, openFile }: {
                 <Terminal className="size-3" /> via hc send
               </div>
             ) : null}
-            {fileParts(item.text).map(({ text, path }, i) => path
-              ? <FileLink sessionId={sessionId} key={i} {...fileReference(path)} open={openFile} allowExternal>{text}</FileLink>
-              : text)}
+            {splitWebLinks(item.text).map((part, index) => index % 2
+              ? <WebLink key={index} href={part}><span className="underline underline-offset-2">{part}</span></WebLink>
+              : fileParts(part).map(({ text, path }, i) => path
+                ? <FileLink sessionId={sessionId} key={`${index}-${i}`} {...fileReference(path)} open={openFile}>{text}</FileLink>
+                : text))}
           </BubbleContent>
         </Bubble>
       );
     case 'assistant':
       return (
-        <div className="flex flex-col gap-4 pt-4">
+        <div className="flex flex-col gap-4 pt-2">
           {item.blocks.map((b, i) =>
             b.kind === 'thinking' ? (
               <Reasoning key={i} title="Thinking">
@@ -307,7 +310,7 @@ function ItemView({ item, sessionId, onSelect, openFile }: {
       if (item.activity === 'checklist') {
         if (!text && !item.steps?.length) return null;
         return (
-          <section aria-label="Plan progress" className="mt-4 rounded-lg border border-border bg-surface p-3 text-sm">
+          <section aria-label="Plan progress" className="mt-2 rounded-lg border border-border bg-surface p-3 text-sm">
             <div className="font-medium">Plan progress</div>
             {text && <div className="mt-2"><Markdown sessionId={sessionId} text={text} openFile={openFile} /></div>}
             <ul className="mt-2 flex flex-col gap-1">
@@ -325,7 +328,7 @@ function ItemView({ item, sessionId, onSelect, openFile }: {
       }
       const thinking = item.activity === 'thinking';
       return (
-        <div className="pt-4">
+        <div className="pt-2">
           <Reasoning title={thinking ? 'Thinking' : 'Proposed plan'}>
             <Markdown sessionId={sessionId} text={text} openFile={openFile} />
           </Reasoning>
@@ -339,7 +342,7 @@ function ItemView({ item, sessionId, onSelect, openFile }: {
         </span>
       );
       return (
-        <div className="pt-4 text-xs">
+        <div className="pt-2 text-xs">
           {item.detail ? (
             <details className="rounded-lg border border-border bg-surface">
               <summary className="cursor-pointer break-words rounded-lg px-3 py-2 focus-visible:outline-ring">
@@ -357,7 +360,7 @@ function ItemView({ item, sessionId, onSelect, openFile }: {
     }
     case 'tool':
       return (
-        <div className="pt-4">
+        <div className="pt-2">
           <SessionToolCard item={item} sessionId={sessionId} openFile={openFile} />
         </div>
       );
@@ -365,7 +368,7 @@ function ItemView({ item, sessionId, onSelect, openFile }: {
       const seconds = item.durationMs == null ? null : Math.round(item.durationMs / 1000);
       const finished = new Date(item.ts);
       return (
-        <div className="flex items-baseline gap-2 pt-6 font-sans text-sm text-muted-foreground">
+        <div className="flex items-baseline gap-2 pt-4 font-sans text-sm text-muted-foreground">
           <span aria-hidden="true">✻</span>
           <span>
             {seconds != null && `Worked for ${formatElapsed(seconds)} · `}
@@ -382,7 +385,7 @@ function ItemView({ item, sessionId, onSelect, openFile }: {
         error: { Icon: AlertCircle, style: 'border-destructive/40 bg-danger-bg text-destructive' },
       }[item.tone];
       return (
-        <div className="pt-6">
+        <div className="pt-4">
           <div
             role={item.tone === 'error' ? 'alert' : 'status'}
             className={`flex items-start gap-3 rounded-lg border px-4 py-3 text-xs ${style}`}
@@ -442,7 +445,7 @@ function StreamRow({ sessionId, show, working, agentName, openFile }: {
   return (
     <div className="pb-6">
       {lastKind === undefined || lastKind === 'user' ? <div className="pt-2" /> : null}
-      <div className="pt-4">
+      <div className="pt-2">
         {text && (
           <>
             <Markdown sessionId={sessionId} text={text} streaming openFile={openFile} />

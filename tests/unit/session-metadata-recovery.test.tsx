@@ -11,6 +11,7 @@ vi.mock('@/lib/api', () => ({
     sessionOpen: vi.fn(async () => {}),
     sessionCloseView: vi.fn(async () => {}),
     sessionResume: vi.fn(async () => {}),
+    sessionExportDiagnostics: vi.fn(async () => false),
   },
   errMsg: String,
 }));
@@ -32,6 +33,9 @@ describe('session metadata recovery', () => {
       </QueryClientProvider>,
     );
     expect(await screen.findByText(message)).toBeTruthy();
+    expect(api.sessionExportDiagnostics).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: 'Export diagnostics' }));
+    await waitFor(() => expect(api.sessionExportDiagnostics).toHaveBeenCalledWith(session.id));
     fireEvent.click(screen.getByRole('button', { name: 'Resume' }));
     await waitFor(() => expect(api.sessionResume).toHaveBeenCalledWith(session.id));
   });

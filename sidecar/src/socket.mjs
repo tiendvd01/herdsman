@@ -5,7 +5,12 @@ import net from 'node:net';
 import path from 'node:path';
 import { setImmediate } from 'node:timers/promises';
 
-export const PROTO = 1;
+import { runtimeContract } from './runtime-contract.mjs';
+
+const rules = JSON.parse(fs.readFileSync(new URL('./runtime-contract.json', import.meta.url), 'utf8'));
+const { proto: PROTO, validCommand } = runtimeContract(rules);
+
+export { PROTO };
 export const MAX_COMMAND_BYTES = 32 * 1024 * 1024;
 const MAX_PENDING_BYTES = 16 * 1024 * 1024 + 1;
 const DRAIN_TIMEOUT_MS = 5_000;
@@ -14,12 +19,14 @@ const MAX_IN_FLIGHT_COMMANDS = 8;
 export class SocketServer {
   /**
    * @param {string} sockPath
-   * @param {{log: import('./eventlog.mjs').EventLog, info: () => object, onCommand: (cmd: object) => Promise<object|void>|object|void}} opts
+   * @param {{log: import('./eventlog.mjs').EventLog, info: () => object, permissionIds?: () => string[], diagnostic?: (event: string, value: number) => void, onCommand: (cmd: object) => Promise<object|void>|object|void}} opts
    */
-  constructor(sockPath, { log, info, onCommand }) {
+  constructor(sockPath, { log, info, permissionIds, diagnostic, onCommand }) {
     this.sockPath = sockPath;
     this.log = log;
     this.info = info;
+    this.permissionIds = permissionIds;
+    this.diagnostic = diagnostic;
     this.onCommand = onCommand;
     this.clients = new Set();
   }
@@ -34,7 +41,15 @@ export class SocketServer {
     this.server = net.createServer((sock) => this.#accept(sock));
     return new Promise((resolve, reject) => {
       this.server.once('error', reject);
-      this.server.listen(this.sockPath, () => resolve());
+      this.server.listen(this.sockPath, () => {
+        try {
+          fs.chmodSync(this.sockPath, 0o600);
+          resolve();
+        } catch (error) {
+          this.close();
+          reject(error);
+        }
+      });
     });
   }
 
@@ -63,12 +78,16 @@ export class SocketServer {
     const { sock } = client;
     if (sock.destroyed || sock.writableEnded) return false;
     if (sock.writableLength + frame.length > MAX_PENDING_BYTES) {
+      this.diagnostic?.('runtime_backlog_disconnect', sock.writableLength + frame.length);
       sock.destroy();
       return false;
     }
     const flushed = sock.write(frame);
     if (!flushed && !client.drainTimer) {
-      client.drainTimer = setTimeout(() => sock.destroy(), DRAIN_TIMEOUT_MS);
+      client.drainTimer = setTimeout(() => {
+        this.diagnostic?.('runtime_backlog_disconnect', sock.writableLength);
+        sock.destroy();
+      }, DRAIN_TIMEOUT_MS);
     }
     return flushed;
   }
@@ -134,8 +153,14 @@ export class SocketServer {
     } catch {
       return send({ type: 'error', code: 'bad_json' });
     }
-    const reqId = cmd.req;
+    const reqId = typeof cmd.req === 'string' || (Number.isSafeInteger(cmd.req) && cmd.req >= 0)
+      ? cmd.req : undefined;
     const reply = (obj) => send(reqId === undefined ? obj : { ...obj, req: reqId });
+
+    if (!validCommand(cmd)) {
+      const code = cmd.cmd === 'set_model' ? 'bad_model' : 'invalid_command';
+      return reply({ type: 'error', code });
+    }
 
     if (cmd.cmd === 'hello') {
       if (cmd.proto !== PROTO) {
@@ -155,7 +180,7 @@ export class SocketServer {
       const abort = new AbortController();
       const onClose = () => abort.abort();
       client.sock.once('close', onClose);
-      let cursor = Number(cmd.from_seq) || 0;
+      let cursor = cmd.from_seq ?? 0;
       let count = 0;
       try {
         for (const ev of this.log.readFrom(cursor)) {
@@ -170,10 +195,12 @@ export class SocketServer {
         // The reader checks EOF again after yielding, and no event can be appended
         // between its final EOF check and this synchronous switch to live.
         if (this.turnUsage) send(this.turnUsage);
+        if (this.permissionIds) send({ type: 'permission_snapshot', seq: null, ts: Date.now(), ids: this.permissionIds() });
         client.live = true;
         return reply({ type: 'live', last_seq: this.log.seq });
       } catch (error) {
         if (!client.sock.destroyed) {
+          this.diagnostic?.('runtime_replay_failed', cursor);
           reply({
             type: 'error', replay: true, code: error.code || 'eventlog_read',
             message: error.message, last_seq: cursor,

@@ -23,6 +23,8 @@ use std::{
 
 const SELECTION: &str = "mcp-selection.json";
 const LAUNCH: &str = "mcp-servers.json";
+const LAUNCH_STAGE_PREFIX: &str = ".mcp-launch-";
+const LAUNCH_TTL: std::time::Duration = std::time::Duration::from_secs(15 * 60);
 const DENIED: &str = "mcp-denied.json";
 const NATIVE_CONFLICT: &str = "Claude already loads a server with this name";
 
@@ -529,15 +531,35 @@ fn launch_config(servers: &[Server], secrets: &dyn SecretStore, warnings: &mut V
 
 fn write_private(path: &Path, contents: &str) -> AppResult<()> {
     use std::io::Write;
-    let mut options = fs::OpenOptions::new();
-    options.write(true).create(true).truncate(true);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt;
-        options.mode(0o600);
-    }
-    options.open(path)?.write_all(contents.as_bytes())?;
+    let parent = path.parent().ok_or_else(|| invalid("Invalid MCP launch path"))?;
+    let mut staged = tempfile::Builder::new().prefix(LAUNCH_STAGE_PREFIX).tempfile_in(parent)?;
+    staged.write_all(contents.as_bytes())?;
+    staged.persist(path).map_err(|error| error.error)?;
     Ok(())
+}
+
+pub fn clean_expired_launch_files(sessions: &Path) {
+    let Ok(entries) = fs::read_dir(sessions) else { return };
+    for entry in entries.flatten() {
+        if !entry.file_type().is_ok_and(|kind| kind.is_dir()) {
+            continue;
+        }
+        let Ok(files) = fs::read_dir(entry.path()) else { continue };
+        for file in files.flatten() {
+            let name = file.file_name();
+            if name != LAUNCH && !name.to_string_lossy().starts_with(LAUNCH_STAGE_PREFIX) {
+                continue;
+            }
+            let expired = fs::symlink_metadata(file.path()).is_ok_and(|meta| {
+                meta.is_file() && meta.modified().ok()
+                    .and_then(|time| time.elapsed().ok())
+                    .is_some_and(|age| age > LAUNCH_TTL)
+            });
+            if expired {
+                let _ = fs::remove_file(file.path());
+            }
+        }
+    }
 }
 
 fn prepare_in(
@@ -588,7 +610,7 @@ pub fn prepare_launch(st: &AppState, ws: &store::Workspace, sid: &str, fresh: bo
         fresh,
         claude_json().as_deref(),
     );
-    result.unwrap_or_else(|error| vec![format!("Could not attach MCP servers: {}", error.message)])
+    result.unwrap_or_else(|_| vec!["Could not attach MCP servers for this session".into()])
 }
 
 #[cfg(test)]
@@ -619,6 +641,29 @@ mod tests {
         fs::create_dir_all(&project).unwrap();
         let id = store::project_add(&db, "project", project.to_str().unwrap()).unwrap().id;
         (db, id)
+    }
+
+    #[test]
+    fn cleans_expired_mcp_launch_files_and_interrupted_staging() {
+        let temp = tempfile::tempdir().unwrap();
+        let session = temp.path().join("session");
+        fs::create_dir(&session).unwrap();
+        let launch = launch_path(&session);
+        let partial = session.join(".mcp-launch-incomplete");
+        let history = session.join("events.ndjson");
+        let expired = std::time::SystemTime::now() - LAUNCH_TTL - std::time::Duration::from_secs(5);
+        for path in [&launch, &partial, &history] {
+            fs::File::create(path).unwrap().set_modified(expired).unwrap();
+        }
+        let fresh = session.join(".mcp-launch-fresh");
+        fs::File::create(&fresh).unwrap();
+
+        clean_expired_launch_files(temp.path());
+
+        assert!(!launch.exists());
+        assert!(!partial.exists());
+        assert!(history.exists());
+        assert!(fresh.exists());
     }
 
     #[test]

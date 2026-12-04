@@ -1,6 +1,8 @@
 // contracts/sidecar-socket.md — test 3; FR-021, FR-022a, FR-023
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
 import { Client, startSidecar, tmpDataDir } from './helpers.mjs';
 
 test('permission_request chờ khi không có app, nối lại vẫn nhận và allow cho agent chạy tiếp', async () => {
@@ -22,6 +24,11 @@ test('permission_request chờ khi không có app, nối lại vẫn nhận và 
     assert.equal(req.tool, 'Edit');
     assert.ok(req.input.old_string !== undefined, 'có dữ liệu để dựng diff');
     assert.ok(!b.events.some((e) => e.type === 'permission_resolved' && e.id === req.id), 'chưa bị tự giải quyết');
+
+    b.send({ cmd: 'permission_response', id: req.id, decision: true, req: 'malformed' });
+    const invalid = await b.waitFor((e) => e.req === 'malformed');
+    assert.equal(invalid.code, 'invalid_command');
+    assert.ok(!b.events.some((e) => e.type === 'permission_resolved' && e.id === req.id));
 
     b.send({ cmd: 'permission_response', id: req.id, decision: 'allow' });
     const res = await b.waitFor((e) => e.type === 'tool_result');
@@ -70,4 +77,98 @@ test('chế độ accept_edits: Edit không hỏi, Bash vẫn hỏi', async () =
   } finally {
     await sc.stop();
   }
+});
+
+test('only one response applies, and interrupt invalidates the next request', async () => {
+  const sc = await startSidecar({ dataDir: tmpDataDir() });
+  try {
+    const c = await Client.connect(sc.sock);
+    await c.hello();
+    await c.subscribe();
+    c.send({ cmd: 'prompt', text: 'edit README' });
+    const first = await c.waitFor((e) => e.type === 'permission_request');
+    c.send({ cmd: 'permission_response', id: first.id, decision: 'deny', req: 1 });
+    c.send({ cmd: 'permission_response', id: first.id, decision: 'allow', req: 2 });
+    const duplicate = await c.waitFor((e) => e.type === 'error' && e.req === 2);
+    assert.equal(duplicate.code, 'unknown_request');
+    await c.waitFor((e) => e.type === 'turn_end');
+
+    c.send({ cmd: 'prompt', text: 'edit README again' });
+    const next = await c.waitFor((e) => e.type === 'permission_request' && e.id !== first.id);
+    c.send({ cmd: 'interrupt', req: 3 });
+    c.send({ cmd: 'permission_response', id: next.id, decision: 'allow', req: 4 });
+    const stale = await c.waitFor((e) => e.type === 'error' && e.req === 4);
+    assert.equal(stale.code, 'unknown_request');
+    await c.waitFor((e) => e.type === 'permission_resolved' && e.id === next.id && e.decision === 'cancelled');
+    c.close();
+  } finally {
+    await sc.stop();
+  }
+});
+
+test('shutdown invalidates pending responses and a replacement rejects the old id', async () => {
+  const dataDir = tmpDataDir();
+  const sc = await startSidecar({ dataDir });
+  let replacement;
+  try {
+    const c = await Client.connect(sc.sock);
+    await c.hello();
+    await c.subscribe();
+    c.send({ cmd: 'prompt', text: 'edit README' });
+    const request = await c.waitFor((e) => e.type === 'permission_request');
+    c.send({ cmd: 'shutdown', req: 1 });
+    c.send({ cmd: 'permission_response', id: request.id, decision: 'allow', req: 2 });
+    const stale = await c.waitFor((e) => e.type === 'error' && e.req === 2);
+    assert.equal(stale.code, 'unknown_request');
+    await c.waitFor((e) => e.type === 'permission_resolved' && e.id === request.id && e.by === 'shutdown');
+    await c.closed;
+    replacement = await startSidecar({ dataDir });
+    const live = await Client.connect(replacement.sock);
+    await live.hello();
+    live.send({ cmd: 'permission_response', id: request.id, decision: 'allow', req: 3 });
+    const old = await live.waitFor((e) => e.type === 'error' && e.req === 3);
+    assert.equal(old.code, 'unknown_request');
+    live.close();
+  } finally {
+    await replacement?.stop();
+    await sc.stop();
+  }
+});
+
+test('approval fails closed when recording the decision fails and reconnect clears the request', async (t) => {
+  const dataDir = tmpDataDir();
+  const preload = path.join(dataDir, 'permission-write-failure.mjs');
+  fs.writeFileSync(preload, `
+    import { EventLog } from ${JSON.stringify(new URL('../src/eventlog.mjs', import.meta.url).href)};
+    const append = EventLog.prototype.append;
+    EventLog.prototype.append = function (type, fields) {
+      if (type === 'permission_resolved' && fields.by === 'user') {
+        throw Object.assign(new Error('Simulated storage error'), { code: 'eventlog_write' });
+      }
+      return append.call(this, type, fields);
+    };
+  `);
+  const sc = await startSidecar({ dataDir, env: { ...process.env, NODE_OPTIONS: `--import=${preload}` } });
+  t.after(async () => {
+    await sc.stop();
+    fs.rmSync(dataDir, { recursive: true, force: true });
+  });
+  const a = await Client.connect(sc.sock);
+  await a.hello();
+  await a.subscribe();
+  a.send({ cmd: 'prompt', text: 'edit README' });
+  const request = await a.waitFor((e) => e.type === 'permission_request');
+  a.send({ cmd: 'permission_response', id: request.id, decision: 'allow', req: 1 });
+  assert.equal((await a.waitFor((e) => e.req === 1)).code, 'eventlog_write');
+  assert.equal((await a.waitFor((e) => e.type === 'tool_result')).is_error, true);
+  a.close();
+
+  const b = await Client.connect(sc.sock);
+  t.after(() => b.close());
+  await b.hello();
+  await b.subscribe();
+  assert.ok(b.events.some((e) => e.type === 'permission_request' && e.id === request.id));
+  assert.deepEqual(b.events.findLast((e) => e.type === 'permission_snapshot')?.ids, []);
+  b.send({ cmd: 'permission_response', id: request.id, decision: 'allow', req: 2 });
+  assert.equal((await b.waitFor((e) => e.req === 2)).code, 'unknown_request');
 });

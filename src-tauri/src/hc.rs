@@ -134,7 +134,14 @@ impl Hc {
 
     /// `hc run --bg`: chạy một chương trình sống độc lập với app.
     pub async fn run(&self, argv: &[String], cwd: &str, labels: &[(&str, String)]) -> AppResult<Terminal> {
+        self.run_named(argv, cwd, labels, None).await
+    }
+
+    pub async fn run_named(&self, argv: &[String], cwd: &str, labels: &[(&str, String)], name: Option<&str>) -> AppResult<Terminal> {
         let mut args: Vec<String> = vec!["run".into(), "--bg".into(), "--no-parent".into(), "--outlive-parent".into(), "--no-notify".into()];
+        if let Some(name) = name {
+            args.extend(["--name".into(), name.into()]);
+        }
         args.push("--cwd".into());
         args.push(cwd.into());
         for (k, v) in labels {
@@ -172,7 +179,8 @@ impl Hc {
         if let Some(err) = v.get("error") {
             return Err(AppError::new("hc_error", err.to_string()));
         }
-        let terms: Vec<Terminal> = serde_json::from_value(v.get("terminals").cloned().unwrap_or(Value::Array(vec![])))?;
+        let terms: Vec<Terminal> = serde_json::from_value(v.get("terminals").cloned()
+            .ok_or_else(|| AppError::new("hc_events", "hc returned no terminal snapshot"))?)?;
         Ok(terms.into_iter().filter(|t| all || t.state == "live").collect())
     }
 

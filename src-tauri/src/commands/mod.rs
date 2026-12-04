@@ -1,6 +1,7 @@
 //! Tauri IPC commands grouped by feature.
 
 pub(crate) mod agent_output;
+pub(crate) mod browser;
 pub(crate) mod files;
 pub(crate) mod history;
 pub(crate) mod sessions;

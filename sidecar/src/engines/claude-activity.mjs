@@ -156,6 +156,9 @@ export function createClaudeActivity(emit, recordedTodos = []) {
     },
     rateLimit(info) {
       if (info?.status !== 'rejected' && info?.status !== 'allowed_warning') {
+        if (info?.status === 'allowed' && lastLimit) {
+          emit('session_notice', { message: '', usage_limit: null });
+        }
         lastLimit = undefined;
         return;
       }
@@ -171,7 +174,11 @@ export function createClaudeActivity(emit, recordedTodos = []) {
         ? ` Resets ${reset.toLocaleString('en-US', { dateStyle: 'medium', timeStyle: 'short' })}.`
         : '';
       const usage = used !== undefined ? ` ${used}% used.` : threshold !== undefined ? ` At least ${threshold}% used.` : '';
-      notice(`${label} ${blocked ? 'reached. Requests are blocked.' : 'almost reached.'}${usage}${next}`, blocked ? 'error' : 'warning');
+      emit('session_notice', {
+        message: `${label} ${blocked ? 'reached. Requests are blocked.' : 'almost reached.'}${usage}${next}`,
+        tone: blocked ? 'error' : 'warning',
+        usage_limit: Number.isFinite(reset.getTime()) ? { resets_at: reset.getTime() } : {},
+      });
     },
     system(msg) {
       if (msg.subtype === 'status' && msg.status === 'compacting' && !compactId) {

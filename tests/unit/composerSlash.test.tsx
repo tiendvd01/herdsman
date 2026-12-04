@@ -8,6 +8,9 @@ import type { Session } from '@/lib/types';
 vi.mock('@/lib/api', () => ({
   api: {
     sessionCreate: vi.fn(),
+    sessionSideQuestion: vi.fn(async () => 'The config is quartz.toml.'),
+    sessionFork: vi.fn(),
+    sessionPromptQueue: vi.fn(),
     sessionPrompt: vi.fn(async () => undefined),
     sessionInterrupt: vi.fn(async () => undefined),
     sessionListCommands: vi.fn(async () => ({
@@ -55,12 +58,12 @@ const session: Session = {
   ended_at: null,
 };
 
-function renderComposer() {
+function renderComposer(status: Session['status'] = 'idle', current = session) {
   const qc = new QueryClient();
   return render(
     <QueryClientProvider client={qc}>
       <TooltipProvider>
-        <Composer session={session} status="idle" mode="ask" disabled={false} />
+        <Composer session={current} status={status} mode="ask" disabled={false} />
       </TooltipProvider>
     </QueryClientProvider>,
   );
@@ -95,5 +98,48 @@ describe('slash menu with project skills', () => {
     expect(option.textContent).toContain('Herdsman');
     expect(option.textContent).toContain('Run devflow');
     expect(option.textContent).not.toContain('(herdsman-project)');
+  });
+});
+
+describe('Claude session commands', () => {
+  it('asks a side question during a turn without sending or queuing a main prompt', async () => {
+    const current = { ...session, id: 'side-question' };
+    renderComposer('working', current);
+    const box = screen.getByRole('textbox') as HTMLTextAreaElement;
+    fireEvent.change(box, { target: { value: '/bt' } });
+    fireEvent.click(await screen.findByRole('option', { name: /\/btw/ }));
+    fireEvent.change(box, { target: { value: '/btw Which config?' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Send' }));
+    expect(await screen.findByText('The config is quartz.toml.')).toBeTruthy();
+    expect(api.sessionSideQuestion).toHaveBeenCalledWith(current.id, 'Which config?');
+    expect(api.sessionPromptQueue).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: 'Close side question' }));
+    await waitFor(() => expect(screen.queryByText('The config is quartz.toml.')).toBeNull());
+  });
+
+  it.each([
+    ['working Claude', 'working', 'claude'],
+    ['idle Codex', 'idle', 'codex'],
+  ] as const)('does not offer fork for %s', async (_name, status, engine) => {
+    renderComposer(status, { ...session, id: 'fork-unavailable', engine });
+    const box = screen.getByRole('textbox');
+    fireEvent.change(box, { target: { value: '/' } });
+    await screen.findByRole('option', { name: /clear/ });
+    expect(screen.queryByRole('option', { name: /\/fork/ })).toBeNull();
+  });
+
+  it('routes fork to the session API once and rejects fork arguments', async () => {
+    const current = { ...session, id: 'fork-source' };
+    vi.mocked(api.sessionFork).mockResolvedValueOnce({ ...current, id: 'fork-result' });
+    renderComposer('idle', current);
+    const box = screen.getByRole('textbox') as HTMLTextAreaElement;
+    fireEvent.change(box, { target: { value: '/fork invalid' } });
+    fireEvent.keyDown(box, { key: 'Enter' });
+    expect(api.sessionFork).not.toHaveBeenCalled();
+    fireEvent.change(box, { target: { value: '/fork ' } });
+    fireEvent.keyDown(box, { key: 'Enter' });
+    fireEvent.keyDown(box, { key: 'Enter' });
+    expect(api.sessionFork).toHaveBeenCalledExactlyOnceWith(current.id, expect.any(String));
+    await waitFor(() => expect(box.value).toBe(''));
   });
 });

@@ -73,28 +73,14 @@ pub async fn session_create(
 
 #[tauri::command]
 pub async fn session_open(st: St<'_>, id: String) -> AppResult<()> {
-    let (session, archived) = {
+    let archived = {
         let db = st.db.lock();
         let session = store::session_get(&db, &id)?;
-        let archived = store::workspace_get(&db, &session.workspace_id)?.deleted_at.is_some();
-        (session, archived)
+        store::workspace_get(&db, &session.workspace_id)?.deleted_at.is_some()
     };
     if archived {
         agent::open_saved_history(st.inner().clone(), id);
         return Ok(());
-    }
-    if matches!(session.status.as_str(), "done" | "error") {
-        agent::close_view(&st, &id);
-        let resumed = match agent::emit_saved_history(&st, &id).await {
-            Ok(()) => session_resume(st.clone(), id.clone()).await,
-            Err(error) => Err(error),
-        };
-        if let Err(error) = resumed {
-            if error.code != "view_replaced" {
-                st.emit("session:events", json!({"session_id": id, "events": [], "closed": true, "error": error}));
-            }
-            return Ok(());
-        }
     }
     agent::open_view(st.inner().clone(), id);
     Ok(())
@@ -251,6 +237,53 @@ pub async fn read_session_image(st: &AppState, id: &str, attachment_id: &str) ->
 }
 
 #[tauri::command]
+pub async fn session_tool_content(
+    st: St<'_>, id: String, content_id: String, bytes: u64, offset: u64,
+) -> AppResult<tauri::ipc::Response> {
+    let session = store::session_get(&st.db.lock(), &id)?;
+    read_tool_content(&st.session_dir(&session.id), &content_id, bytes, offset)
+        .await
+        .map(tauri::ipc::Response::new)
+}
+
+async fn read_tool_content(
+    session_dir: &Path, content_id: &str, bytes: u64, offset: u64,
+) -> AppResult<Vec<u8>> {
+    use tokio::io::{AsyncReadExt, AsyncSeekExt};
+
+    const CHUNK_BYTES: u64 = 128 * 1024;
+    const MAX_BYTES: u64 = 8 * 1024 * 1024;
+    let unavailable = |_| AppError::new("tool_content_unavailable", "Tool result unavailable");
+
+    if content_id.len() != 32 || !content_id.bytes().all(|b| b.is_ascii_hexdigit())
+        || bytes > MAX_BYTES || offset >= bytes || offset % CHUNK_BYTES != 0
+    {
+        return Err(AppError::new("invalid_tool_content", "Invalid tool result reference"));
+    }
+
+    let missing = || AppError::new("tool_content_unavailable", "Tool result unavailable");
+    let session_name = session_dir.file_name().ok_or_else(missing)?;
+    let sessions_dir = session_dir.parent().ok_or_else(missing)?;
+    let dir = tokio::fs::canonicalize(sessions_dir)
+        .await.map_err(unavailable)?.join(session_name).join("tool-results");
+    let path = dir.join(content_id);
+    if tokio::fs::canonicalize(&path).await.map_err(unavailable)? != path
+        || !tokio::fs::symlink_metadata(&path).await.map_err(unavailable)?.is_file()
+    {
+        return Err(missing());
+    }
+    let mut file = tokio::fs::File::open(path).await.map_err(unavailable)?;
+    let metadata = file.metadata().await.map_err(unavailable)?;
+    if !metadata.is_file() || metadata.len() != bytes {
+        return Err(missing());
+    }
+    file.seek(std::io::SeekFrom::Start(offset)).await.map_err(unavailable)?;
+    let mut chunk = vec![0; (bytes - offset).min(CHUNK_BYTES) as usize];
+    file.read_exact(&mut chunk).await.map_err(unavailable)?;
+    Ok(chunk)
+}
+
+#[tauri::command]
 pub async fn session_attachment_available(st: St<'_>, id: String, attachment_id: String) -> AppResult<bool> {
     if attachment_id.len() != 32 || !attachment_id.bytes().all(|b| b.is_ascii_hexdigit()) {
         return Err(AppError::new("invalid_attachment", "Invalid file attachment ID"));
@@ -337,6 +370,63 @@ pub async fn session_list_models(st: St<'_>, id: String) -> AppResult<Value> {
     }
 }
 
+#[tauri::command]
+pub async fn session_side_question(st: St<'_>, id: String, question: String) -> AppResult<String> {
+    let reply = agent::command(&st, &id, json!({"cmd": "side_question", "question": question}))
+        .await.map_err(upgrade_session_command_error)?;
+    reply["answer"].as_str().map(str::to_owned)
+        .ok_or_else(|| AppError::new("empty_answer", "Claude did not return an answer. Try again."))
+}
+
+#[tauri::command]
+pub async fn session_fork(st: St<'_>, id: String, request_id: String) -> AppResult<Session> {
+    let compact_id = request_id.replace('-', "");
+    if request_id.len() != 36 || compact_id.len() != 32 || !compact_id.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+        return Err(AppError::new("bad_request_id", "Invalid fork request ID."));
+    }
+    // Keep the same ID width as other sessions for the Unix socket path limit.
+    let request_bytes = u128::from_str_radix(&compact_id, 16)
+        .map_err(|_| AppError::new("bad_request_id", "Invalid fork request ID."))?;
+    let fork_id = ulid::Ulid::from(request_bytes).to_string().to_lowercase();
+    let _lifecycle = crate::workspace_terminal::LIFECYCLE.lock().await;
+    let source = {
+        let db = st.db.lock();
+        let source = store::session_get(&db, &id)?;
+        if source.engine != "claude" {
+            return Err(AppError::new("unsupported", "Fork is only available for Claude."));
+        }
+        match store::session_get(&db, &fork_id) {
+            Ok(fork) if fork.workspace_id == source.workspace_id && fork.engine == "claude" && fork.id != source.id => return Ok(fork),
+            Ok(_) => return Err(AppError::new("bad_request_id", "That fork request ID is already in use.")),
+            Err(error) if error.code == "not_found" => {}
+            Err(error) => return Err(error),
+        }
+        if store::workspace_get(&db, &source.workspace_id)?.deleted_at.is_some() {
+            return Err(AppError::new("workspace_deleted", "This workspace was deleted."));
+        }
+        source
+    };
+    let reply = agent::command(&st, &id, json!({"cmd": "fork_session"}))
+        .await.map_err(upgrade_session_command_error)?;
+    let state = st.inner().clone();
+    tokio::task::spawn_blocking(move || {
+        let engine_id = reply["engine_session_id"].as_str()
+            .ok_or_else(|| AppError::new("fork_failed", "Claude did not return a forked session. Try again."))?;
+        super::history::save_claude_fork(
+            &state, &source, &fork_id, engine_id, reply["model"].as_str().or(source.model.as_deref()),
+            reply["permission_mode"].as_str().unwrap_or(&source.permission_mode),
+        )
+    }).await.map_err(|error| AppError::new("fork_failed", error.to_string()))?
+}
+
+fn upgrade_session_command_error(error: AppError) -> AppError {
+    if error.code == "unknown_command" {
+        AppError::new("unsupported", "Restart this session to use this command.")
+    } else {
+        error
+    }
+}
+
 /// Slash command engine hỗ trợ (built-in + skill + custom command). Agent bản cũ không biết `list_commands`.
 #[tauri::command]
 pub async fn session_list_commands(st: St<'_>, id: String) -> AppResult<Value> {
@@ -389,40 +479,59 @@ pub async fn session_set_reasoning_effort(
 /// Resume: terminal đã kết thúc/mất → chạy lại sidecar, engine nạp lại transcript gốc; seq nối tiếp.
 #[tauri::command]
 pub async fn session_resume(st: St<'_>, id: String) -> AppResult<Session> {
+    resume_session(&st, &id).await
+}
+
+pub async fn resume_session(st: &AppState, id: &str) -> AppResult<Session> {
     let _lifecycle = crate::workspace_terminal::LIFECYCLE.lock().await;
     let (s, ws) = {
         let db = st.db.lock();
-        let s = store::session_get(&db, &id)?;
+        let s = store::session_get(&db, id)?;
         let ws = store::workspace_get(&db, &s.workspace_id)?;
         (s, ws)
     };
+    let _session_lock = agent::lock_session_lifecycle(st, &s)?;
     if ws.deleted_at.is_some() {
         return Err(AppError::new("workspace_deleted", "This workspace was deleted"));
     }
     if !Path::new(&ws.work_dir).is_dir() {
         return Err(AppError::new("work_dir_missing", "The workspace working directory no longer exists"));
     }
-    let hc = st.hc()?;
-    if let Some(t) = &s.hc_terminal {
-        if let Ok(term) = hc.get(t).await {
-            if term.state == "live" {
-                if term.status.as_ref().and_then(|status| status.kind.as_deref()) == Some("metadata_write") {
-                    return Err(AppError::new("metadata_write", "Could not save session metadata. Check free space and storage permissions. Stop the agent, then try Resume again."));
-                }
-                return Ok(s);
-            }
-            let _ = hc.rm(t).await;
+    let terms = agent::session_terminals(st, &s).await?;
+    if let Some(term) = live_session_terminal(&terms)? {
+        if term.status.as_ref().and_then(|status| status.kind.as_deref()) == Some("metadata_write") {
+            return Err(AppError::new("metadata_write", "Could not save session metadata. Check free space and storage permissions. Stop the agent, then try Resume again."));
         }
+        if s.hc_terminal.as_deref() != Some(term.address.as_str()) {
+            store::session_set_terminal(&st.db.lock(), id, Some(&term.address))?;
+        }
+        agent::wait_for_sidecar(st, id).await?;
+        let current = st.hc()?.get(&term.address).await?;
+        let db = st.db.lock();
+        store::session_set_status(&db, id, agent::derive_status(&current))?;
+        return store::session_get(&db, id);
     }
-    store::session_set_terminal(&st.db.lock(), &id, None)?;
-    agent::spawn_sidecar(&st, &s, &ws).await?;
+    if let Some(term) = terms.iter().find(|term| Some(term.address.as_str()) == s.hc_terminal.as_deref()) {
+        let _ = st.hc()?.rm(&term.address).await;
+    }
+    agent::spawn_sidecar(st, &s, &ws).await?;
+    agent::wait_for_sidecar(st, id).await?;
     {
         let db = st.db.lock();
-        store::session_set_status(&db, &id, "idle")?;
-        store::session_set_pinned(&db, &id, true)?;
+        store::session_set_status(&db, id, "idle")?;
+        store::session_set_pinned(&db, id, true)?;
     }
     st.emit("status:changed", json!({"session_id": id, "workspace_id": ws.id, "state": "idle"}));
-    store::session_get(&st.db.lock(), &id)
+    store::session_get(&st.db.lock(), id)
+}
+
+fn live_session_terminal(terms: &[crate::hc::Terminal]) -> AppResult<Option<&crate::hc::Terminal>> {
+    let mut live = terms.iter().filter(|term| term.state == "live");
+    let owner = live.next();
+    if live.next().is_some() {
+        return Err(AppError::new("session_conflict", "More than one agent terminal is running for this session."));
+    }
+    Ok(owner)
 }
 
 /// Đóng tab: tắt terminal hc của session (tránh rò terminal); session chưa chat → xoá hẳn khỏi lịch sử.
@@ -436,22 +545,18 @@ pub async fn close_session(st: &AppState, id: &str) -> AppResult<()> {
     let id = id.to_string();
     let s = store::session_get(&st.db.lock(), &id)?;
     let ws = store::workspace_get(&st.db.lock(), &s.workspace_id)?;
-    agent::close_view(st, &id);
     if ws.deleted_at.is_some() {
+        agent::close_view(st, &id);
         return Ok(());
     }
+    let _session_lock = agent::lock_session_lifecycle(st, &s)?;
     let discard = s.title.is_none();
-    if let (Some(t), Some(hc)) = (&s.hc_terminal, &st.hc) {
-        if s.status != "done" && s.status != "error" {
-            let _ = agent::command(st, &id, json!({"cmd": "shutdown"})).await;
-            tokio::time::sleep(std::time::Duration::from_millis(300)).await;
-            let _ = hc.kill(t).await;
-        }
-        if discard {
-            let _ = hc.rm(t).await;
-        }
-    }
+    let terminal = stop_session_runtime(st, &s).await?;
+    agent::close_view(st, &id);
     if discard {
+        if let (Some(address), Some(hc)) = (terminal.as_ref().or(s.hc_terminal.as_ref()), &st.hc) {
+            let _ = hc.rm(address).await;
+        }
         let _ = std::fs::remove_dir_all(st.session_dir(&id));
         st.db.lock().execute("DELETE FROM sessions WHERE id = ?1", [&id])?;
         st.emit("workspace:changed", json!({"project_id": ws.project_id, "workspace_id": ws.id}));
@@ -461,13 +566,45 @@ pub async fn close_session(st: &AppState, id: &str) -> AppResult<()> {
 
 #[tauri::command]
 pub async fn session_kill(st: St<'_>, id: String) -> AppResult<()> {
+    let _lifecycle = crate::workspace_terminal::LIFECYCLE.lock().await;
     let s = store::session_get(&st.db.lock(), &id)?;
-    if agent::command(&st, &id, json!({"cmd": "shutdown"})).await.is_err() {
-        if let (Some(t), Some(hc)) = (&s.hc_terminal, &st.hc) {
-            hc.kill(t).await?;
+    let _session_lock = agent::lock_session_lifecycle(&st, &s)?;
+    stop_session_runtime(&st, &s).await?;
+    Ok(())
+}
+
+async fn stop_session_runtime(st: &AppState, session: &Session) -> AppResult<Option<String>> {
+    if st.hc.is_none() && session.hc_terminal.is_none() {
+        return Ok(None);
+    }
+    let terms = agent::session_terminals(st, session).await?;
+    let Some(owner) = live_session_terminal(&terms)? else { return Ok(None) };
+    let hc = st.hc()?;
+    let address = &owner.address;
+    let graceful = agent::command(st, &session.id, json!({"cmd": "shutdown"})).await.is_ok();
+    for forced in [false, true] {
+        if forced || graceful {
+            for _ in 0..20 {
+                if !hc.get(address).await.is_ok_and(|term| term.state == "live") {
+                    break;
+                }
+                tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+            }
+        }
+        if live_session_terminal(&agent::session_terminals(st, session).await?)?.is_none() {
+            store::session_set_status(&st.db.lock(), &session.id, "done")?;
+            st.emit("status:changed", json!({"session_id": session.id, "workspace_id": session.workspace_id, "state": "done"}));
+            return Ok(Some(address.clone()));
+        }
+        if !forced {
+            if let Err(error) = hc.kill(address).await {
+                if live_session_terminal(&agent::session_terminals(st, session).await?)?.is_some() {
+                    return Err(error);
+                }
+            }
         }
     }
-    Ok(())
+    Err(AppError::new("agent_stopping", "Could not confirm that the agent stopped. Try again shortly."))
 }
 
 #[tauri::command]
@@ -479,4 +616,41 @@ pub fn session_set_pinned(st: St<'_>, id: String, pinned: bool) -> AppResult<()>
 pub fn session_get(st: St<'_>, id: String) -> AppResult<Session> {
     let session = store::session_get(&st.db.lock(), &id)?;
     Ok(with_completion(&st, session))
+}
+
+#[cfg(test)]
+mod tool_content_tests {
+    use super::read_tool_content;
+
+    #[tokio::test]
+    async fn tool_content_reads_bounded_chunks_from_its_own_session() {
+        let root = tempfile::tempdir().unwrap();
+        let first = root.path().join("first");
+        let second = root.path().join("second");
+        let id = "00112233445566778899aabbccddeeff";
+        let file = first.join("tool-results").join(id);
+        let data = vec![b'a'; 128 * 1024 + 3];
+        let bytes = data.len() as u64;
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        std::fs::create_dir_all(second.join("tool-results")).unwrap();
+        std::fs::write(&file, data).unwrap();
+
+        assert_eq!(read_tool_content(&first, id, bytes, 0).await.unwrap().len(), 128 * 1024);
+        assert_eq!(read_tool_content(&first, id, bytes, 128 * 1024).await.unwrap(), b"aaa");
+        assert!(read_tool_content(&first, id, bytes, 1).await.is_err());
+        assert!(read_tool_content(&first, id, bytes + 1, 0).await.is_err());
+        assert!(read_tool_content(&first, "../events.ndjson", bytes, 0).await.is_err());
+        assert!(read_tool_content(&second, id, bytes, 0).await.is_err());
+
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink(&file, second.join("tool-results").join(id)).unwrap();
+            assert!(read_tool_content(&second, id, bytes, 0).await.is_err());
+            let linked = root.path().join("linked-session");
+            std::os::unix::fs::symlink(&first, &linked).unwrap();
+            assert!(read_tool_content(&linked, id, bytes, 0).await.is_err());
+        }
+        std::fs::remove_file(&file).unwrap();
+        assert!(read_tool_content(&first, id, bytes, 128 * 1024).await.is_err());
+    }
 }
