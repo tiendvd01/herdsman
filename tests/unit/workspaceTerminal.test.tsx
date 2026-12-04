@@ -128,7 +128,7 @@ describe('workspace launcher', () => {
     expect((await screen.findByRole('tab', { name: /New session/ })).getAttribute('aria-selected')).toBe('true');
   });
 
-  it('keeps an opened session view mounted when switching agent tabs', async () => {
+  it('keeps opened session views laid out when switching agent tabs', async () => {
     const trigger = renderWorkspace();
     const original = screen.getByTestId('session-view-s1');
     fireEvent.click(trigger, { detail: 0 });
@@ -136,10 +136,12 @@ describe('workspace launcher', () => {
     const secondTab = await screen.findByRole('tab', { name: /New session/ });
     const second = screen.getByTestId('session-view-s2');
 
-    expect(original.closest('[role="tabpanel"][hidden]') !== null).toBe(true);
+    expect(original.closest('[role="tabpanel"][hidden]')).toBeNull();
+    expect(original.closest('[role="tabpanel"][aria-hidden="true"][inert].invisible')).toBeTruthy();
     fireEvent.click(screen.getByRole('tab', { name: /Existing agent/ }));
     expect(screen.getByTestId('session-view-s1')).toBe(original);
-    expect(second.closest('[role="tabpanel"][hidden]') !== null).toBe(true);
+    expect(second.closest('[role="tabpanel"][hidden]')).toBeNull();
+    expect(second.closest('[role="tabpanel"][aria-hidden="true"][inert].invisible')).toBeTruthy();
     fireEvent.click(secondTab);
     expect(screen.getByTestId('session-view-s2')).toBe(second);
   });
@@ -154,6 +156,8 @@ describe('workspace launcher', () => {
     expect(await screen.findByText('Agent terminal output')).toBeTruthy();
     expect(api.terminalRead).toHaveBeenCalledWith('agent-t1', 1500);
     expect(screen.queryByRole('tabpanel', { name: 'Chat' })).toBeNull();
+    expect(sessionView.closest('[role="tabpanel"][hidden]')).toBeNull();
+    expect(sessionView.closest('[role="tabpanel"][aria-hidden="true"][inert].invisible')).toBeTruthy();
 
     fireEvent.mouseDown(chat, { button: 0 });
     expect(screen.getByRole('tabpanel', { name: 'Chat' }).contains(sessionView)).toBe(true);

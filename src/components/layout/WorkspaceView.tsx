@@ -640,49 +640,51 @@ function WorkspacePane({ project, ws, visible }: { project: Project; ws?: Worksp
       </header>
 
       {ws?.dir_kind === 'worktree' && <WorktreePostscriptStatus workspaceId={ws.id} />}
-      {ws && tabs.map((session) => (
-        <SessionTabPanel key={session.id} session={session} ws={ws}
-          id={domId(sessionKey(session.id), 'panel')} tabId={domId(sessionKey(session.id), 'tab')}
-          visible={session.id === visibleSession?.id} />
-      ))}
-      {ws && terminals.map((terminal) => {
-        const key = terminalKey(terminal.address);
-        return (
-          <TerminalTabPanel key={key} terminal={terminal} workspaceId={ws.id}
-            id={domId(key, 'panel')} tabId={domId(key, 'tab')}
-            visible={visible && selectedTerminal?.address === terminal.address} />
-        );
-      })}
-      {selectedFile ? (
-        <div role="tabpanel" id={domId(fileKey(selectedFile.id), 'panel')} aria-labelledby={domId(fileKey(selectedFile.id), 'tab')}
-          className={cn('flex', contentTabFrame)}>
-          <FileEditor key={selectedFile.id} file={selectedFile} workspaceId={workspaceId ?? undefined} />
-        </div>
-      ) : null}
-      {selectedDiff ? (
-        <div role="tabpanel" id={domId(diffKey(selectedDiff.id), 'panel')} aria-labelledby={domId(diffKey(selectedDiff.id), 'tab')}
-          className={cn('flex', contentTabFrame)}>
-          <FileChanges key={selectedDiff.id} tab={selectedDiff} />
-        </div>
-      ) : null}
-      {order.filter((key) => !key.startsWith('session:')
-        && !key.startsWith('terminal:')
-        && key !== (selectedFile && fileKey(selectedFile.id))
-        && key !== (selectedDiff && diffKey(selectedDiff.id))).map((key) => (
-        <div key={key} role="tabpanel" id={domId(key, 'panel')} aria-labelledby={domId(key, 'tab')} hidden />
-      ))}
-      {showEmptySessionLauncher && (
-        <Empty className="flex-1 justify-center border-0 p-8">
-          <EmptyHeader className="max-w-[420px]">
-            <h2 className="text-xl font-semibold tracking-tight">Start with a session</h2>
-            <EmptyDescription>
-              Choose Claude or Codex to ask questions and work on your project.
-            </EmptyDescription>
-          </EmptyHeader>
-          {sessionLauncher}
-        </Empty>
-      )}
-      {empty && !canCreateSession && <CreateWorkspaceEmptyState projects={[project]} />}
+      <div className="relative flex min-h-0 flex-1 flex-col">
+        {ws && tabs.map((session) => (
+          <SessionTabPanel key={session.id} session={session} ws={ws}
+            id={domId(sessionKey(session.id), 'panel')} tabId={domId(sessionKey(session.id), 'tab')}
+            visible={session.id === visibleSession?.id} />
+        ))}
+        {ws && terminals.map((terminal) => {
+          const key = terminalKey(terminal.address);
+          return (
+            <TerminalTabPanel key={key} terminal={terminal} workspaceId={ws.id}
+              id={domId(key, 'panel')} tabId={domId(key, 'tab')}
+              visible={visible && selectedTerminal?.address === terminal.address} />
+          );
+        })}
+        {selectedFile ? (
+          <div role="tabpanel" id={domId(fileKey(selectedFile.id), 'panel')} aria-labelledby={domId(fileKey(selectedFile.id), 'tab')}
+            className={cn('flex', contentTabFrame)}>
+            <FileEditor key={selectedFile.id} file={selectedFile} workspaceId={workspaceId ?? undefined} />
+          </div>
+        ) : null}
+        {selectedDiff ? (
+          <div role="tabpanel" id={domId(diffKey(selectedDiff.id), 'panel')} aria-labelledby={domId(diffKey(selectedDiff.id), 'tab')}
+            className={cn('flex', contentTabFrame)}>
+            <FileChanges key={selectedDiff.id} tab={selectedDiff} />
+          </div>
+        ) : null}
+        {order.filter((key) => !key.startsWith('session:')
+          && !key.startsWith('terminal:')
+          && key !== (selectedFile && fileKey(selectedFile.id))
+          && key !== (selectedDiff && diffKey(selectedDiff.id))).map((key) => (
+          <div key={key} role="tabpanel" id={domId(key, 'panel')} aria-labelledby={domId(key, 'tab')} hidden />
+        ))}
+        {showEmptySessionLauncher && (
+          <Empty className="flex-1 justify-center border-0 p-8">
+            <EmptyHeader className="max-w-[420px]">
+              <h2 className="text-xl font-semibold tracking-tight">Start with a session</h2>
+              <EmptyDescription>
+                Choose Claude or Codex to ask questions and work on your project.
+              </EmptyDescription>
+            </EmptyHeader>
+            {sessionLauncher}
+          </Empty>
+        )}
+        {empty && !canCreateSession && <CreateWorkspaceEmptyState projects={[project]} />}
+      </div>
     </div>
   );
 }
@@ -723,7 +725,8 @@ function SessionTabPanel({ session, ws, id, tabId, visible }: {
 
   return (
     <div role="tabpanel" id={id} aria-labelledby={tabId}
-      hidden={!visible} className={visible ? 'flex min-h-0 min-w-0 flex-1 flex-col' : undefined}>
+      aria-hidden={!visible || undefined} {...(!visible && { inert: '' })}
+      className={cn('absolute inset-0 flex min-h-0 min-w-0 flex-col', !visible && 'invisible')}>
       {opened && (
         <Tabs value={mode} onValueChange={setMode} className="flex min-h-0 flex-1 flex-col">
           <div className="flex shrink-0 border-b border-border px-4">
@@ -732,12 +735,16 @@ function SessionTabPanel({ session, ws, id, tabId, visible }: {
               <TabsTrigger value="log" className="pt-0.5">Log</TabsTrigger>
             </TabsList>
           </div>
-          <TabsContent forceMount value="chat" hidden={mode !== 'chat'} className={cn(mode === 'chat' && 'flex', contentTabFrame)}>
-            <SessionView session={session} ws={ws} visible={visible && mode === 'chat'} />
-          </TabsContent>
-          <TabsContent value="log" className="flex min-h-0 min-w-0 flex-1 flex-col data-[state=inactive]:hidden">
-            {visible && mode === 'log' && <SessionLog sessionId={session.id} terminal={session.hc_terminal} />}
-          </TabsContent>
+          <div className="relative flex min-h-0 flex-1 flex-col">
+            {/* Keep the virtualized chat laid out so hiding a panel preserves its scroll position. */}
+            <TabsContent forceMount value="chat" aria-hidden={mode !== 'chat' || undefined}
+              {...(mode !== 'chat' && { inert: '' })} className={cn('flex', contentTabFrame, mode !== 'chat' && 'invisible')}>
+              <SessionView session={session} ws={ws} visible={visible && mode === 'chat'} />
+            </TabsContent>
+            <TabsContent value="log" className="absolute inset-0 flex min-h-0 min-w-0 flex-col data-[state=inactive]:hidden">
+              {visible && mode === 'log' && <SessionLog sessionId={session.id} terminal={session.hc_terminal} />}
+            </TabsContent>
+          </div>
         </Tabs>
       )}
     </div>
