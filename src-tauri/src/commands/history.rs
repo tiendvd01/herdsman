@@ -38,6 +38,40 @@ pub async fn history_claude(st: St<'_>, query: String, workspace_id: Option<Stri
     search_claude(st, query, None, workspace_id, true, true).await
 }
 
+#[tauri::command]
+pub async fn history_claude_running() -> Vec<String> {
+    let mut command = tokio::process::Command::new("claude");
+    command
+        .args(["agents", "--json"])
+        .stdin(std::process::Stdio::null())
+        .kill_on_drop(true);
+    let Ok(Ok(output)) = tokio::time::timeout(std::time::Duration::from_secs(3), command.output()).await else {
+        return Vec::new();
+    };
+    if !output.status.success() {
+        return Vec::new();
+    }
+    claude_running_ids(&output.stdout)
+}
+
+fn claude_running_ids(stdout: &[u8]) -> Vec<String> {
+    let Ok(sessions) = serde_json::from_slice::<Vec<Value>>(stdout) else {
+        return Vec::new();
+    };
+    let mut ids: Vec<_> = sessions
+        .iter()
+        .filter(|session| match session["status"].as_str() {
+            Some("busy") => true,
+            Some("waiting") => false,
+            _ => session["state"].as_str() == Some("working"),
+        })
+        .filter_map(|session| session["sessionId"].as_str().map(str::to_owned))
+        .collect();
+    ids.sort_unstable();
+    ids.dedup();
+    ids
+}
+
 async fn search_claude(
     st: St<'_>, query: String, project_id: Option<String>, workspace_id: Option<String>,
     include_archived: bool, history: bool,
@@ -463,6 +497,18 @@ pub fn search(
 
 #[cfg(test)]
 mod retained_session_tests {
+    #[test]
+    fn finds_working_claude_sessions_by_transcript_id() {
+        let sessions = br#"[
+            {"sessionId":"interactive","status":"busy"},
+            {"sessionId":"background","state":"working"},
+            {"sessionId":"waiting","state":"working","status":"waiting"},
+            {"sessionId":"idle","status":"idle"},
+            {"id":"job-only","state":"working"}
+        ]"#;
+        assert_eq!(super::claude_running_ids(sessions), ["background", "interactive"]);
+    }
+
     use super::*;
 
     #[test]

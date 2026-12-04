@@ -43,7 +43,7 @@ export function NavigationRail({ unread }: { unread: number }) {
         {items.map(({ id, name, Icon }) => (
           <Tooltip key={id} content={id === 'pull-requests' && unread > 0 ? 'Pull Requests, unread notifications' : name} side="right">
             <Button ref={id === 'projects' ? projectsButton : undefined}
-              variant={screen === id ? 'secondary' : 'muted'} size="sm" className="min-w-0 justify-start px-1.5"
+              variant={screen === id ? 'secondary' : 'muted'} size="sm" className="min-w-0 justify-start px-2"
               aria-label={id === 'pull-requests' ? label : name} aria-current={screen === id ? 'page' : undefined}
               aria-keyshortcuts={id === 'settings' ? shortcutLabel(settingsKey, true) : undefined}
               onClick={() => setScreen(id)}>

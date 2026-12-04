@@ -7,7 +7,13 @@ import { TooltipProvider } from '@/components/ui/tooltip';
 import { useUiStore } from '@/stores/useUiStore';
 
 const native = vi.hoisted(() => ({ invoke: vi.fn() }));
-vi.mock('@tauri-apps/api/core', () => ({ isTauri: () => true, invoke: native.invoke }));
+vi.mock('@tauri-apps/api/core', () => ({
+  isTauri: () => true,
+  invoke: native.invoke,
+  Channel: class {
+    constructor(public onmessage: (body: string) => void) {}
+  },
+}));
 vi.mock('@tauri-apps/api/event', () => ({ listen: async () => () => {} }));
 vi.mock('@tauri-apps/api/window', () => ({ getCurrentWindow: () => ({ onCloseRequested: async () => () => {} }) }));
 vi.mock('@/components/layout/Sidebar', () => ({ Sidebar: () => <nav aria-label="Project sidebar" /> }));
@@ -465,6 +471,27 @@ function renderDetailsShell() {
   render(<QueryClientProvider client={new QueryClient()}><TooltipProvider><AppShell /></TooltipProvider></QueryClientProvider>);
   fireEvent.click(screen.getByRole('button', { name: 'Pull Requests' }));
 }
+
+it('shows the description before CI and review details finish loading', async () => {
+  let finishDetails!: (detail: typeof emptyDetail) => void;
+  const pendingDetails = new Promise<typeof emptyDetail>((resolve) => { finishDetails = resolve; });
+  native.invoke.mockImplementation(async (command, params) => {
+    if (command === 'pull_requests_refresh') return detailFixture();
+    if (command !== 'pull_request_detail') return;
+    params.description.onmessage('Early PR description');
+    return pendingDetails;
+  });
+
+  renderDetailsShell();
+  fireEvent.click(await screen.findByRole('button', { name: /^Change in A/ }));
+  const description = screen.getByRole('region', { name: 'Description' });
+  expect(await within(description).findByText('Early PR description')).toBeTruthy();
+  expect(within(description).queryByRole('status')).toBeNull();
+  expect(screen.getAllByText('Loading details…').length).toBeGreaterThan(0);
+
+  await act(async () => finishDetails({ ...emptyDetail, body: 'Latest PR description' }));
+  expect(await within(description).findByText('Latest PR description')).toBeTruthy();
+});
 
 it.each(['loading', 'failed'])('returns to the list when PR detail status is %s', async (state) => {
   native.invoke.mockImplementation(async (command) => {

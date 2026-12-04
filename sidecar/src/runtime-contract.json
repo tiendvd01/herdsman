@@ -40,7 +40,7 @@
     "set_model": { "model": "string" },
     "list_models": { "reasoning_effort?": "string|null" },
     "list_commands": {},
-    "check_reasoning": { "model": "string|null", "effort": "string|null" },
+    "check_reasoning": { "model?": "string|null", "effort": "string|null" },
     "side_question": { "question": "string" },
     "fork_session": {},
     "read_subagent_output": { "target": "string" },

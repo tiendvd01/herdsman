@@ -775,14 +775,16 @@ async function onCommand(cmd) {
         ...(contextWindow > 0 ? { context_window: contextWindow } : {}),
       };
     }
-    case 'check_reasoning':
+    case 'check_reasoning': {
+      const model = cmd.model === undefined && args.engine !== 'codex' ? currentModel : cmd.model;
       if (!engine.checkReasoning) throw Object.assign(new Error('This engine does not support reasoning levels.'), { code: 'unsupported' });
       if (status === 'working' || status === 'blocked') throw Object.assign(new Error('Wait for the current turn to finish.'), { code: 'reasoning_unavailable' });
-      if (currentModel !== cmd.model) throw Object.assign(new Error('The model changed. Try again.'), { code: 'reasoning_changed' });
-      await engine.checkReasoning(cmd.effort, currentModel);
-      if (currentModel !== cmd.model) throw Object.assign(new Error('The model changed. Try again.'), { code: 'reasoning_changed' });
+      if (model !== undefined && currentModel !== model) throw Object.assign(new Error('The model changed. Try again.'), { code: 'reasoning_changed' });
+      await engine.checkReasoning(cmd.effort, model);
+      if (model !== undefined && currentModel !== model) throw Object.assign(new Error('The model changed. Try again.'), { code: 'reasoning_changed' });
       if (status === 'working' || status === 'blocked') throw Object.assign(new Error('Wait for the current turn to finish.'), { code: 'reasoning_unavailable' });
       return;
+    }
     case 'side_question': {
       if (!engine.askSideQuestion) throw Object.assign(new Error('Side questions are only available for Claude.'), { code: 'unsupported' });
       const question = typeof cmd.question === 'string' ? cmd.question.trim() : '';

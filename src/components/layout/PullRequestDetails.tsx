@@ -72,7 +72,7 @@ export const PullRequestDetails = forwardRef<HTMLHeadingElement, {
   summaryUpdatedAt: number;
   onOpen: () => void;
 }>(function PullRequestDetails({ pull, number, notificationTitle, repository, account, summaryUpdatedAt, onOpen }, ref) {
-  const activity = usePullRequestActivity(repository, number, account);
+  const { activity, body } = usePullRequestActivity(repository, number, account);
   const current = activity.data?.data;
   const summary = pull ?? current?.summary;
   const previousCommit = Boolean(current && pull?.headRefOid && current.headSha !== pull.headRefOid && summaryUpdatedAt > activity.dataUpdatedAt);
@@ -124,7 +124,7 @@ export const PullRequestDetails = forwardRef<HTMLHeadingElement, {
       </section>}
       <PullRequestActivityFeedback query={activity} />
       <PullRequestReview query={activity} />
-      <PullRequestDescription query={activity} />
+      <PullRequestDescription query={activity} body={body} />
     </article>
   );
 });

@@ -1,10 +1,1 @@
-- [x] Lúc ấn preview file .md, xong mở tab khác back lại thì lại hiện source md chứ không hiện state đang preview
-- [x] Thêm nút collapse cho box câu hỏi
-- [x] Chain of thought cứ thêm item mới thì nó lại hiện mở ra, xong nó lại đóng lại
-- [x] Opus 5.5 effort low mà max context có 400k, mà mở ra sesison mới chọn opus 5.5 low thì lại ra max là 1M context, kiểm tra khi thay đổi effort và model có tính lại phần context tối đa không
-- [x] Cảnh báo hiện cache ở mức 89% từ lúc bắt đầu session, không hiện cảnh báo mức used mới
-- [x] Session mới mở từ /clear không hiện mức max context và mức sử dụng context
-- [x] Nút toggle collapse ở Projects sidebar không nổi lên trên, khiến tình trạng chỉ muốn toggle collapse cho gọn, nhưng lại focus vào project đấy
-- [x] Trong long running chat thì mỗi lần loop cũng nên cập nhật lại ctx đi, để xem được sớm nhất context bị phình to quá chưa
-- [x] source file markdown không có highlight
-- [x] Tắt kiểm tra chính tả khi gõ ở trong app, kể cả terminal trong app
+- [x] Không lưu draft message đang nhắn dở khi chuyển tab

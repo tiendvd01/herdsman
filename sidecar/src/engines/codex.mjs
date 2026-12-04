@@ -574,6 +574,10 @@ export function createCodexEngine(ctx) {
   }
 
   async function checkReasoning(effort, selectedModel) {
+    if (selectedModel === undefined) {
+      await initialized;
+      selectedModel = model;
+    }
     const options = (await listModels(true)).find((option) => option.value === selectedModel)?.reasoning_efforts;
     if (!options) throw new Error('Could not verify the reasoning level. Retry or select Default.');
     if (!options.some((option) => option.value === effort)) {

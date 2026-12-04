@@ -1,5 +1,5 @@
-import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { invoke } from '@tauri-apps/api/core';
+import { skipToken, useQuery, useQueryClient } from '@tanstack/react-query';
+import { Channel, invoke } from '@tauri-apps/api/core';
 import { Check, ChevronRight, CircleAlert, CircleHelp, Clock, FileText, MessageSquareText, Minus, X, type LucideIcon } from 'lucide-react';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
@@ -46,11 +46,22 @@ export function usePullRequestActivity(repository: string, number: number, accou
   const githubAccount = useUiStore((state) => state.githubAccount);
   const client = useQueryClient();
   const key = [pullRequestDetailKey, githubAccount, account, repository, number] as const;
-  return useQuery({
+  const descriptionKey = [...key, 'description'] as const;
+  const { data: earlyDescription } = useQuery<string | null>({ queryKey: descriptionKey, queryFn: skipToken });
+  const activity = useQuery({
     queryKey: key,
     queryFn: async ({ signal }): Promise<Part<Activity>> => {
+      let receivingDescription = true;
+      const clearDescription = () => {
+        receivingDescription = false;
+        client.setQueryData(descriptionKey, null);
+      };
+      signal.addEventListener('abort', clearDescription, { once: true });
       try {
-        const fresh = await invoke<Activity>('pull_request_detail', { repository, number, githubAccount, expectedAccount: account });
+        const description = new Channel<string>((body) => {
+          if (receivingDescription) client.setQueryData(descriptionKey, body);
+        });
+        const fresh = await invoke<Activity>('pull_request_detail', { repository, number, githubAccount, expectedAccount: account, description });
         signal.throwIfAborted();
         if (!fresh) throw { code: 'unavailable', message: 'Details are unavailable.' };
         const old = client.getQueryData<Part<Activity>>(key)?.data;
@@ -70,6 +81,9 @@ export function usePullRequestActivity(repository: string, number: number, accou
         signal.throwIfAborted();
         if (errCode(error) === 'offline') throw error;
         return { error: { code: errCode(error) ?? 'unavailable', message: errMsg(error) } };
+      } finally {
+        signal.removeEventListener('abort', clearDescription);
+        if (!signal.aborted) clearDescription();
       }
     },
     staleTime: refreshInterval,
@@ -78,9 +92,11 @@ export function usePullRequestActivity(repository: string, number: number, accou
     gcTime: 5 * 60_000,
     retry: false,
   });
+  const body = activity.data?.data?.body ?? (activity.isPending ? earlyDescription ?? undefined : undefined);
+  return { activity, body };
 }
 
-export type ActivityQuery = ReturnType<typeof usePullRequestActivity>;
+export type ActivityQuery = ReturnType<typeof usePullRequestActivity>['activity'];
 
 function safeUrl(value?: string) {
   if (!value) return;
@@ -165,10 +181,10 @@ function PartMessage({ error }: { error: ApiError }) {
   return <Alert variant={error.code === 'offline' ? 'default' : 'destructive'}><AlertDescription>{message}</AlertDescription></Alert>;
 }
 
-function SectionMessage({ query, children }: { query: ActivityQuery; children: ReactNode }) {
+function SectionMessage({ query, loading = query.isPending, children }: { query: ActivityQuery; loading?: boolean; children: ReactNode }) {
   return (
     <>
-      {query.isPending && <p role="status" className="text-sm text-muted-foreground">Loading details…</p>}
+      {loading && <p role="status" className="text-sm text-muted-foreground">Loading details…</p>}
       {query.data?.error && <PartMessage error={query.data.error} />}
       {children}
     </>
@@ -329,14 +345,13 @@ export function PullRequestReview({ query }: { query: ActivityQuery }) {
   );
 }
 
-export function PullRequestDescription({ query }: { query: ActivityQuery }) {
-  const activity = query.data?.data;
+export function PullRequestDescription({ query, body }: { query: ActivityQuery; body?: string }) {
   return (
     <section aria-labelledby="pr-description-title" className="flex min-w-0 flex-col gap-2 rounded-lg border border-border bg-surface p-4">
       <h3 id="pr-description-title" className="flex items-center gap-2 text-sm font-semibold"><FileText aria-hidden="true" className="size-4 text-git-rename-fg" />Description</h3>
-      <SectionMessage query={query}>
-        {activity && (activity.body.trim()
-          ? <PrMarkdown body={activity.body} />
+      <SectionMessage query={query} loading={query.isPending && body === undefined}>
+        {body !== undefined && (body.trim()
+          ? <PrMarkdown body={body} />
           : <p className="text-sm text-muted-foreground">This pull request has no description.</p>)}
       </SectionMessage>
     </section>

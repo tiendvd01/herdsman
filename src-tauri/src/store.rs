@@ -387,8 +387,10 @@ pub fn session_set_reasoning_effort(
     effort: Option<&str>,
     model: Option<&str>,
     previous: Option<&str>,
+    remember: bool,
 ) -> AppResult<()> {
-    let updated = c.execute(
+    let tx = c.unchecked_transaction()?;
+    let updated = tx.execute(
         "UPDATE sessions SET reasoning_effort = ?2
          WHERE id = ?1 AND engine IN ('codex', 'claude') AND model IS ?3 AND reasoning_effort IS ?4
          AND status NOT IN ('working', 'blocked')",
@@ -397,7 +399,21 @@ pub fn session_set_reasoning_effort(
     if updated == 0 {
         return Err(AppError::new("reasoning_changed", "The session changed. Check the model and try again."));
     }
+    if remember {
+        let session = session_get(&tx, id)?;
+        let key = format!("{}_reasoning_effort_preference", session.engine);
+        if let Some(effort) = effort {
+            setting_set(&tx, &key, effort)?;
+        } else {
+            tx.execute("DELETE FROM settings WHERE key = ?1", [&key])?;
+        }
+    }
+    tx.commit()?;
     Ok(())
+}
+
+pub fn reasoning_effort_preference(c: &Connection, engine: &str) -> AppResult<Option<String>> {
+    setting_get(c, &format!("{engine}_reasoning_effort_preference"))
 }
 
 pub fn session_confirm_permission_mode(c: &Connection, id: &str, mode: &str) -> AppResult<()> {
@@ -577,7 +593,7 @@ mod tests {
     }
 
     #[test]
-    fn reasoning_survives_reopen_without_seeding_other_sessions() {
+    fn reasoning_preferences_survive_reopen_and_are_independent_by_engine() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("reasoning.sqlite");
         let c = open(&path).unwrap();
@@ -590,18 +606,28 @@ mod tests {
 
         let c = open(&path).unwrap();
         assert_eq!(session_get(&c, &one.id).unwrap().reasoning_effort, None);
-        session_set_reasoning_effort(&c, &one.id, Some("high"), None, None).unwrap();
-        session_set_reasoning_effort(&c, &two.id, Some("low"), None, None).unwrap();
-        assert!(session_set_reasoning_effort(&c, &one.id, None, None, None).is_err());
+        session_set_reasoning_effort(&c, &one.id, Some("high"), None, None, true).unwrap();
+        session_set_reasoning_effort(&c, &two.id, Some("low"), None, None, true).unwrap();
+        assert!(session_set_reasoning_effort(&c, &one.id, None, None, None, true).is_err());
         session_set_status(&c, &one.id, "blocked").unwrap();
-        assert!(session_set_reasoning_effort(&c, &one.id, None, None, Some("high")).is_err());
+        assert!(session_set_reasoning_effort(&c, &one.id, None, None, Some("high"), true).is_err());
         drop(c);
 
         let c = open(&path).unwrap();
         assert_eq!(session_get(&c, &one.id).unwrap().reasoning_effort.as_deref(), Some("high"));
         assert_eq!(session_get(&c, &two.id).unwrap().reasoning_effort.as_deref(), Some("low"));
-        let new_conversation = new_conversation_insert(&c, &workspace.id, "codex", None, None).unwrap();
-        assert_eq!(new_conversation.reasoning_effort, None);
+        let project = project_add(&c, "second", dir.path().to_str().unwrap()).unwrap();
+        let second_workspace = workspace_insert(&c, &new_id(), &project.id, None, "project", &project.path, None, None).unwrap();
+        let new_conversation = new_conversation_insert(&c, &second_workspace.id, "codex", None, None).unwrap();
+        let preference = reasoning_effort_preference(&c, &new_conversation.engine).unwrap();
+        assert_eq!(preference.as_deref(), Some("high"));
+        assert_eq!(reasoning_effort_preference(&c, "claude").unwrap().as_deref(), Some("low"));
+        session_set_reasoning_effort(&c, &new_conversation.id, preference.as_deref(), None, None, false).unwrap();
+        assert_eq!(session_get(&c, &new_conversation.id).unwrap().reasoning_effort.as_deref(), Some("high"));
+        session_set_reasoning_effort(&c, &new_conversation.id, None, None, Some("high"), false).unwrap();
+        assert_eq!(reasoning_effort_preference(&c, "codex").unwrap().as_deref(), Some("high"));
+        session_set_reasoning_effort(&c, &new_conversation.id, None, None, None, true).unwrap();
+        assert_eq!(reasoning_effort_preference(&c, "codex").unwrap(), None);
     }
 
     #[test]

@@ -96,7 +96,7 @@ it('preserves an effort during a catalog failure and clears it after confirmed i
   vi.mocked(api.sessionListModels).mockResolvedValue({ models, current: 'limited-model' });
   update({ model: 'limited-model', reasoning_effort: 'high' });
   fireEvent.click(screen.getByRole('menuitem', { name: 'Retry' }));
-  await waitFor(() => expect(api.sessionSetReasoningEffort).toHaveBeenCalledWith(session.id, null, 'limited-model', 'high'));
+  await waitFor(() => expect(api.sessionSetReasoningEffort).toHaveBeenCalledWith(session.id, null, 'limited-model', 'high', true));
 });
 
 it('clears the draft after durable enqueue and shows a later reasoning rejection in the queue', async () => {

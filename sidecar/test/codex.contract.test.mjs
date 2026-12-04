@@ -797,6 +797,8 @@ test('Codex applies the selected effort, resets to workspace defaults, and rejec
   assert.deepEqual(models.models.map((row) => row.context_window), [1000, 2000]);
   assert.deepEqual(models.models.map((row) => row.reasoning_efforts.map((option) => option.value)), [['medium', 'high'], []]);
   assert.equal((await command('check_reasoning', { effort: 'high', model: 'test-model' })).type, 'ack');
+  assert.equal((await command('check_reasoning', { effort: 'high' })).type, 'ack');
+  assert.equal((await command('check_reasoning', { effort: 'unsupported' })).type, 'error');
 
   async function submit(effort, text, images = []) {
     const id = `00000000-0000-4000-8000-${String(req).padStart(12, '0')}`;

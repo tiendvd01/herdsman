@@ -25,8 +25,10 @@ export function ReasoningSwitcher({ session, disabled }: { session: Session; dis
 
   const { mutate, isPending } = useMutation({
     mutationKey: ['reasoning-effort', session.id],
-    mutationFn: ({ effort }: { effort: string | null; automatic?: boolean }) =>
-      api.sessionSetReasoningEffort(session.id, effort, model, current),
+    mutationFn: ({ effort, automatic }: { effort: string | null; automatic?: boolean }) =>
+      automatic
+        ? api.sessionSetReasoningEffort(session.id, effort, model, current, true)
+        : api.sessionSetReasoningEffort(session.id, effort, model, current),
     onSuccess: (_, { effort, automatic }) => {
       qc.setQueryData<Session[]>(qk.sessions(session.workspace_id), (sessions) =>
         sessions?.map((entry) => entry.id === session.id ? { ...entry, reasoning_effort: effort } : entry));
@@ -75,9 +77,7 @@ export function ReasoningSwitcher({ session, disabled }: { session: Session; dis
           {choices.map(({ value, description }) => (
             <DropdownMenuRadioItem key={value ?? ''} value={value ?? ''}
               disabled={value !== null && list.isFetching}
-              onSelect={() => {
-                if (value !== current) mutate({ effort: value });
-              }}>
+              onSelect={() => mutate({ effort: value })}>
               <Check aria-hidden className={current === value ? 'shrink-0' : 'invisible shrink-0'} />
               <div className="flex min-w-0 flex-col">
                 <span>{effortLabel(value)}</span>

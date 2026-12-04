@@ -2,6 +2,7 @@ import { TruncatedText } from '@/components/ui/truncated-text';
 // Message box: send, paste/attach images, slash commands, interrupt a turn; permission mode.
 import { useEffect, useRef, useState } from 'react';
 import { ArrowUp, FileIcon, Gauge, ImageIcon, Maximize2, Minimize2, Paperclip, Square, X } from 'lucide-react';
+import { create } from 'zustand';
 import { skipToken, useIsMutating, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api, errCode, errMsg, type PromptQueueAction } from '@/lib/api';
 import { createWorkspaceSession } from '@/lib/actions';
@@ -145,7 +146,20 @@ interface Draft {
   images: DraftAttachment[];
 }
 
-const drafts = new Map<string, Draft>();
+const emptyDraft: Draft = { text: '', images: [] };
+const useDrafts = create<Map<string, Draft>>(() => new Map());
+
+function updateDraft(sessionId: string, update: (draft: Draft) => Draft) {
+  useDrafts.setState((drafts) => {
+    const current = drafts.get(sessionId) ?? emptyDraft;
+    const draft = update(current);
+    if (draft === current) return drafts;
+    const next = new Map(drafts);
+    if (draft.text || draft.images.length) next.set(sessionId, draft);
+    else next.delete(sessionId);
+    return next;
+  }, true);
+}
 const forkRequests = new Map<string, string>();
 const queuedDrafts = new Map<string, Draft & { id: string }>();
 
@@ -196,10 +210,12 @@ export function Composer({
     ? modelList?.context_window : undefined;
   const contextWindow = currentWindow ?? modelOption?.context_window;
   const qc = useQueryClient();
-  const [text, setText] = useState(() => drafts.get(session.id)?.text ?? '');
-  const [images, setImages] = useState<DraftAttachment[]>(() => drafts.get(session.id)?.images ?? []);
+  const draft = useDrafts((drafts) => drafts.get(session.id) ?? emptyDraft);
+  const { text, images } = draft;
+  const setText = (text: string) => updateDraft(session.id, (current) => ({ ...current, text }));
+  const setImages = (update: (images: DraftAttachment[]) => DraftAttachment[]) =>
+    updateDraft(session.id, (current) => ({ ...current, images: update(current.images) }));
   const [preview, setPreview] = useState<ImageSelection | null>(null);
-  const draftOwner = useRef(session.id);
   const [sending, setSending] = useState(false);
   const [readingAttachments, setReadingAttachments] = useState(0);
   const [stopping, setStopping] = useState(false);
@@ -230,30 +246,18 @@ export function Composer({
     : null;
   useEffect(() => {
     setExpanded(false);
-    if (draftOwner.current !== session.id) {
-      draftOwner.current = session.id;
-      const d = drafts.get(session.id);
-      setText(d?.text ?? '');
-      setImages(d?.images ?? []);
-      setPreview(null);
-    }
+    setPreview(null);
   }, [session.id]);
   useEffect(() => {
-    if (draftOwner.current !== session.id) return; // state still belongs to the previous session
-    if (text || images.length) drafts.set(session.id, { text, images });
-    else drafts.delete(session.id);
-  }, [session.id, text, images]);
-  useEffect(() => {
     const submitted = queuedDrafts.get(session.id);
-    if (sending || !submitted || draftOwner.current !== session.id) return;
+    if (sending || !submitted) return;
     if (!queue?.entries.some(({ id }) => id === submitted.id) && outcomes?.[submitted.id]?.status !== 'accepted') return;
     queuedDrafts.delete(session.id);
     if (text.trim() === submitted.text && images === submitted.images) {
-      setText('');
-      setImages([]);
+      updateDraft(session.id, (current) => current === draft ? emptyDraft : current);
       setExpanded(false);
     }
-  }, [images, outcomes, queue, sending, session.id, text]);
+  }, [draft, images, outcomes, queue, sending, session.id, text]);
   // Engine-reported commands: built-ins plus the project's/user's skills and custom commands.
   const commands = useQuery({
     queryKey: commandsKey(session.id),
@@ -322,10 +326,7 @@ export function Composer({
       if (onNeedResume) await onNeedResume();
       const answer = await api.sessionSideQuestion(session.id, question);
       qc.setQueryData<SideQuestion>(sideQuestionKey, (current) => ({ ...current, answer, pending: false }));
-      if (drafts.get(session.id)?.text === text && drafts.get(session.id)?.images === images) {
-        drafts.delete(session.id);
-        if (draftOwner.current === session.id) setText((value) => value === text ? '' : value);
-      }
+      updateDraft(session.id, (current) => current === draft ? emptyDraft : current);
     } catch (error) {
       qc.setQueryData<SideQuestion>(sideQuestionKey, (current) => ({ ...current, error: errMsg(error), pending: false }));
     }
@@ -373,7 +374,6 @@ export function Composer({
         }
       } else if (clearCommand && !compact) {
         const next = await createWorkspaceSession(qc, session.workspace_id, session.engine, clearCommand[1]);
-        drafts.delete(session.id);
         const ui = useUiStore.getState();
         if (ui.workspaceId === session.workspace_id && ui.sessionByWorkspace[session.workspace_id] === session.id) {
           ui.selectSession(session.workspace_id, next.id);
@@ -399,12 +399,9 @@ export function Composer({
         qc.invalidateQueries({ queryKey: qk.sessions(session.workspace_id) });
         qc.invalidateQueries({ queryKey: ['workspaces'] });
       }
-      const currentDraft = drafts.get(session.id);
-      if (!compact && draftOwner.current === session.id &&
-          (clearCommand || (currentDraft?.text === text && currentDraft.images === images))) {
-        setText('');
-        setImages([]);
-        setExpanded(false);
+      if (!compact && useDrafts.getState().get(session.id) === draft) {
+        updateDraft(session.id, () => emptyDraft);
+        if (ta.current?.id === `composer-${session.id}`) setExpanded(false);
       }
     } catch (e) {
       toast(errMsg(e), 'error');
@@ -455,11 +452,7 @@ export function Composer({
         }
         try {
           const attachment = await readAttachment(file);
-          if (draftOwner.current === session.id && ta.current) {
-            setImages((current) => [...current, attachment]);
-          } else if (attachment.url) {
-            URL.revokeObjectURL(attachment.url);
-          }
+          setImages((current) => [...current, attachment]);
         } catch {
           toast(`Could not read ${file.name || 'the attachment'}.`, 'error');
         }
@@ -574,7 +567,7 @@ export function Composer({
             onReset={() => setComposerHeight(COMPOSER.def)}
           />
         ) : null}
-        <UsageIndicators sessionId={session.id} contextWindow={contextWindow} estimateBeforeUsage={session.engine === 'claude'}
+        <UsageIndicators sessionId={session.id} contextWindow={contextWindow}
           onCompact={session.engine === 'claude' || session.engine === 'codex' ? () => void send(true) : undefined}
           compactDisabled={disabled || working || sending} />
         {images.length ? (

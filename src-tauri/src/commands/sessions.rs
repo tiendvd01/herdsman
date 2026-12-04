@@ -54,19 +54,28 @@ pub async fn session_create(
     if title.is_some_and(|title| title.contains(['\r', '\n'])) {
         return Err(AppError::new("bad_title", "Session title must fit on one line"));
     }
-    let (ws, s) = {
+    let (ws, s, preferred_effort) = {
         let db = st.db.lock();
         let ws = store::workspace_get(&db, &workspace_id)?;
         if ws.deleted_at.is_some() {
             return Err(AppError::new("workspace_deleted", "This workspace was deleted"));
         }
+        let preferred_effort = store::reasoning_effort_preference(&db, &engine)?;
         let s = store::new_conversation_insert(&db, &workspace_id, &engine, mode, title)?;
-        (ws, s)
+        (ws, s, preferred_effort)
     };
     if let Err(e) = agent::spawn_new_sidecar(&st, &s, &ws).await {
         let _ = st.db.lock().execute("DELETE FROM sessions WHERE id = ?1", [&s.id]);
         let _ = std::fs::remove_dir_all(crate::project_skills::plugin_path(&st.session_dir(&s.id)));
         return Err(e);
+    }
+    if let Some(effort) = preferred_effort {
+        let command = json!({"cmd": "check_reasoning", "effort": effort});
+        if agent::command(&st, &s.id, command).await.is_ok() {
+            let db = st.db.lock();
+            let session = store::session_get(&db, &s.id)?;
+            store::session_set_reasoning_effort(&db, &s.id, Some(&effort), session.model.as_deref(), None, false)?;
+        }
     }
     store::session_get(&st.db.lock(), &s.id)
 }
@@ -463,7 +472,7 @@ pub async fn session_set_model(st: St<'_>, id: String, model: String) -> AppResu
 
 #[tauri::command]
 pub async fn session_set_reasoning_effort(
-    st: St<'_>, id: String, effort: Option<String>, model: Option<String>, previous: Option<String>,
+    st: St<'_>, id: String, effort: Option<String>, model: Option<String>, previous: Option<String>, automatic: Option<bool>,
 ) -> AppResult<()> {
     let session = store::session_get(&st.db.lock(), &id)?;
     if !matches!(session.engine.as_str(), "codex" | "claude") || matches!(session.status.as_str(), "working" | "blocked") {
@@ -478,7 +487,7 @@ pub async fn session_set_reasoning_effort(
         }
         agent::command(&st, &id, json!({"cmd": "check_reasoning", "model": model, "effort": effort})).await?;
     }
-    store::session_set_reasoning_effort(&st.db.lock(), &id, effort.as_deref(), session.model.as_deref(), previous.as_deref())
+    store::session_set_reasoning_effort(&st.db.lock(), &id, effort.as_deref(), session.model.as_deref(), previous.as_deref(), !automatic.unwrap_or(false))
 }
 
 /// Resume: terminal đã kết thúc/mất → chạy lại sidecar, engine nạp lại transcript gốc; seq nối tiếp.

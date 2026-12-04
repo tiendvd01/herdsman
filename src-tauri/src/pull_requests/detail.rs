@@ -6,6 +6,7 @@ use crate::error::{AppError, AppResult};
 use serde::Serialize;
 use serde_json::{json, Value};
 use std::sync::Arc;
+use tauri::ipc::Channel;
 
 #[derive(Serialize)]
 #[serde(untagged)]
@@ -260,10 +261,17 @@ fn head_sha(pull: &Value) -> AppResult<&str> {
         .ok_or_else(unavailable)
 }
 
-async fn read_detail(gh: &GitHubCli, repo: &str, number: u64, account: &str) -> AppResult<Detail> {
+async fn read_detail(
+    gh: &GitHubCli,
+    repo: &str,
+    number: u64,
+    account: &str,
+    on_description: impl FnOnce(&str),
+) -> AppResult<Detail> {
     let endpoint = format!("repos/{repo}/pulls/{number}");
     let pull = api(gh, &[&endpoint]).await?;
     let head = head_sha(&pull)?;
+    on_description(pull["body"].as_str().unwrap_or_default());
     let review_endpoint = format!("{endpoint}/reviews?per_page=100");
     let (checks, workflows, reviews, threads) = tokio::join!(
         checks(gh, repo, number, account, head),
@@ -328,6 +336,7 @@ pub async fn pull_request_detail(
     number: u64,
     github_account: Option<String>,
     expected_account: String,
+    description: Channel<String>,
 ) -> AppResult<Detail> {
     let repo = repository_name(&repository)
         .filter(|_| number > 0 && number <= i32::MAX as u64)
@@ -340,7 +349,10 @@ pub async fn pull_request_detail(
             "GitHub CLI account changed. Refresh Pull Requests to continue.",
         ));
     }
-    read_detail(&gh, &repo, number, &expected_account).await
+    read_detail(&gh, &repo, number, &expected_account, |body| {
+        let _ = description.send(body.to_owned());
+    })
+    .await
 }
 
 #[cfg(test)]
@@ -422,7 +434,11 @@ esac
             path: executable,
             token: None,
         };
-        let detail = json!(read_detail(&gh, "me/repo", 4, "dev").await.unwrap());
+        let detail = json!(read_detail(&gh, "me/repo", 4, "dev", |body| {
+            assert_eq!(body, "# PR description");
+        })
+        .await
+        .unwrap());
         assert_eq!(detail["headSha"], HEAD);
         assert_eq!(detail["summary"]["title"], "Merged PR");
         assert_eq!(detail["summary"]["state"], "merged");

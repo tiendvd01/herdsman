@@ -72,6 +72,7 @@ export function HistoryPanel({ workspaceId, selectedSessionId, active }: {
 }) {
   const pathLabel = usePathLabel();
   const qc = useQueryClient();
+  const statuses = useUiStore((state) => state.statuses);
   const [input, setInput] = useState('');
   const [query, setQuery] = useState('');
   const [scope, setScope] = useState<'workspace' | 'all'>(() => workspaceId ? 'workspace' : 'all');
@@ -108,6 +109,19 @@ export function HistoryPanel({ workspaceId, selectedSessionId, active }: {
     enabled: active,
     retry: false,
   });
+  const claudeRunning = useQuery({
+    queryKey: ['history-claude-running'],
+    queryFn: api.historyClaudeRunning,
+    enabled: active,
+    refetchInterval: active ? 5_000 : false,
+    retry: false,
+  });
+  const runningClaudeIds = useMemo(() => new Set(claudeRunning.data), [claudeRunning.data]);
+  useEffect(() => {
+    if (active && runningClaudeIds.size) {
+      void qc.invalidateQueries({ queryKey: ['history-claude'] });
+    }
+  }, [active, qc, runningClaudeIds]);
   const managed = query ? search : stored;
   const scopedStoredPending = stored.isPending;
   const rows = useMemo(() => historyRows(stored.data ?? noStored, claude.data?.hits ?? noClaude,
@@ -182,12 +196,24 @@ export function HistoryPanel({ workspaceId, selectedSessionId, active }: {
                 : [claude?.project_name, claude?.workspace_name ?? pathLabel(claude?.cwd ?? codex?.cwd ?? '')].filter(Boolean).join(' › ') || 'Unknown folder');
               const snippet = stored?.snippet?.replace(/\[\[(.*?)\]\]/g, '$1') || claude?.snippet || (codex?.preview !== title ? codex?.preview : '');
               const current = !!stored && stored.session.id === selectedSessionId;
+              const session = stored?.session;
+              const claudeId = claude?.claude_session_id ?? (session?.engine === 'claude' ? session.engine_session_id : null);
+              const running = (session && statuses[session.id]?.state === 'working') ||
+                (claudeId && runningClaudeIds.has(claudeId));
               return (
                 <li key={id} className="min-w-0">
                   <Button type="button" variant={current ? 'secondary' : 'ghost'} aria-current={current || undefined}
                     aria-disabled={opening || (!!codex && !stored && scopedStoredPending)} onClick={(event) => void open(row, event.currentTarget)}
                     className="h-auto w-full min-w-0 flex-col items-start gap-0.5 whitespace-normal px-2 py-2 text-left">
-                    <TruncatedText className="block w-full truncate text-sm font-medium">{title}</TruncatedText>
+                    <span className="flex w-full items-center gap-2">
+                      <TruncatedText className="min-w-0 truncate text-sm font-medium">{title}</TruncatedText>
+                      {running && (
+                        <span className="inline-flex shrink-0 items-center gap-1 text-xs text-muted-foreground">
+                          <span aria-hidden="true" className="size-1.5 rounded-full bg-green-500" />
+                          Running
+                        </span>
+                      )}
+                    </span>
                     <span className="w-full text-xs text-muted-foreground">{source}{updatedAt > 0 ? ` · ${timeAgo(updatedAt)}` : ''}</span>
                     {context && <TruncatedText className="block w-full truncate text-xs text-muted-foreground">{context}</TruncatedText>}
                     {snippet && <TruncatedText className="line-clamp-2 w-full text-xs text-muted-foreground">{snippet}</TruncatedText>}

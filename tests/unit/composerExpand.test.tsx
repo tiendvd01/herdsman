@@ -86,6 +86,33 @@ it('shows context usage above the message field', () => {
   expect(context.compareDocumentPosition(box()) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
 });
 
+it('keeps each tab’s draft and clears it after a send succeeds in the background', async () => {
+  const client = new QueryClient();
+  const tab = (id: string) => (
+    <QueryClientProvider client={client}>
+      <TooltipProvider>
+        <Composer session={{ ...session, id }} status="idle" mode="ask" />
+      </TooltipProvider>
+    </QueryClientProvider>
+  );
+  const { rerender } = render(tab('draft-a'));
+  fireEvent.change(box(), { target: { value: 'Draft for A' } });
+  rerender(tab('draft-b'));
+  expect(box().value).toBe('');
+  fireEvent.change(box(), { target: { value: 'Draft for B' } });
+  rerender(tab('draft-a'));
+  expect(box().value).toBe('Draft for A');
+  let finishSend!: () => void;
+  vi.mocked(api.sessionPromptQueue).mockImplementationOnce(() => new Promise((resolve) => { finishSend = resolve; }));
+  fireEvent.keyDown(box(), { key: 'Enter' });
+  rerender(tab('draft-b'));
+  expect(box().value).toBe('Draft for B');
+  await act(async () => finishSend());
+  expect(box().value).toBe('Draft for B');
+  rerender(tab('draft-a'));
+  expect(box().value).toBe('');
+});
+
 it('shows a single usage limit banner above the composer and keeps duplicate warnings dismissed', () => {
   renderComposer();
   const message = 'Claude weekly limit almost reached. 92% used.';
@@ -362,7 +389,7 @@ describe('/clear', () => {
       fireEvent.keyDown(box(), { key: 'Enter' });
       await waitFor(() => expect(useUiStore.getState().sessionByWorkspace.w1).toBe(next.id));
       rerender(panel(next));
-      expect(screen.getByRole('status', { name: 'Context used 0%, 0 of approximately 400K tokens' })).toBeTruthy();
+      expect(screen.getByText('— / 400K')).toBeTruthy();
     } finally {
       modelList.mockImplementation(() => ({}) as ReturnType<typeof useModelList>);
     }

@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { beforeEach, expect, it, vi } from 'vitest';
 import { RightPanel } from '@/components/panels/RightPanel';
 import { TooltipProvider } from '@/components/ui/tooltip';
@@ -10,7 +10,7 @@ import { useUiStore } from '@/stores/useUiStore';
 vi.mock('@/lib/api', () => ({
   api: {
     projectList: vi.fn(async () => []), historyStored: vi.fn(), historyClaude: vi.fn(), claudeOpen: vi.fn(),
-    historyCodex: vi.fn(), historyCodexRead: vi.fn(),
+    historyCodex: vi.fn(), historyCodexRead: vi.fn(), historyClaudeRunning: vi.fn(),
   },
   errMsg: String,
 }));
@@ -44,6 +44,7 @@ beforeEach(() => {
   vi.resetAllMocks();
   vi.mocked(api.projectList).mockResolvedValue([]);
   vi.mocked(api.historyCodex).mockResolvedValue([]);
+  vi.mocked(api.historyClaudeRunning).mockResolvedValue([]);
   useUiStore.setState({ rightOpen: true, rightTab: 'history', projectId: 'p1', workspaceId: 'w1', statuses: {}, tempTabs: {}, sessionByWorkspace: {} });
 });
 
@@ -52,6 +53,21 @@ function renderPanel() {
   render(<QueryClientProvider client={client}><TooltipProvider><RightPanel /></TooltipProvider></QueryClientProvider>);
   return screen.getByRole('tabpanel', { name: 'History' });
 }
+
+it('marks busy local Claude sessions and live Herdsman sessions as running', async () => {
+  vi.mocked(api.historyStored).mockResolvedValue([saved]);
+  vi.mocked(api.historyClaude).mockResolvedValue({ hits: [duplicate, standalone], partial: false });
+  vi.mocked(api.historyClaudeRunning).mockResolvedValue(['c2']);
+  useUiStore.setState({ workspaceId: null });
+  const panel = renderPanel();
+  const external = await within(panel).findByRole('button', { name: /Standalone CLI session/ });
+  const managed = within(panel).getByRole('button', { name: /Saved session/ });
+  await within(external).findByText('Running');
+  expect(within(managed).queryByText('Running')).toBeNull();
+
+  act(() => useUiStore.setState({ statuses: { s1: { state: 'working' } } }));
+  await within(managed).findByText('Running');
+});
 
 it('combines duplicates, keeps readable sessions on a partial CLI error and preserves search when opening', async () => {
   vi.mocked(api.historyStored).mockResolvedValue([saved]);

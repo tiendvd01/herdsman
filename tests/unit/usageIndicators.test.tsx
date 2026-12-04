@@ -27,9 +27,9 @@ const showAccount = (children?: ReactNode) => {
 beforeEach(() => useSessionStore.setState({ sessions: {}, limits: {} }));
 
 describe('UsageIndicators', () => {
-  it('marks the pre-turn Claude window as estimated until usage arrives', () => {
-    show({ contextWindow: 1_000_000, estimateBeforeUsage: true });
-    expect(screen.getByText('0 / ~1M')).toBeTruthy();
+  it('shows the context window while waiting for token usage', () => {
+    show({ contextWindow: 1_000_000 });
+    expect(screen.getByText('— / 1M')).toBeTruthy();
     act(() => useSessionStore.getState().applyEvents('s1', [{
       ...snap(1, 25, null), context_tokens: { used: 100_000, max: 400_000 },
     }]));
@@ -41,7 +41,7 @@ describe('UsageIndicators', () => {
     expect(screen.getByRole('status', { name: /^Context used 0%/ })).toBeTruthy();
     expect(screen.getByText('0%')).toBeTruthy();
     expect(screen.queryByText(/5h/)).toBeNull();
-    expect(screen.getByText('0 / 200K')).toBeTruthy();
+    expect(screen.getByText('— / 200K')).toBeTruthy();
   });
 
   it('shows context percentage and updates the bar through the usage stages', async () => {
@@ -62,7 +62,7 @@ describe('UsageIndicators', () => {
     act(() => useSessionStore.getState().applyEvents('s1', [{
       ...snap(4, null, null), context_tokens: null,
     }]));
-    expect(screen.getByText('0 / —')).toBeTruthy();
+    expect(screen.getByText('— / —')).toBeTruthy();
   });
 
   it('keeps used tokens and updates the denominator when switching models', () => {
