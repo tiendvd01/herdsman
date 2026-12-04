@@ -12,6 +12,7 @@ export const shortcuts = [
   { id: 'add-project', label: 'Add Project', defaultKey: key('KeyO') },
   { id: 'new-workspace', label: 'New Workspace', defaultKey: key('KeyN') },
   { id: 'new-session', label: 'New Session', defaultKey: key('KeyT') },
+  { id: 'open-in-zed', label: 'Open in Zed', defaultKey: key('KeyG') },
   { id: 'theme', label: 'Toggle Theme', defaultKey: key('Shift+KeyL') },
   { id: 'sidebar', label: 'Toggle Sidebar', defaultKey: key('KeyB') },
   { id: 'side-panel', label: 'Toggle Side Panel', defaultKey: key('KeyR') },

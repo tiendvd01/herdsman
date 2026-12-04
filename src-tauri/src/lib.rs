@@ -353,6 +353,7 @@ pub fn run() {
             worktree_postscript::project_postscript_set,
             worktree_postscript::workspace_postscript_get,
             commands::workspaces::workspace_rename,
+            commands::workspaces::workspace_open_in_zed,
             commands::workspaces::workspace_dirty_check,
             commands::workspaces::workspace_archive,
             commands::workspaces::workspace_unarchive,

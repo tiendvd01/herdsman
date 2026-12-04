@@ -1,5 +1,6 @@
 // Long conversations use a virtual list; each row subscribes on its own so deltas only re-render the live part.
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { motion } from 'motion/react';
 import { useShallow } from 'zustand/react/shallow';
 import { ActivityTrace, activityStatusLabel, stepStatus, type Disclosure } from './ActivityTrace';
 import { conversationRows, type ActivityRow, type ItemPosition } from './conversationRows';
@@ -8,6 +9,7 @@ import { useVirtualizer } from '@tanstack/react-virtual';
 import { AlertCircle, ArrowUp, FileIcon, Info, Terminal, TriangleAlert } from 'lucide-react';
 import { useSessionStore, type Item, type SessionView } from '@/stores/useSessionStore';
 import { api, errMsg } from '@/lib/api';
+import { interfaceTransition, useReduceInterfaceMotion } from '@/lib/interfaceMotion';
 import { toast } from '@/components/ui/toast';
 import { Attachment, AttachmentContent, AttachmentDescription, AttachmentMedia, AttachmentTitle } from '@/components/ui/attachment';
 import { Bubble, BubbleContent } from '@/components/ui/bubble';
@@ -50,6 +52,17 @@ export function MessageList({ sessionId, working, agentName, transcript }: {
     setDisclosures((previous) => new Map(previous).set(key, open));
   }, []);
   const hasStream = useSessionStore((s) => !!(transcript ? transcript.streaming : s.sessions[sessionId]?.streaming));
+  const streamLen = useSessionStore((s) => (transcript ? transcript.streaming : s.sessions[sessionId]?.streaming)?.text.length ?? 0);
+  const hasStreamText = streamLen > 0;
+  const reducedMotion = useReduceInterfaceMotion();
+  const previousConversation = useRef({ sessionId, rows: conversation, hasStreamText });
+  const lastConversation = previousConversation.current;
+  const previousCount = lastConversation.rows.length;
+  const appended = lastConversation.sessionId === sessionId && count > previousCount
+    && conversation[previousCount - 1]?.key === lastConversation.rows[previousCount - 1]?.key;
+  useLayoutEffect(() => {
+    previousConversation.current = { sessionId, rows: conversation, hasStreamText };
+  }, [sessionId, conversation, hasStreamText]);
   const parentRef = useRef<HTMLDivElement>(null);
   const { stick, awayFromLatest, updateScroll, followLatest } = useMessageScroller(parentRef);
   const [selection, setSelection] = useState<ImageSelection | null>(null);
@@ -88,7 +101,6 @@ export function MessageList({ sessionId, working, agentName, transcript }: {
   });
 
   // Auto-scroll to the bottom while the user is at the bottom.
-  const streamLen = useSessionStore((s) => (transcript ? transcript.streaming : s.sessions[sessionId]?.streaming)?.text.length ?? 0);
   useEffect(() => {
     if (stick.current) v.scrollToIndex(total - 1, { align: 'end' });
   }, [total, streamLen, v]);
@@ -185,6 +197,9 @@ export function MessageList({ sessionId, working, agentName, transcript }: {
             const previous = conversation[row.index - 1];
             const previousKind = previous?.kind === 'message' ? items?.[previous.index]?.kind : previous?.kind;
             const startsReply = previousKind === undefined || previousKind === 'user';
+            const kind = entry?.kind === 'message' ? items?.[entry.index]?.kind : undefined;
+            const animateIn = !reducedMotion && stick.current && appended && row.index >= previousCount
+              && (kind === 'user' || (kind === 'assistant' && !lastConversation.hasStreamText));
             return (
               <div
                 key={row.key}
@@ -192,7 +207,12 @@ export function MessageList({ sessionId, working, agentName, transcript }: {
                 ref={v.measureElement}
                 style={{ position: 'absolute', top: 0, left: 0, width: '100%', transform: `translateY(${row.start}px)` }}
               >
-                <div className={COLUMN}>
+                <motion.div
+                  className={COLUMN}
+                  initial={animateIn ? { opacity: 0.65, y: 4 } : false}
+                  animate={{ opacity: 1, y: 0 }}
+                  transition={interfaceTransition(reducedMotion)}
+                >
                   {entry?.kind === 'activity' ? (
                     <ActivityGroup transcript={transcript} row={entry} sessionId={sessionId} startsReply={startsReply} working={working}
                       disclosures={disclosures} setOpen={setOpen}
@@ -204,11 +224,12 @@ export function MessageList({ sessionId, working, agentName, transcript }: {
                   ) : (
                     <Message>
                       <MessageContent>
-                        <StreamRow transcript={transcript} sessionId={sessionId} show={hasStream || working} working={working} agentName={agentName} openFile={openFile} />
+                        <StreamRow transcript={transcript} sessionId={sessionId} show={hasStream || working} working={working} agentName={agentName} openFile={openFile}
+                          animateReply={stick.current && !reducedMotion && lastConversation.sessionId === sessionId && !lastConversation.hasStreamText} />
                       </MessageContent>
                     </Message>
                   )}
-                </div>
+                </motion.div>
               </div>
             );
           })}
@@ -531,13 +552,14 @@ function WorkingDetails({ startedAt, workedMs, outputTokens }: { startedAt: numb
   return ` (${formatElapsed(seconds)}${tokens})`;
 }
 
-function StreamRow({ transcript, sessionId, show, working, agentName, openFile }: {
+function StreamRow({ transcript, sessionId, show, working, agentName, openFile, animateReply }: {
   sessionId: string;
   transcript?: ConversationTranscript;
   show: boolean;
   working: boolean;
   agentName: string;
   openFile: OpenFile;
+  animateReply: boolean;
 }) {
   const text = useSessionStore((s) => (transcript ? transcript.streaming : s.sessions[sessionId]?.streaming)?.text);
   const startedAt = useSessionStore((s) => transcript ? undefined : s.sessions[sessionId]?.turnStartedAt);
@@ -554,10 +576,14 @@ function StreamRow({ transcript, sessionId, show, working, agentName, openFile }
       {lastKind === undefined || lastKind === 'user' ? <div className="pt-2" /> : null}
       <div className="pt-2">
         {text && (
-          <>
+          <motion.div
+            initial={animateReply ? { opacity: 0.65 } : false}
+            animate={{ opacity: 1 }}
+            transition={interfaceTransition(!animateReply)}
+          >
             <Markdown sessionId={sessionId} text={text} streaming openFile={openFile} />
             <span className="hs-caret text-foreground" aria-label={`${agentName} is replying`} />
-          </>
+          </motion.div>
         )}
         {working && (
           <div className="flex items-center gap-2 font-sans text-sm tabular-nums text-muted-foreground">

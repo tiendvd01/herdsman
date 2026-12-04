@@ -237,6 +237,7 @@ export const api = {
     permissionMode?: PermissionMode;
   }) => invoke<{ workspace: Workspace; session: Session }>('workspace_create', args),
   workspaceRename: (id: string, name: string) => invoke<Workspace>('workspace_rename', { id, name }),
+  workspaceOpenInZed: (id: string) => invoke<void>('workspace_open_in_zed', { id }),
   workspaceDirtyCheck: (id: string) => invoke<{ dirty: boolean; files: string[] }>('workspace_dirty_check', { id }),
   workspaceArchive: (id: string, removeWorktreeDir: boolean, confirmDirty = false) =>
     invoke<Workspace>('workspace_archive', { id, removeWorktreeDir, confirmDirty }),

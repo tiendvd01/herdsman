@@ -9,6 +9,7 @@ vi.mock('@/lib/api', () => ({
     workspaceDelete: vi.fn(async () => undefined),
     workspaceArchive: vi.fn(async () => ({})),
     workspaceRename: vi.fn(async () => ({})),
+    workspaceOpenInZed: vi.fn(async () => undefined),
     workspaceDirtyCheck: vi.fn(async () => ({ dirty: false, files: [] })),
   },
   errMsg: (e: unknown) => String(e),
@@ -78,6 +79,14 @@ describe('WorkspaceMenu (sidebar)', () => {
     const confirm = await screen.findByRole('button', { name: 'Delete' });
     fireEvent.click(confirm);
     await waitFor(() => expect(api.workspaceDelete).toHaveBeenCalledWith('other', false, false));
+    expect(useUiStore.getState().workspaceId).toBe('open-ws');
+  });
+
+  it('opens the workspace from the menu even when another workspace is selected', async () => {
+    renderMenu(ws('other', 'Refactor store'));
+    await openMenu('Refactor store');
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Open in Zed' }));
+    expect(api.workspaceOpenInZed).toHaveBeenCalledWith('other');
     expect(useUiStore.getState().workspaceId).toBe('open-ws');
   });
 

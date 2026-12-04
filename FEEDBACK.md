@@ -1,1 +1,0 @@
-- [x] Không lưu draft message đang nhắn dở khi chuyển tab

@@ -12,7 +12,7 @@ import { effectiveShortcut, matchShortcut, runTabShortcut, shortcutLabel, syncSh
 import type { ShortcutId } from '@/lib/keyboardShortcuts';
 import { runZoomAction } from '@/lib/zoomShortcuts';
 import { api, errMsg } from '@/lib/api';
-import { cycleTheme, openClaudeConversation, openStoredSession } from '@/lib/actions';
+import { cycleTheme, openClaudeConversation, openStoredSession, openWorkspaceInZed } from '@/lib/actions';
 import { qk, usePaletteWorkspaces, useProjects, useSessions } from '@/lib/queries';
 import type { Workspace } from '@/lib/types';
 import { toast } from '@/components/ui/toast';
@@ -47,6 +47,7 @@ export function CommandDialog() {
       const id = matchShortcut(e);
       if (!id) return;
       const ui = useUiStore.getState();
+      if (id === 'open-in-zed' && (ui.screen !== 'projects' || !ui.workspaceId)) return;
       const zoom = id === 'in' || id === 'out' || id === 'reset' || id.startsWith('text-');
       const dialog = isDialogOpen();
       const insidePalette = ui.cmdOpen && (id === 'palette' || id === 'settings');
@@ -64,6 +65,7 @@ export function CommandDialog() {
           if (workspace && workspace.archived_at == null) ui.setSessionLauncherOpen(true);
           break;
         }
+        case 'open-in-zed': if (ui.workspaceId) void openWorkspaceInZed(ui.workspaceId); break;
         case 'theme': cycleTheme(); break;
         case 'sidebar': toggleSidebar('left'); break;
         case 'side-panel': toggleSidebar('right'); break;

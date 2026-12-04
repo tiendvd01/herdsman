@@ -59,6 +59,8 @@ interface UiState {
   addProjectOpen: boolean;
   newWorkspaceFor: string | null;
   screen: Screen;
+  floatingTerminalRequest: { workspaceId: string; projectId: string } | null;
+  openFloatingTerminal: (workspaceId: string, projectId: string) => void;
   selectWorkspace: (projectId: string, workspaceId: string | null) => void;
   reopenWorkspace: (projectId: string, workspaceId: string) => void;
   hideReopenedWorkspace: (workspaceId: string) => void;
@@ -138,6 +140,8 @@ export const useUiStore = create<UiState>()(
       addProjectOpen: false,
       newWorkspaceFor: null,
       screen: 'projects',
+      floatingTerminalRequest: null,
+      openFloatingTerminal: (workspaceId, projectId) => set({ floatingTerminalRequest: { workspaceId, projectId } }),
       selectWorkspace: (projectId, workspaceId) => set((s) => ({
         projectId,
         workspaceId,

@@ -1,6 +1,6 @@
 import { isTauri } from '@tauri-apps/api/core';
 import { AlertTriangle, SquareTerminal } from 'lucide-react';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { FloatingTerminalPanel, type PanelPosition } from '@/components/terminal/FloatingTerminalPanel';
 import { Button } from '@/components/ui/button';
@@ -26,6 +26,17 @@ export function StatusBar({ workspaceId, projectId, updateVersion, restarting, o
   const [position, setPosition] = useState<PanelPosition>();
   const client = useQueryClient();
   const desktop = isTauri();
+  const terminalRequest = useUiStore((s) => s.floatingTerminalRequest);
+  useEffect(() => {
+    if (!terminalRequest) return;
+    useUiStore.setState({ floatingTerminalRequest: null });
+    if (!desktop) {
+      toast('Terminal is available in the desktop app.', 'error');
+      return;
+    }
+    setOpen(true);
+    create.mutate(terminalRequest);
+  }, [terminalRequest]);
   const list = useQuery({
     queryKey: ['floating-terminals'],
     queryFn: api.floatingTerminalList,
@@ -35,7 +46,8 @@ export function StatusBar({ workspaceId, projectId, updateVersion, restarting, o
   const terminals = list.data ?? [];
   const active = terminals.find((terminal) => terminal.address === selected) ?? terminals[0];
   const create = useMutation({
-    mutationFn: () => api.floatingTerminalCreate(workspaceId, projectId),
+    mutationFn: (target?: { workspaceId: string; projectId: string }) =>
+      api.floatingTerminalCreate(target?.workspaceId ?? workspaceId, target?.projectId ?? projectId),
     onSuccess: async (terminal) => {
       await client.cancelQueries({ queryKey: ['floating-terminals'] });
       client.setQueryData<typeof terminals>(['floating-terminals'], (current) =>

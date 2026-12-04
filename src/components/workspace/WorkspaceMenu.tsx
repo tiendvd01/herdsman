@@ -2,12 +2,14 @@
 import { useEffect, useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { MoreHorizontal } from 'lucide-react';
-import { Button } from '@/components/ui/button';
-import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
+import { Button, Kbd } from '@/components/ui/button';
+import { DropdownMenu, DropdownMenuContent, DropdownMenuGroup, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
 import { ConfirmDialog } from '@/components/ui/alert-dialog';
 import { RenameDialog } from '@/components/project/RenameDialog';
 import { toast } from '@/components/ui/toast';
 import { api, errMsg } from '@/lib/api';
+import { openWorkspaceInZed } from '@/lib/actions';
+import { effectiveShortcut, shortcutLabel, useShortcutBindings } from '@/lib/keyboardShortcuts';
 import type { Workspace } from '@/lib/types';
 import { cn } from '@/lib/utils';
 import { useUiStore } from '@/stores/useUiStore';
@@ -15,6 +17,8 @@ import { useUiStore } from '@/stores/useUiStore';
 /** Workspace actions; `header` is the open workspace's header, `sidebar` sits in a sidebar row (shown on hover/focus). */
 export function WorkspaceMenu({ ws, variant = 'header' }: { ws: Workspace; variant?: 'header' | 'sidebar' }) {
   const qc = useQueryClient();
+  const zedShortcut = effectiveShortcut('open-in-zed', useShortcutBindings());
+  const isCurrent = useUiStore((s) => s.screen === 'projects' && s.workspaceId === ws.id);
   const [renaming, setRenaming] = useState(false);
   const [action, setAction] = useState<'archive' | 'delete' | null>(null);
   const [removeWt, setRemoveWt] = useState(false);
@@ -71,6 +75,21 @@ export function WorkspaceMenu({ ws, variant = 'header' }: { ws: Workspace; varia
           </Button>
         </DropdownMenuTrigger>
         <DropdownMenuContent align="end">
+          <DropdownMenuGroup>
+            <DropdownMenuItem
+              disabled={ws.worktree_removed}
+              aria-keyshortcuts={isCurrent ? shortcutLabel(zedShortcut, true) : undefined}
+              onSelect={() => void openWorkspaceInZed(ws.id)}
+            >
+              Open in Zed
+              {isCurrent && <Kbd aria-hidden="true" className="ml-auto">{shortcutLabel(zedShortcut)}</Kbd>}
+            </DropdownMenuItem>
+            <DropdownMenuItem disabled={ws.worktree_removed}
+              onSelect={() => useUiStore.getState().openFloatingTerminal(ws.id, ws.project_id)}>
+              Open in Terminal
+            </DropdownMenuItem>
+          </DropdownMenuGroup>
+          <DropdownMenuSeparator />
           <DropdownMenuItem onSelect={() => setRenaming(true)}>Rename</DropdownMenuItem>
           <DropdownMenuItem onSelect={() => setAction('archive')}>Archive</DropdownMenuItem>
           <DropdownMenuSeparator />

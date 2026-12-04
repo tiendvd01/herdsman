@@ -6,6 +6,7 @@ import { CommandDialog } from '@/components/command/CommandDialog';
 import { Sidebar } from '@/components/layout/Sidebar';
 import { openOriginal } from '@/components/layout/PullRequests';
 import { api } from '@/lib/api';
+import { IS_MAC } from '@/lib/platform';
 import type { SearchHit, Session, Workspace } from '@/lib/types';
 import { useUiStore } from '@/stores/useUiStore';
 
@@ -16,6 +17,7 @@ vi.mock('@/lib/api', () => ({
     appInfo: vi.fn(),
     projectList: vi.fn(),
     workspaceList: vi.fn(),
+    workspaceOpenInZed: vi.fn(async () => undefined),
     sessionHistory: vi.fn(async () => []),
     sessionGet: vi.fn(),
     search: vi.fn(),
@@ -75,6 +77,19 @@ function openPalette(showSidebar = false) {
 }
 
 describe('CommandDialog', () => {
+  it('opens the selected workspace in Zed and follows selection changes', () => {
+    render(<QueryClientProvider client={new QueryClient()}><CommandDialog /></QueryClientProvider>);
+    const pressShortcut = () => fireEvent.keyDown(window, { code: 'KeyG', metaKey: IS_MAC, ctrlKey: !IS_MAC });
+
+    pressShortcut();
+    act(() => useUiStore.getState().selectWorkspace('p2', 'w3'));
+    pressShortcut();
+    act(() => useUiStore.getState().selectWorkspace('p2', null));
+    pressShortcut();
+
+    expect(vi.mocked(api.workspaceOpenInZed).mock.calls).toEqual([['w1'], ['w3']]);
+  });
+
   it('focuses search on open and restores the invoking control on Escape', async () => {
     render(<QueryClientProvider client={new QueryClient()}>
       <button onClick={() => useUiStore.getState().setCmdOpen(true)}>Open commands</button>

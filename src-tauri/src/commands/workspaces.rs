@@ -200,6 +200,28 @@ pub fn workspace_rename(st: St<'_>, id: String, name: String) -> AppResult<Works
     store::workspace_rename(&st.db.lock(), &id, name.trim())
 }
 
+#[tauri::command]
+pub async fn workspace_open_in_zed(st: St<'_>, id: String) -> AppResult<()> {
+    let ws = store::workspace_get(&st.db.lock(), &id)?;
+    if ws.worktree_removed || !Path::new(&ws.work_dir).is_dir() {
+        return Err(AppError::new("workspace_missing", "The workspace folder no longer exists."));
+    }
+
+    let mut command = if cfg!(target_os = "macos") {
+        let mut command = tokio::process::Command::new("/usr/bin/open");
+        command.args(["-b", "dev.zed.Zed"]);
+        command
+    } else {
+        tokio::process::Command::new("zed")
+    };
+    let status = command.arg("--").arg(&ws.work_dir).status().await;
+    if status.is_ok_and(|status| status.success()) {
+        Ok(())
+    } else {
+        Err(AppError::new("zed_unavailable", "Could not open the workspace in Zed. Check that Zed is installed."))
+    }
+}
+
 #[derive(Serialize)]
 pub struct DirtyInfo {
     dirty: bool,

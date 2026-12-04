@@ -54,6 +54,20 @@ afterEach(() => {
   useSessionStore.getState().release('claude');
 });
 
+it('animates a newly appended message when following the conversation', () => {
+  const { applyEvents } = useSessionStore.getState();
+  applyEvents('codex', [userMessage(1, 'Previous message')]);
+  const { container } = render(<MessageList sessionId="codex" working={false} agentName="Codex" />);
+  const history = container.querySelector<HTMLElement>('[data-index="0"] > div');
+  expect(history?.style.opacity).toBe('1');
+
+  act(() => applyEvents('codex', [userMessage(2, 'New message')]));
+
+  const appended = container.querySelector<HTMLElement>('[data-index="1"] > div');
+  expect(appended?.style.opacity).toBe('0.65');
+  expect(history?.style.opacity).toBe('1');
+});
+
 it.each(['Codex', 'Claude'])('previews only the user message above the %s viewport and jumps back to it', async (agentName) => {
   const sessionId = agentName.toLowerCase();
   useSessionStore.getState().applyEvents(sessionId, [...replies(1, 2), userMessage(3, 'Review this change'), ...replies(4, 17)]);

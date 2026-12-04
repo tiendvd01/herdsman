@@ -1,7 +1,9 @@
 // Keep streaming after the tab is first shown, until its panel is removed.
 import { useEffect, useState } from 'react';
+import { motion } from 'motion/react';
 import { RotateCcw } from 'lucide-react';
 import { api, errMsg } from '@/lib/api';
+import { interfaceTransition, useReduceInterfaceMotion } from '@/lib/interfaceMotion';
 import type { Session, Workspace } from '@/lib/types';
 import { useSessionStore } from '@/stores/useSessionStore';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
@@ -19,6 +21,7 @@ import { QuestionCard, type UserQuestion } from '@/components/permission/Questio
 import { PermissionCard } from '@/components/permission/PermissionCard';
 
 export function SessionView({ session, ws, visible = true }: { session: Session; ws: Workspace; visible?: boolean }) {
+  const reducedMotion = useReduceInterfaceMotion();
   const qc = useQueryClient();
   const view = useSessionStore((s) => s.sessions[session.id]);
   const status = useLiveStatus(session);
@@ -84,7 +87,13 @@ export function SessionView({ session, ws, visible = true }: { session: Session;
   const working = !historyOnly && !view?.closed && !view?.error && (status === 'working' || status === 'blocked');
 
   return (
-    <div data-slot="chat" className="relative isolate flex min-h-0 flex-1 flex-col">
+    <motion.div
+      data-slot="chat"
+      className="relative isolate flex min-h-0 flex-1 flex-col"
+      initial={reducedMotion ? false : { opacity: 0.75 }}
+      animate={{ opacity: visible || reducedMotion ? 1 : 0.75 }}
+      transition={interfaceTransition(reducedMotion || !visible)}
+    >
       {!view?.loaded && !view?.error ? (
         <div className="flex flex-1 items-center justify-center text-xs text-muted-foreground">{historyOnly ? 'Loading conversation…' : 'Connecting to agent…'}</div>
       ) : isEmpty && !working ? (
@@ -133,6 +142,6 @@ export function SessionView({ session, ws, visible = true }: { session: Session;
           ? <BranchPicker projectId={ws.project_id} label={branch} current={checkout?.kind === 'branch' ? checkout.name : undefined} />
           : <BranchLabel label={branch} />)}
       />}
-    </div>
+    </motion.div>
   );
 }
