@@ -73,12 +73,16 @@ export function SessionView({ session, ws, visible = true }: { session: Session;
 
   const needsResume = !opening && !!view?.closed && (status === 'error' || status === 'done');
 
+  async function resumeAgent() {
+    await api.sessionResume(session.id);
+    qc.invalidateQueries({ queryKey: qk.sessions(ws.id) });
+    setNonce((n) => n + 1);
+  }
+
   async function resume() {
     setResuming(true);
     try {
-      await api.sessionResume(session.id);
-      qc.invalidateQueries({ queryKey: qk.sessions(ws.id) });
-      setNonce((n) => n + 1);
+      await resumeAgent();
     } catch (e) {
       toast(errMsg(e), 'error');
     } finally {
@@ -93,13 +97,14 @@ export function SessionView({ session, ws, visible = true }: { session: Session;
   const forkRef = useRef<(() => Promise<void>) | null>(null);
   const forkConversation = useCallback(async () => { await forkRef.current?.(); }, []);
   const canFork = canCompose && session.engine === 'claude' && !working && !view?.promptQueue?.entries.length;
-  const canEdit = session.engine !== 'echo' && canCompose && !view?.closed && status === 'idle' && !view?.syncError && !view?.promptQueue?.entries.length;
+  const canEdit = session.engine !== 'echo' && canCompose && (needsResume || (!view?.closed && status === 'idle')) && !view?.syncError && !view?.promptQueue?.entries.length;
   const editMessage = useCallback((text: string, seq: number) => setEdited({ text, seq, id: crypto.randomUUID() }), []);
 
   async function resend() {
     if (!edited?.text.trim() || resending || !canEdit) return;
     setResending(true);
     try {
+      if (needsResume) await resumeAgent();
       await api.sessionEditPrompt(session.id, edited.seq, edited.text.trim(), edited.id);
       setEdited(undefined);
     } catch (error) {

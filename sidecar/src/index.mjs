@@ -433,6 +433,13 @@ function validateAttachmentSizes(attachments) {
   }
 }
 
+function promptText(text, files) {
+  return files.length
+    ? `${text}\n\nAttached files (read these local copies as needed):\n${files.map((file) =>
+      `${JSON.stringify(file.name)}: ${JSON.stringify(attachmentPath(file))}`).join('\n')}`
+    : text;
+}
+
 function submitPrompt(text, images = [], source = 'app', reasoning, queued, existingAttachments) {
   if (metadataFailure) throw metadataFailure;
   const savedAttachments = existingAttachments ?? queued?.attachments;
@@ -444,10 +451,7 @@ function submitPrompt(text, images = [], source = 'app', reasoning, queued, exis
     text, images: attachments.filter(({ kind }) => kind !== 'file'), source,
     ...(files.length && { files }),
   };
-  const engineText = files.length
-    ? `${text}\n\nAttached files (read these local copies as needed):\n${files.map((file) =>
-      `${JSON.stringify(file.name)}: ${JSON.stringify(attachmentPath(file))}`).join('\n')}`
-    : text;
+  const engineText = promptText(text, files);
   if (reasoning || (queued && args.engine === 'claude')) {
     const { id, effort } = reasoning ?? queued;
     if (!pending.size) setStatus('working');
@@ -676,16 +680,21 @@ async function onCommand(cmd) {
       if (!/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(cmd.id)) throw new Error('Invalid edit ID.');
       if (!text || text.startsWith('/')) throw new Error('Enter a message to resend.');
       let target;
+      const prompts = [];
       let alreadyRewound = false;
       for (const event of log.readFrom()) {
         if (event.type === 'user_message') {
+          prompts.push(event);
           if (event.submission_id === cmd.id) return;
           if (alreadyRewound) target = undefined;
           if (event.seq === cmd.before_seq) target = event;
         }
-        if (event.type === 'history_rewind' && event.before_seq <= cmd.before_seq) {
-          if (event.edit_id === cmd.id) alreadyRewound = true;
-          else target = undefined;
+        if (event.type === 'history_rewind') {
+          while (prompts.at(-1)?.seq >= event.before_seq) prompts.pop();
+          if (event.before_seq <= cmd.before_seq) {
+            if (event.edit_id === cmd.id) alreadyRewound = true;
+            else target = undefined;
+          }
         }
       }
       if (!target) throw new Error('This message is no longer in the conversation.');
@@ -702,9 +711,10 @@ async function onCommand(cmd) {
       rewinding = true;
       try {
         if (!alreadyRewound) {
+          const history = prompts.map((prompt) => ({ ...prompt, engineText: promptText(prompt.text, prompt.files ?? []) }));
           const sessionId = await engine.rewindBefore(target, (turnId) => {
             saveMeta({ pending_codex_rewind: { before_seq: target.seq, edit_id: id, turn_id: turnId } });
-          });
+          }, history);
           if (args.engine === 'codex') {
             markRewound();
             saveMeta({ pending_codex_rewind: null });

@@ -20,6 +20,7 @@
     { "value": { "type": "live" }, "valid": false }
   ],
   "events": [
+    { "value": { "type": "engine_session", "seq": 26, "ts": 1, "model": "claude-haiku-4-5-20251001" }, "disposition": "known" },
     { "value": { "type": "assistant_message", "message_id": "m1", "blocks": [{ "kind": "text", "text": "Done" }], "seq": 1, "ts": 10, "provider_metadata": { "usage": 42 } }, "disposition": "known" },
     { "value": { "type": "assistant_message", "message_id": "m1", "blocks": [null], "seq": 1, "ts": 10 }, "disposition": "invalid" },
     { "value": { "type": "session_started", "engine": "claude", "model": null, "cwd": "/project", "permission_mode": "ask", "resumed": false, "seq": 1.0, "ts": 10 }, "disposition": "known" },

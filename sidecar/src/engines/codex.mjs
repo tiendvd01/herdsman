@@ -600,18 +600,30 @@ export function createCodexEngine(ctx) {
   }
 
   return {
-    async rewindBefore(target, prepare) {
+    async rewindBefore(target, prepare, history = [target]) {
       await initialized;
       if (active) throw new Error('Wait for the current Codex turn to finish.');
       const thread = await readThread(rpc, ctx.cwd, threadId, true);
-      const candidates = thread.turns.filter((turn) => target.codex_turn_id
-        ? turn.id === target.codex_turn_id
-        : turn.items.some((item) => item.type === 'userMessage' && (target.codex_item_id
-          ? item.id === target.codex_item_id
-          : !target.files?.length && !target.images?.length
-            && item.content.filter((part) => part.type === 'text').map((part) => part.text).join('\n') === target.text)));
-      if (candidates.length !== 1) throw new Error('Could not identify this prompt in the Codex thread.');
-      const beforeTurnId = candidates[0].id;
+      const prompts = thread.turns.flatMap((turn) => turn.items.flatMap((item) => item.type === 'userMessage'
+        ? [{ turn, id: item.id, text: item.content.filter((part) => part.type === 'text').map((part) => part.text).join('\n') }]
+        : []));
+      let selected = target.codex_turn_id ? thread.turns.find((turn) => turn.id === target.codex_turn_id)
+        : target.codex_item_id ? prompts.find((prompt) => prompt.id === target.codex_item_id)?.turn : undefined;
+      if (!selected) {
+        const targetPosition = history.findIndex((prompt) => prompt.seq === target.seq);
+        const suffix = prompts.slice(-history.length);
+        if (targetPosition >= 0 && suffix.length === history.length && history.every((prompt, i) =>
+          (prompt.engineText ?? prompt.text).trim() === suffix[i].text.trim()
+          && (!prompt.codex_turn_id || prompt.codex_turn_id === suffix[i].turn.id)
+          && (!prompt.codex_item_id || prompt.codex_item_id === suffix[i].id)
+        )) selected = suffix[targetPosition].turn;
+        else if (!target.codex_turn_id && !target.codex_item_id && !target.images?.length && !target.files?.length) {
+          const candidates = new Set(prompts.filter((prompt) => prompt.text === target.text).map((prompt) => prompt.turn));
+          if (candidates.size === 1) [selected] = candidates;
+        }
+      }
+      if (!selected) throw new Error('Could not identify this prompt in the Codex thread.');
+      const beforeTurnId = selected.id;
       prepare(beforeTurnId);
       try {
         await rpc.request('thread/revert', { threadId, beforeTurnId });
@@ -620,7 +632,7 @@ export function createCodexEngine(ctx) {
           if (thread.historyMode === 'legacy') throw new Error('This Codex version cannot rewind a thread saved in legacy history format.');
           throw error;
         }
-        const numTurns = thread.turns.length - thread.turns.indexOf(candidates[0]);
+        const numTurns = thread.turns.length - thread.turns.indexOf(selected);
         await rpc.request('thread/rollback', { threadId, numTurns });
       }
       previousTotal = undefined;

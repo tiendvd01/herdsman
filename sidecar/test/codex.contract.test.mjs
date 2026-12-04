@@ -119,6 +119,7 @@ readline.createInterface({ input: process.stdin }).on('line', (line) => {
         send({ id: msg.id, error: { code: -32602, message: 'Wrong rewind target' } });
         break;
       }
+      fs.writeFileSync(path.join(cwd, 'rewound-turn'), msg.params.beforeTurnId);
       thread.turns.splice(index);
       result({ thread: { ...thread, turns: [] } });
       break;
@@ -945,21 +946,23 @@ test('Codex edits a prompt in the same thread and replays the rewind boundary', 
   const binary = path.join(dataDir, 'codex-fixture');
   fs.writeFileSync(binary, `#!/bin/sh\nexec "${process.execPath}" "${binary}.mjs" "$@"\n`, { mode: 0o700 });
   fs.writeFileSync(binary + '.mjs', fixture);
-  let sidecar = await startSidecar({ dataDir, codexBinary: binary, engine: 'codex' });
+  let sidecar = await startSidecar({ dataDir, cwd: dataDir, codexBinary: binary, engine: 'codex' });
   t.after(() => sidecar.stop());
   const client = await Client.connect(sidecar.sock);
   t.after(() => client.close());
   await client.hello();
   await client.subscribe();
   const send = async (text) => {
-    client.send({ cmd: 'queue_prompt', id: randomUUID(), text });
-    const message = await client.waitFor((event) => event.type === 'user_message' && event.text === text);
+    const lastSeq = client.events.at(-1)?.seq ?? 0;
+    client.send({ cmd: 'prompt', text });
+    const message = await client.waitFor((event) => event.type === 'user_message' && event.text === text && event.seq > lastSeq);
     await client.waitFor((event) => event.type === 'status' && event.state === 'idle' && event.seq > message.seq);
     return message;
   };
   await send('Keep this prompt');
   const target = await send('Edit this prompt');
-  await send('Remove this later prompt');
+  await send('Edit this prompt');
+  assert.equal(target.codex_turn_id, undefined);
 
   const edit = { cmd: 'edit_prompt', id: randomUUID(), before_seq: target.seq };
   client.send({ ...edit, req: 1, text: 'reject effort' });
@@ -973,6 +976,7 @@ test('Codex edits a prompt in the same thread and replays the rewind boundary', 
   const marker = await client.waitFor((event) => event.type === 'history_rewind');
   const edited = await client.waitFor((event) => event.type === 'user_message' && event.text === 'Replacement prompt');
   assert.equal(marker.before_seq, target.seq);
+  assert.equal(fs.readFileSync(path.join(dataDir, 'rewound-turn'), 'utf8'), '2');
   assert.ok(edited.seq > marker.seq);
   assert.equal(client.events.filter((event) => event.type === 'history_rewind').length, 1);
   assert.equal(client.events.filter((event) => event.type === 'engine_session').at(-1).engine_session_id, 'thread-from-cli');
@@ -984,7 +988,7 @@ test('Codex edits a prompt in the same thread and replays the rewind boundary', 
   const metaPath = path.join(dataDir, 'sessions', 's1', 'meta.json');
   const recovery = { before_seq: edited.seq, edit_id: randomUUID(), turn_id: edited.codex_turn_id };
   fs.writeFileSync(metaPath, JSON.stringify({ ...JSON.parse(fs.readFileSync(metaPath, 'utf8')), pending_codex_rewind: recovery }));
-  sidecar = await startSidecar({ dataDir, codexBinary: binary, engine: 'codex' });
+  sidecar = await startSidecar({ dataDir, cwd: dataDir, codexBinary: binary, engine: 'codex' });
   const replay = await Client.connect(sidecar.sock);
   t.after(() => replay.close());
   await replay.hello();

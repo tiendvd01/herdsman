@@ -297,7 +297,10 @@ export function createClaudeEngine(ctx, runQuery = query) {
           || (msg.type === 'user' && msg.uuid === pendingSubmission.id))) {
         const submission = pendingSubmission;
         pendingSubmission = undefined;
-        if (freshSessionId) ctx.onEngineSession(resumeId, model);
+        if (freshSessionId) {
+          resumeId ??= freshSessionId;
+          ctx.onEngineSession(resumeId, model);
+        }
         resumeAt = undefined;
         freshSessionId = undefined;
         rewindSourceId = undefined;
@@ -577,19 +580,28 @@ export function createClaudeEngine(ctx, runQuery = query) {
       if (!result?.response) throw new Error('Claude did not return an answer. Try again.');
       return result.response;
     },
-    async rewindBefore(target) {
+    async rewindBefore(target, _prepare, history = [target]) {
       if (!resumeId) throw new Error('Claude has no saved conversation to rewind.');
       const messages = await getSessionMessages(resumeId, { dir: ctx.cwd, includeSystemMessages: true });
       let index = messages.findIndex((message) => message.type === 'user' && message.uuid === target.submission_id);
-      if (index === -1 && !target.submission_id && !target.files?.length && !target.images?.length) {
-        const candidates = messages.flatMap(({ type, message }, i) => {
+      if (index === -1) {
+        const prompts = messages.flatMap(({ type, message }, i) => {
+          if (type !== 'user') return [];
           const content = message?.content;
           const text = typeof content === 'string' ? content
-            : Array.isArray(content) && content.every((part) => part.type === 'text')
-              ? content.map((part) => part.text).join('') : null;
-          return type === 'user' && text === target.text ? [i] : [];
+            : Array.isArray(content) && !content.some((part) => part.type === 'tool_result')
+              ? content.filter((part) => part.type === 'text').map((part) => part.text).join('') : '';
+          return text.trim() ? [{ index: i, text }] : [];
         });
-        if (candidates.length === 1) [index] = candidates;
+        const targetPosition = history.findIndex((prompt) => prompt.seq === target.seq);
+        const suffix = prompts.slice(-history.length);
+        if (targetPosition >= 0 && suffix.length === history.length && history.every((prompt, i) =>
+          (prompt.engineText ?? prompt.text).trim() === suffix[i].text.trim()
+        )) index = suffix[targetPosition].index;
+        else if (!target.submission_id && !target.images?.length && !target.files?.length) {
+          const candidates = prompts.filter((prompt) => prompt.text === target.text);
+          if (candidates.length === 1) index = candidates[0].index;
+        }
       }
       if (index < 0) throw new Error('Could not identify this prompt in the Claude transcript.');
       if (q) {

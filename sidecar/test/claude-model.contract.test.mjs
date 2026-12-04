@@ -544,6 +544,7 @@ test('Claude resends with the previous transcript entry as the resume anchor', a
     record(first, null, 'user', 'Keep this'),
     record(answer, first, 'assistant', 'Earlier answer'),
     record(target, answer, 'user', 'Replace this'),
+    record('00000000-0000-4000-8000-000000000006', target, 'user', 'Replace this'),
   ].map(JSON.stringify).join('\n') + '\n');
 
   let options;
@@ -560,7 +561,7 @@ test('Claude resends with the previous transcript entry as the resume anchor', a
     return {
       close() {},
       async *[Symbol.asyncIterator]() {
-        yield { type: 'system', subtype: 'init', session_id: settings.resume ?? settings.sessionId };
+        if (settings.resume) yield { type: 'system', subtype: 'init', session_id: settings.resume };
         for await (const message of prompt) {
           assert.equal(message.uuid, edits);
           assert.equal(message.message.content.at(-1).text, 'Edited');
@@ -571,7 +572,10 @@ test('Claude resends with the previous transcript entry as the resume anchor', a
     };
   });
   t.after(() => engine.shutdown());
-  await engine.rewindBefore({ submission_id: target, text: 'Replace this' });
+  const oldPrompt = { seq: 3, text: 'Replace this' };
+  await engine.rewindBefore(oldPrompt, undefined, [
+    { seq: 1, text: 'Keep this' }, oldPrompt, { seq: 5, text: 'Replace this' },
+  ]);
   await new Promise((accept) => engine.prompt('Edited', [], { id: edits, accept, effort: 'high' }));
   assert.equal(options.resume, sessionId);
   assert.equal(options.resumeSessionAt, answer);
