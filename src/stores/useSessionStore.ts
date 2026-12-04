@@ -9,7 +9,7 @@ export type Item =
   | { kind: 'user'; key: string; text: string; images: ChatAttachment[]; source: string; ts: number }
   | { kind: 'assistant'; key: string; blocks: { kind: 'text' | 'thinking'; text: string }[]; ts: number }
   | { kind: 'activity'; key: string; activity: ActivityKind; sections: string[]; steps?: ActivityStep[]; complete?: boolean; ts: number }
-  | { kind: 'activity_status'; key: string; label: string; status: ActivityStatus; detail?: string; background?: boolean; agentId?: string; agentToolUseId?: string; subagent?: boolean; codex?: boolean; prompt?: string; model?: string; durationMs?: number; ts: number }
+  | { kind: 'activity_status'; key: string; activityId?: string; label: string; status: ActivityStatus; detail?: string; background?: boolean; agentId?: string; agentToolUseId?: string; taskToolUseId?: string; subagent?: boolean; codex?: boolean; prompt?: string; model?: string; durationMs?: number; ts: number }
   | {
       kind: 'tool';
       key: string;
@@ -42,7 +42,8 @@ export interface SessionView {
   toolIndex: Record<string, number>;
   activityIndex?: Record<string, number>;
   streaming: { message_id: string | null; text: string } | null;
-  subagents?: Record<string, { entries: string[]; streaming?: { id: string | null; text: string } }>;
+  subagents?: Record<string, SessionView>;
+  childTools?: Record<string, string>;
   pending: PermissionReq[];
   mode: PermissionMode | null;
   status: SessionStatus | null;
@@ -111,6 +112,24 @@ export function applyEvent(v: SessionView, ev: AgentEvent) {
   if (ev.seq != null) {
     if (ev.seq <= v.lastSeq) return; // trùng do phát lại
   }
+  const parent = 'parent_tool_use_id' in ev ? ev.parent_tool_use_id : undefined;
+  const toolId = ev.type === 'tool_use' || ev.type === 'tool_update' || ev.type === 'tool_result' || ev.type === 'shell_update'
+    ? ev.tool_use_id : undefined;
+  const childId = parent || (toolId ? v.childTools?.[toolId] : undefined);
+  if (childId) {
+    const child = ((v.subagents ??= {})[childId] ??= empty());
+    if (ev.type === 'tool_use') (v.childTools ??= {})[ev.tool_use_id] = childId;
+    if (ev.type === 'tool_use' || ev.type === 'assistant_message') {
+      const tool = v.items[v.toolIndex[childId]];
+      if (tool?.kind === 'tool') tool.steps += 1;
+    }
+    applyEvent(child, parent ? { ...ev, parent_tool_use_id: null } as AgentEvent : ev);
+    // Shell rows in the parent also supply output to the background task sheet.
+    if (!(ev.type === 'tool_use' && ev.live_shell) && !(toolId && v.toolIndex[toolId] != null)) {
+      if (ev.seq != null) v.lastSeq = ev.seq;
+      return;
+    }
+  }
   const key = `${ev.seq ?? 'live'}-${ev.type}`;
   switch (ev.type) {
     case 'prompt_queue':
@@ -159,25 +178,10 @@ export function applyEvent(v: SessionView, ev: AgentEvent) {
       v.submissions[ev.submission_id] = { status: ev.status, message: ev.message };
       break;
     case 'delta':
-      if (ev.parent_tool_use_id) {
-        const child = ((v.subagents ??= {})[ev.parent_tool_use_id] ??= { entries: [] });
-        if (!child.streaming || child.streaming.id !== ev.message_id) child.streaming = { id: ev.message_id, text: '' };
-        child.streaming.text += ev.text;
-        break;
-      }
       if (!v.streaming || v.streaming.message_id !== ev.message_id) v.streaming = { message_id: ev.message_id, text: '' };
       v.streaming.text += ev.text;
       break;
     case 'assistant_message': {
-      if (ev.parent_tool_use_id) {
-        const child = ((v.subagents ??= {})[ev.parent_tool_use_id] ??= { entries: [] });
-        if (child.streaming?.id === ev.message_id || ev.message_id == null) delete child.streaming;
-        child.entries.push(...ev.blocks.map(({ text }) => text).filter(Boolean));
-        const i = v.toolIndex[ev.parent_tool_use_id];
-        const it = i != null ? v.items[i] : undefined;
-        if (it?.kind === 'tool') it.steps += 1;
-        break;
-      }
       if (v.streaming && (v.streaming.message_id === ev.message_id || ev.message_id == null)) v.streaming = null;
       // Nhiều assistant_message cùng message_id (SDK tách theo block): gộp vào item trước nếu liền kề.
       const last = v.items[v.items.length - 1];
@@ -207,7 +211,7 @@ export function applyEvent(v: SessionView, ev: AgentEvent) {
       const index = (v.activityIndex ??= {});
       if (index[id] == null) {
         index[id] = v.items.length;
-        v.items.push({ kind: 'activity_status', key, label: ev.label ?? 'Background task', status: ev.status ?? 'running', ts: ev.ts });
+        v.items.push({ kind: 'activity_status', key, activityId: ev.activity_id, label: ev.label ?? 'Background task', status: ev.status ?? 'running', ts: ev.ts });
       }
       const item = v.items[index[id]];
       if (item.kind !== 'activity_status') break;
@@ -220,6 +224,7 @@ export function applyEvent(v: SessionView, ev: AgentEvent) {
       else if (item.durationMs == null && ['completed', 'failed', 'stopped'].includes(ev.status ?? '') && ev.ts > item.ts) {
         item.durationMs = ev.ts - item.ts;
       }
+      if (ev.task_tool_use_id) item.taskToolUseId = ev.task_tool_use_id;
       if (ev.agent_tool_use_id) item.agentToolUseId = ev.agent_tool_use_id;
       if (ev.label) item.label = ev.label;
       if (ev.status) item.status = ev.status;
@@ -228,16 +233,7 @@ export function applyEvent(v: SessionView, ev: AgentEvent) {
       break;
     }
     case 'tool_use': {
-      if (ev.parent_tool_use_id) {
-        const i = v.toolIndex[ev.parent_tool_use_id];
-        const it = i != null ? v.items[i] : undefined;
-        if (it?.kind === 'tool') it.steps += 1;
-        const child = ((v.subagents ??= {})[ev.parent_tool_use_id] ??= { entries: [] });
-        child.entries.push(`Tool: ${ev.tool}`);
-        if (!ev.live_shell) break;
-      } else {
-        v.streaming = null;
-      }
+      if (!childId) v.streaming = null;
       if (v.toolIndex[ev.tool_use_id] != null) break;
       v.toolIndex[ev.tool_use_id] = v.items.length;
       v.items.push({ kind: 'tool', key, tool_use_id: ev.tool_use_id, tool: ev.tool, input: ev.input, ...(ev.live_shell ? { shell: {} } : {}), ...(ev.preview_output ? { previewOutput: true } : {}), steps: 0, ts: ev.ts });
@@ -393,6 +389,12 @@ export function applyEvent(v: SessionView, ev: AgentEvent) {
   if (ev.seq != null) v.lastSeq = ev.seq;
 }
 
+export function transcriptFromEvents(events: AgentEvent[]) {
+  const transcript = empty();
+  for (const event of events) applyEvent(transcript, event);
+  return transcript;
+}
+
 export const useSessionStore = create<State>()(
   subscribeWithSelector(
     immer((set) => ({
@@ -403,7 +405,10 @@ export const useSessionStore = create<State>()(
         let appliedSeq = 0;
         set((s) => {
           const v = (s.sessions[sid] ??= empty());
-          if (meta?.clearStreaming) v.streaming = null;
+          if (meta?.clearStreaming) {
+            v.streaming = null;
+            for (const child of Object.values(v.subagents ?? {})) child.streaming = null;
+          }
           for (const ev of events) {
             if (meta?.sequenced && ev.seq != null && ev.seq > v.lastSeq + 1) break;
             applyEvent(v, ev);

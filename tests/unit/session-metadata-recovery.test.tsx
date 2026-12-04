@@ -2,6 +2,7 @@ import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { describe, expect, it, vi } from 'vitest';
 import { SessionView } from '@/components/conversation/SessionView';
+import { SessionLog } from '@/components/conversation/SessionLog';
 import { api } from '@/lib/api';
 import type { Session, Workspace } from '@/lib/types';
 import { useSessionStore } from '@/stores/useSessionStore';
@@ -27,16 +28,22 @@ describe('session metadata recovery', () => {
     vi.mocked(api.sessionOpen).mockImplementationOnce(async () => {
       useSessionStore.getState().applyEvents(session.id, [], { closed: true, error: message });
     });
-    render(
+    const { rerender } = render(
       <QueryClientProvider client={new QueryClient()}>
         <SessionView session={session} ws={ws} />
       </QueryClientProvider>,
     );
     expect(await screen.findByText(message)).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Export diagnostics' })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Resume' }));
+    await waitFor(() => expect(api.sessionResume).toHaveBeenCalledWith(session.id));
+    rerender(
+      <QueryClientProvider client={new QueryClient()}>
+        <SessionLog sessionId={session.id} terminal={null} />
+      </QueryClientProvider>,
+    );
     expect(api.sessionExportDiagnostics).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole('button', { name: 'Export diagnostics' }));
     await waitFor(() => expect(api.sessionExportDiagnostics).toHaveBeenCalledWith(session.id));
-    fireEvent.click(screen.getByRole('button', { name: 'Resume' }));
-    await waitFor(() => expect(api.sessionResume).toHaveBeenCalledWith(session.id));
   });
 });

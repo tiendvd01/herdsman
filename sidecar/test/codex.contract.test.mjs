@@ -108,9 +108,19 @@ readline.createInterface({ input: process.stdin }).on('line', (line) => {
     case 'thread/read':
       if (msg.params.threadId === 'child-thread') {
         result({ thread: { id: 'child-thread', turns: [{ id: 'child-turn', status: 'inProgress', items: [
-          { type: 'agentMessage', text: 'Child progress' },
+          { id: 'child-reasoning', type: 'reasoning', summary: ['Inspecting'] },
+          { id: 'child-reply', type: 'agentMessage', text: 'Child progress' },
         ] }] } });
       } else result({ thread: msg.params.threadId === outside.id ? outside : thread });
+      break;
+    case 'thread/backgroundTerminals/list':
+      if (msg.params.threadId !== thread.id) throw new Error('Wrong background task thread');
+      result({ data: msg.params.cursor ? [] : [{ processId: 'background-one', itemId: 'background-item', command: 'Run checks' }], nextCursor: null });
+      notify('item/commandExecution/outputDelta', { itemId: 'background-item', delta: 'Late output' });
+      break;
+    case 'thread/backgroundTerminals/terminate':
+      if (msg.params.threadId !== thread.id || msg.params.processId !== 'background-one') throw new Error('Wrong background task target');
+      result();
       break;
     case 'turn/steer':
       if (msg.params.threadId !== 'child-thread' || msg.params.expectedTurnId !== 'child-turn' ||
@@ -176,6 +186,7 @@ readline.createInterface({ input: process.stdin }).on('line', (line) => {
           receiverThreadIds: ['child-thread'], agentsStates: { 'child-thread': { status: 'running' } },
           prompt: 'Inspect the tests',
         } });
+        notify('item/started', { item: { id: 'background-item', type: 'commandExecution', command: 'Run checks', processId: 'background-one', status: 'inProgress' } });
         break;
       }
       if (text === 'measure usage' || text === 'hold usage') {
@@ -242,7 +253,17 @@ readline.createInterface({ input: process.stdin }).on('line', (line) => {
       }
       break;
     }
-    case 'turn/interrupt': result(); complete('interrupted'); break;
+    case 'turn/interrupt':
+      if (msg.params.threadId === 'child-thread' && msg.params.turnId === 'child-turn') {
+        result();
+        send({ method: 'turn/completed', params: { threadId: 'child-thread', turn: { id: 'child-turn', status: 'interrupted' } } });
+      } else if (msg.params.threadId === thread.id) {
+        result();
+        complete('interrupted');
+      } else {
+        send({ id: msg.id, error: { code: -32602, message: 'Wrong interrupt target' } });
+      }
+      break;
     default:
       if (msg.id === 'activity-approval') {
         const current = (method, params) => notify(method, { turnId: String(turn), ...params });
@@ -449,10 +470,28 @@ test('Codex reads and steers a child thread identified by the parent turn', asyn
   assert.ok(!client.events.some((e) => e.agent_id === 'unrelated'));
   client.send({ req: 11, cmd: 'read_subagent_output', target: 'child-thread' });
   assert.equal((await client.waitFor((e) => e.req === 11)).text, 'Child progress');
+  client.send({ req: 19, cmd: 'read_subagent_output', target: 'child-thread', rich: true });
+  const rich = await client.waitFor((e) => e.req === 19);
+  assert.deepEqual(rich.events.map(({ type }) => type), ['activity_text', 'assistant_message']);
+  assert.deepEqual(rich.events[0].sections, ['Inspecting']);
+
   client.send({ req: 12, cmd: 'send_subagent_message', target: 'child-thread', message: 'Check the tests' });
   assert.equal((await client.waitFor((e) => e.req === 12)).type, 'ack');
   client.send({ req: 13, cmd: 'read_subagent_output', target: 'other' });
   assert.equal((await client.waitFor((e) => e.req === 13)).type, 'error');
+  client.send({ req: 15, cmd: 'stop_task', target: 'unrelated' });
+  assert.equal((await client.waitFor((e) => e.req === 15)).type, 'error');
+  client.send({ req: 16, cmd: 'stop_task', target: 'child-thread' });
+  assert.equal((await client.waitFor((e) => e.req === 16)).type, 'ack');
+  await client.waitFor((e) => e.agent_id === 'child-thread' && e.status === 'stopped');
+  client.send({ req: 20, cmd: 'interrupt' });
+  await client.waitFor((e) => e.type === 'turn_end' && e.interrupted);
+  client.send({ req: 17, cmd: 'list_background_tasks' });
+  assert.deepEqual((await client.waitFor((e) => e.req === 17)).tasks, [{ id: 'background-one', label: 'Run checks', item_id: 'background-item' }]);
+  await client.waitFor((e) => e.type === 'shell_update' && e.tool_use_id === 'background-item' && e.output_delta === 'Late output');
+  client.send({ req: 18, cmd: 'stop_task', target: 'background-one', background: true });
+  assert.equal((await client.waitFor((e) => e.req === 18)).type, 'ack');
+
 
   await sidecar.stop();
   sidecar = await start();

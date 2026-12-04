@@ -376,6 +376,14 @@ export function createCodexEngine(ctx) {
       const id = params?.threadId;
       if (!subagents.has(id)) return;
       if (method === 'turn/started') updateSubagent(id, { status: 'running' });
+      if (method === 'item/agentMessage/delta' && typeof params.delta === 'string') {
+        ctx.emit('delta', { message_id: params.itemId, text: params.delta, parent_tool_use_id: `codex:${id}` }, { live: true });
+      }
+      if (method === 'item/completed' && params.item?.type === 'agentMessage') {
+        ctx.emit('assistant_message', {
+          message_id: params.item.id, blocks: [{ kind: 'text', text: params.item.text }], parent_tool_use_id: `codex:${id}`,
+        });
+      }
       if (method === 'turn/completed') recordChildTurn(id, params.turn);
       if (method === 'item/completed' && params.item?.type === 'agentMessage' && params.item.phase === 'final_answer') {
         updateSubagent(id, { detail: params.item.text?.slice(-16000) });
@@ -395,6 +403,12 @@ export function createCodexEngine(ctx) {
       const { last, modelContextWindow } = params.tokenUsage ?? {};
       const used = last?.totalTokens ?? (last?.inputTokens + (last?.outputTokens ?? 0));
       if (Number.isFinite(used)) publishContext(used, modelContextWindow);
+    }
+    const backgroundItem = params.itemId ?? params.item?.id;
+    if (activity.getItem(backgroundItem)?.processId &&
+        (method === 'item/commandExecution/outputDelta' || method === 'item/completed')) {
+      activity.onNotification(method, params);
+      return;
     }
     if (!active) return;
     const { item, turn } = params;
@@ -586,6 +600,53 @@ export function createCodexEngine(ctx) {
   }
 
   return {
+    async listBackgroundTasks() {
+      await initialized;
+      const tasks = [];
+      let cursor;
+      do {
+        const page = await rpc.request('thread/backgroundTerminals/list', { threadId, cursor });
+        for (const { processId, command, itemId, cwd } of page.data) {
+          if (itemId) activity.trackBackground({ id: itemId, type: 'commandExecution', processId, command, cwd, status: 'inProgress' });
+          tasks.push({ id: processId, label: command, item_id: itemId });
+        }
+        cursor = page.nextCursor;
+      } while (cursor);
+      return tasks;
+    },
+    async stopTask(target, background) {
+      if (background) {
+        await initialized;
+        await rpc.request('thread/backgroundTerminals/terminate', { threadId, processId: target });
+        return;
+      }
+      const turns = await readSubagent(target);
+      const turn = turns.at(-1);
+      if (turn?.status !== 'inProgress') throw new Error('This Codex subagent has no active turn.');
+      await rpc.request('turn/interrupt', { threadId: target, turnId: turn.id });
+    },
+    async readSubagentConversation(id) {
+      const turns = await readSubagent(id);
+      const events = [];
+      const emit = (type, fields) => events.push({ type, seq: events.length + 1, ts: 0, ...fields });
+      const projection = createCodexActivity(emit);
+      for (const turn of turns) {
+        for (const item of turn.items ?? []) {
+          if (item.type === 'userMessage') {
+            const text = (item.content ?? []).filter(({ type }) => type === 'text').map(({ text }) => text).join('\n');
+            if (text) emit('user_message', { text, source: 'app' });
+          } else if (item.type === 'agentMessage') {
+            emit('assistant_message', { message_id: item.id, blocks: [{ kind: 'text', text: item.text }] });
+          } else if (item.type === 'commandExecution' && item.status === 'inProgress') {
+            projection.start(item);
+            projection.onNotification('item/commandExecution/outputDelta', { itemId: item.id, delta: item.aggregatedOutput });
+          } else {
+            projection.complete(item);
+          }
+        }
+      }
+      return events;
+    },
     async readSubagentOutput(id) {
       const turns = await readSubagent(id);
       return turns.flatMap(({ items = [] }) => items.flatMap((item) => {

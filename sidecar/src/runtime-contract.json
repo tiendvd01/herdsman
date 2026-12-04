@@ -43,7 +43,9 @@
     "check_reasoning": { "model?": "string|null", "effort": "string|null" },
     "side_question": { "question": "string" },
     "fork_session": {},
-    "read_subagent_output": { "target": "string" },
+    "list_background_tasks": {},
+    "stop_task": { "target": "string", "background?": "boolean" },
+    "read_subagent_output": { "target": "string", "rich?": "boolean" },
     "send_subagent_message": { "target": "string", "message": "string" },
     "shutdown": {}
   },
@@ -56,7 +58,8 @@
     "commands": { "commands": [{ "name": "string", "description?": "string", "argument_hint?": "string", "builtin?": "boolean" }] },
     "forked": { "engine_session_id": "string", "model": "string|null", "permission_mode": "$mode" },
     "side_answer": { "answer": "string" },
-    "subagent_output": { "text": "string" }
+    "background_tasks": { "tasks": [{ "id": "string", "label": "string", "item_id?": "string" }] },
+    "subagent_output": { "text": "string", "events?": ["object"] }
   },
   "events": {
     "history_checkpoint": {},
@@ -67,7 +70,7 @@
     "delta": { "message_id": "string|null", "text": "string", "parent_tool_use_id?": "string|null" },
     "assistant_message": { "message_id": "string|null", "blocks": ["$block"], "parent_tool_use_id?": "string|null" },
     "activity_text": { "activity_id": "string", "activity": ["thinking", "plan", "checklist"], "sections?": ["string"], "section?": "integer", "delta?": "string", "steps?": ["$step"], "complete?": "boolean" },
-    "activity_status": { "activity_id": "string", "label?": "string", "status?": ["pending", "blocked", "running", "completed", "failed", "stopped", "unknown"], "detail?": "string", "background?": "boolean", "agent_id?": "string", "agent_tool_use_id?": "string", "subagent?": "boolean", "agent_prompt?": "string", "agent_model?": "string", "duration_ms?": "number" },
+    "activity_status": { "activity_id": "string", "label?": "string", "status?": ["pending", "blocked", "running", "completed", "failed", "stopped", "unknown"], "detail?": "string", "background?": "boolean", "agent_id?": "string", "agent_tool_use_id?": "string", "task_tool_use_id?": "string", "subagent?": "boolean", "agent_prompt?": "string", "agent_model?": "string", "duration_ms?": "number" },
     "session_notice": { "message": "string", "tone?": ["info", "warning", "error"], "usage_limit?": "object|null" },
     "tool_use": { "tool_use_id": "string", "tool": "string", "input": "object", "parent_tool_use_id?": "string|null", "live_shell?": "boolean", "preview_output?": "boolean" },
     "tool_update": { "tool_use_id": "string", "input?": "object", "progress?": "string" },

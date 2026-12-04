@@ -1,12 +1,31 @@
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, useState } from 'react';
+import { Download } from 'lucide-react';
 import { useQuery } from '@tanstack/react-query';
 import { Alert, AlertDescription } from '@/components/ui/alert';
+import { Button } from '@/components/ui/button';
 import { Spinner } from '@/components/ui/spinner';
+import { toast } from '@/components/ui/toast';
 import { api, errMsg } from '@/lib/api';
 
-export function SessionLog({ terminal }: { terminal: string | null }) {
+export function SessionLog({ sessionId, terminal }: { sessionId: string; terminal: string | null }) {
+  const [exporting, setExporting] = useState(false);
+
+  async function exportDiagnostics() {
+    setExporting(true);
+    try {
+      if (await api.sessionExportDiagnostics(sessionId)) toast('Session diagnostics exported');
+    } catch (e) {
+      toast(errMsg(e), 'error');
+    } finally {
+      setExporting(false);
+    }
+  }
+
   return (
     <div className="flex min-h-0 flex-1 flex-col gap-3 p-4">
+      <Button className="self-end" size="xs" variant="ghost" onClick={exportDiagnostics} disabled={exporting}>
+        <Download /> Export diagnostics
+      </Button>
       {terminal ? (
         <>
           <div className="flex flex-wrap items-center justify-between gap-2">

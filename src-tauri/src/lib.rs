@@ -399,6 +399,8 @@ pub fn run() {
             hc_output::hc_output_read,
             commands::agent_output::agent_tree,
             commands::agent_output::subagent_send,
+            commands::agent_output::session_stop_task,
+            commands::agent_output::session_background_tasks,
             commands::agent_output::subagent_output,
             commands::files::git_history,
             commands::files::git_commit_changes,

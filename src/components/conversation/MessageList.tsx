@@ -6,7 +6,7 @@ import { conversationRows, type ActivityRow, type ItemPosition } from './convers
 import { skipToken, useQuery } from '@tanstack/react-query';
 import { useVirtualizer } from '@tanstack/react-virtual';
 import { AlertCircle, ArrowUp, FileIcon, Info, Terminal, TriangleAlert } from 'lucide-react';
-import { useSessionStore, type Item } from '@/stores/useSessionStore';
+import { useSessionStore, type Item, type SessionView } from '@/stores/useSessionStore';
 import { api, errMsg } from '@/lib/api';
 import { toast } from '@/components/ui/toast';
 import { Attachment, AttachmentContent, AttachmentDescription, AttachmentMedia, AttachmentTitle } from '@/components/ui/attachment';
@@ -33,17 +33,24 @@ function attachmentCountLabel(attachments: ChatAttachment[]) {
   return `${attachments.length} ${name}${attachments.length === 1 ? '' : 's'}`;
 }
 
-export function MessageList({ sessionId, working, agentName }: { sessionId: string; working: boolean; agentName: string }) {
-  const items = useSessionStore((s) => s.sessions[sessionId]?.items);
+export type ConversationTranscript = Pick<SessionView, 'items' | 'streaming'>;
+
+export function MessageList({ sessionId, working, agentName, transcript }: {
+  sessionId: string;
+  working: boolean;
+  agentName: string;
+  transcript?: ConversationTranscript;
+}) {
+  const items = useSessionStore((s) => transcript ? transcript.items : s.sessions[sessionId]?.items);
   const { rows: conversation, userMessageIndices, unansweredActivityKeys } = useMemo(() => conversationRows(items), [items]);
   const count = conversation.length;
-  const hasReply = useSessionStore((s) => !!s.sessions[sessionId]?.streaming?.text);
+  const hasReply = useSessionStore((s) => !!(transcript ? transcript.streaming : s.sessions[sessionId]?.streaming)?.text);
   const [disclosures, setDisclosures] = useState<Map<string, boolean>>(() => new Map());
   useEffect(() => setDisclosures(new Map()), [sessionId]);
   const setOpen = useCallback((key: string, open: boolean) => {
     setDisclosures((previous) => new Map(previous).set(key, open));
   }, []);
-  const hasStream = useSessionStore((s) => !!s.sessions[sessionId]?.streaming);
+  const hasStream = useSessionStore((s) => !!(transcript ? transcript.streaming : s.sessions[sessionId]?.streaming));
   const parentRef = useRef<HTMLDivElement>(null);
   const { stick, awayFromLatest, updateScroll, followLatest } = useMessageScroller(parentRef);
   const [selection, setSelection] = useState<ImageSelection | null>(null);
@@ -82,7 +89,7 @@ export function MessageList({ sessionId, working, agentName }: { sessionId: stri
   });
 
   // Auto-scroll to the bottom while the user is at the bottom.
-  const streamLen = useSessionStore((s) => s.sessions[sessionId]?.streaming?.text.length ?? 0);
+  const streamLen = useSessionStore((s) => (transcript ? transcript.streaming : s.sessions[sessionId]?.streaming)?.text.length ?? 0);
   useEffect(() => {
     if (stick.current) v.scrollToIndex(total - 1, { align: 'end' });
   }, [total, streamLen, v]);
@@ -109,6 +116,7 @@ export function MessageList({ sessionId, working, agentName }: { sessionId: stri
     setHiddenMessageIndex(index);
   }
   function updatePreview() {
+    if (transcript) return;
     const viewport = parentRef.current;
     const firstRow = rows[0];
     const lastRow = rows[rows.length - 1];
@@ -166,6 +174,7 @@ export function MessageList({ sessionId, working, agentName }: { sessionId: stri
       )}
       <MessageScrollerViewport
         ref={parentRef}
+        aria-label={transcript ? 'Subagent conversation' : 'Conversation'}
         onScroll={(e) => {
           updatePreview();
           if (previewScrollTop.current === null) updateScroll(e.currentTarget);
@@ -186,17 +195,17 @@ export function MessageList({ sessionId, working, agentName }: { sessionId: stri
               >
                 <div className={COLUMN}>
                   {entry?.kind === 'activity' ? (
-                    <ActivityGroup row={entry} sessionId={sessionId} startsReply={startsReply} working={working}
+                    <ActivityGroup transcript={transcript} row={entry} sessionId={sessionId} startsReply={startsReply} working={working}
                       replying={hasReply && unansweredActivityKeys.has(entry.key)} disclosures={disclosures} setOpen={setOpen}
                       onSelect={selectImage} openFile={openFile} />
                   ) : entry ? (
-                    <Row sessionId={sessionId} index={entry.index} blockStart={entry.blockStart} blockEnd={entry.blockEnd}
+                    <Row transcript={transcript} sessionId={sessionId} index={entry.index} blockStart={entry.blockStart} blockEnd={entry.blockEnd}
                       startsReply={startsReply} onSelect={selectImage} openFile={openFile}
                       rowKey={entry.key} open={disclosures.get(entry.key)} setOpen={setOpen} />
                   ) : (
                     <Message>
                       <MessageContent>
-                        <StreamRow sessionId={sessionId} show={hasStream || working} working={working} agentName={agentName} openFile={openFile} />
+                        <StreamRow transcript={transcript} sessionId={sessionId} show={hasStream || working} working={working} agentName={agentName} openFile={openFile} />
                       </MessageContent>
                     </Message>
                   )}
@@ -217,7 +226,8 @@ export function MessageList({ sessionId, working, agentName }: { sessionId: stri
   );
 }
 
-const Row = memo(function Row({ sessionId, index, blockStart, blockEnd, startsReply, onSelect, openFile, rowKey, open, setOpen }: ItemPosition & {
+const Row = memo(function Row({ transcript, sessionId, index, blockStart, blockEnd, startsReply, onSelect, openFile, rowKey, open, setOpen }: ItemPosition & {
+  transcript?: ConversationTranscript;
   sessionId: string;
   startsReply: boolean;
   rowKey: string;
@@ -226,7 +236,7 @@ const Row = memo(function Row({ sessionId, index, blockStart, blockEnd, startsRe
   onSelect: (image: ImageSelection) => void;
   openFile: OpenFile;
 }) {
-  const item = useSessionStore((s) => s.sessions[sessionId]?.items[index]);
+  const item = useSessionStore((s) => (transcript ? transcript.items : s.sessions[sessionId]?.items)?.[index]);
   if (!item) return null;
   return (
     <>
@@ -241,7 +251,8 @@ const Row = memo(function Row({ sessionId, index, blockStart, blockEnd, startsRe
   );
 });
 
-function ActivityGroup({ row, sessionId, startsReply, working, replying, disclosures, setOpen, onSelect, openFile }: {
+function ActivityGroup({ transcript, row, sessionId, startsReply, working, replying, disclosures, setOpen, onSelect, openFile }: {
+  transcript?: ConversationTranscript;
   row: ActivityRow;
   sessionId: string;
   startsReply: boolean;
@@ -252,8 +263,8 @@ function ActivityGroup({ row, sessionId, startsReply, working, replying, disclos
   onSelect: (image: ImageSelection) => void;
   openFile: OpenFile;
 }) {
-  const items = useSessionStore(useShallow((s) => row.steps.map(({ index }) => s.sessions[sessionId]?.items[index])));
-  const blocked = useSessionStore((s) => s.sessions[sessionId]?.status === 'blocked');
+  const items = useSessionStore(useShallow((s) => row.steps.map(({ index }) => (transcript ? transcript.items : s.sessions[sessionId]?.items)?.[index])));
+  const blocked = useSessionStore((s) => !transcript && s.sessions[sessionId]?.status === 'blocked');
   const statuses = items.map((item) => item ? stepStatus(item, working && !blocked, row.closed) : 'unknown');
   const hasThinking = items.some((item) => item?.kind === 'assistant' || (item?.kind === 'activity' && item.activity === 'thinking'));
   const autoOpen = hasThinking || (row.firstInTurn && working && !row.closed && !row.answered && !replying);
@@ -524,20 +535,21 @@ function WorkingDetails({ startedAt, workedMs, outputTokens }: { startedAt: numb
   return ` (${formatElapsed(seconds)}${tokens})`;
 }
 
-function StreamRow({ sessionId, show, working, agentName, openFile }: {
+function StreamRow({ transcript, sessionId, show, working, agentName, openFile }: {
   sessionId: string;
+  transcript?: ConversationTranscript;
   show: boolean;
   working: boolean;
   agentName: string;
   openFile: OpenFile;
 }) {
-  const text = useSessionStore((s) => s.sessions[sessionId]?.streaming?.text);
-  const startedAt = useSessionStore((s) => s.sessions[sessionId]?.turnStartedAt);
-  const workedMs = useSessionStore((s) => s.sessions[sessionId]?.turnWorkedMs);
-  const blocked = useSessionStore((s) => s.sessions[sessionId]?.status === 'blocked');
-  const outputTokens = useSessionStore((s) => s.sessions[sessionId]?.turnOutputTokens);
+  const text = useSessionStore((s) => (transcript ? transcript.streaming : s.sessions[sessionId]?.streaming)?.text);
+  const startedAt = useSessionStore((s) => transcript ? undefined : s.sessions[sessionId]?.turnStartedAt);
+  const workedMs = useSessionStore((s) => transcript ? undefined : s.sessions[sessionId]?.turnWorkedMs);
+  const blocked = useSessionStore((s) => !transcript && s.sessions[sessionId]?.status === 'blocked');
+  const outputTokens = useSessionStore((s) => transcript ? undefined : s.sessions[sessionId]?.turnOutputTokens);
   const lastKind = useSessionStore((s) => {
-    const items = s.sessions[sessionId]?.items;
+    const items = transcript ? transcript.items : s.sessions[sessionId]?.items;
     return items?.[items.length - 1]?.kind;
   });
   if (!show) return <div className="h-6" />;
@@ -557,7 +569,7 @@ function StreamRow({ sessionId, show, working, agentName, openFile }: {
             <span>
               {blocked ? 'Waiting for input' : 'Working'}
               {(startedAt != null || workedMs != null) && (
-                <WorkingDetails key={`${sessionId}:${startedAt}`} startedAt={startedAt} workedMs={workedMs ?? 0} outputTokens={outputTokens} />
+                <WorkingDetails key={`${sessionId}:${startedAt}`} startedAt={startedAt ?? null} workedMs={workedMs ?? 0} outputTokens={outputTokens} />
               )}
             </span>
           </div>

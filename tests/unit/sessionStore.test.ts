@@ -64,7 +64,8 @@ describe('applyEvent', () => {
     expect(v.subagents?.task.streaming?.text).toBe('Partial');
     expect(v.streaming).toBeNull();
     applyEvent(v, ev({ seq: 2, type: 'assistant_message', parent_tool_use_id: 'task', message_id: 'child-message', blocks: [{ kind: 'text', text: 'Completed' }] }));
-    expect(v.subagents?.task).toEqual({ entries: ['Completed'] });
+    expect(v.subagents?.task?.items).toMatchObject([{ kind: 'assistant', blocks: [{ kind: 'text', text: 'Completed' }] }]);
+    expect(v.subagents?.task?.streaming).toBeNull();
     expect(v.subagents?.other.streaming?.text).toBe('Parallel');
     expect(v.items).toMatchObject([{ agentId: 'child', agentToolUseId: 'task', status: 'running' }]);
   });

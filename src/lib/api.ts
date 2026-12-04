@@ -2,6 +2,7 @@
 import { Channel, invoke } from '@tauri-apps/api/core';
 import type {
   AccountUsageSnapshot,
+  AgentEvent,
   UsageProvider,
   ModelList,
   SlashCommandInfo,
@@ -308,8 +309,12 @@ export const api = {
   hcOutputRead: (sessionId: string, toolId: string, target: string) =>
     invoke<{ terminal: { address: string; name?: string; state: string; exit_code?: number }; text: string; complete: boolean }>('hc_output_read', { sessionId, toolId, target }),
   terminalRead: (terminal: string, lines = 2000) => invoke<string>('terminal_read', { terminal, lines }),
+  sessionStopTask: (sessionId: string, target: string, terminal = false, background = false) =>
+    invoke<void>('session_stop_task', { sessionId, target, terminal, background }),
+  sessionBackgroundTasks: (sessionId: string) =>
+    invoke<{ id: string; label: string; item_id?: string }[]>('session_background_tasks', { sessionId }),
   subagentOutput: (sessionId: string, target: string) =>
-    invoke<string>('subagent_output', { sessionId, target }),
+    invoke<{ text: string; events?: AgentEvent[] }>('subagent_output', { sessionId, target }),
   subagentSend: (sessionId: string, target: string, message: string, terminal: boolean) =>
     invoke<void>('subagent_send', { sessionId, target, message, terminal }),
   agentTree: (sessionId: string) => invoke<AgentNode | null>('agent_tree', { sessionId }),

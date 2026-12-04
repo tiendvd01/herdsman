@@ -259,7 +259,7 @@ export type AgentEvent = Base &
     | { type: 'delta'; message_id: string | null; text: string; parent_tool_use_id?: string | null }
     | { type: 'assistant_message'; message_id: string | null; blocks: { kind: 'text' | 'thinking'; text: string }[]; parent_tool_use_id?: string | null }
     | { type: 'activity_text'; activity_id: string; activity: ActivityKind; sections?: string[]; section?: number; delta?: string; steps?: ActivityStep[]; complete?: boolean }
-    | { type: 'activity_status'; activity_id: string; label?: string; status?: ActivityStatus; detail?: string; background?: boolean; agent_id?: string; agent_tool_use_id?: string; subagent?: boolean; agent_prompt?: string; agent_model?: string; duration_ms?: number }
+    | { type: 'activity_status'; activity_id: string; label?: string; status?: ActivityStatus; detail?: string; background?: boolean; agent_id?: string; agent_tool_use_id?: string; task_tool_use_id?: string; subagent?: boolean; agent_prompt?: string; agent_model?: string; duration_ms?: number }
     | { type: 'session_notice'; message: string; tone?: 'info' | 'warning' | 'error'; usage_limit?: { resets_at?: number } | null }
     | { type: 'tool_use'; tool_use_id: string; tool: string; input: Record<string, unknown>; parent_tool_use_id?: string | null; live_shell?: boolean; preview_output?: boolean }
     | { type: 'tool_update'; tool_use_id: string; input?: Record<string, unknown>; progress?: string }

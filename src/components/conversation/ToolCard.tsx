@@ -3,7 +3,7 @@ import { FileLink, ToolOutputLinks, type OpenFile } from './fileLinks';
 import { usePathLabel } from '@/lib/homePath';
 import { TruncatedText } from '@/components/ui/truncated-text';
 // A tool call as a collapsible card; Edit/Write show their diff.
-import { useMemo, useState, type ReactNode } from 'react';
+import { useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Bot, ChevronDown, FileText, Globe, Pencil, Search, SquareTerminal, Wrench } from 'lucide-react';
 import type { Item } from '@/stores/useSessionStore';
 import { cn } from '@/lib/utils';
@@ -98,7 +98,7 @@ function searchSources(result: ToolItem['result']) {
   return [...urls.values()];
 }
 
-export function ToolCard({ item, disconnected = false, action, openFile, sessionId, hideOutput = false, disclosure, status }: {
+export function ToolCard({ item, disconnected = false, action, openFile, sessionId, hideOutput = false, disclosure, status, liveDetails = false }: {
   item: ToolItem;
   disconnected?: boolean;
   action?: ReactNode;
@@ -107,6 +107,7 @@ export function ToolCard({ item, disconnected = false, action, openFile, session
   hideOutput?: boolean;
   disclosure?: Disclosure;
   status?: string;
+  liveDetails?: boolean;
 }) {
   const pathLabel = usePathLabel();
   const diff = useMemo(() => toolDiff(item.tool, item.input), [item.tool, item.input]);
@@ -125,7 +126,7 @@ export function ToolCard({ item, disconnected = false, action, openFile, session
     : item.result ? (item.result.status ?? (item.result.is_error ? 'Failed' : 'Succeeded'))
     : disconnected ? 'Status unknown' : 'Pending';
   const pending = shell ? shellStatus === 'running' && !permission : !item.result && !disconnected;
-  const open = disclosure ? disclosure.open ?? false : expanded ?? (pending && !!diff && item.tool !== 'Turn diff');
+  const open = liveDetails || (disclosure ? disclosure.open ?? false : expanded ?? (pending && !!diff && item.tool !== 'Turn diff'));
   const error = shellStatus ? shellStatus === 'failed' : item.result?.is_error;
   const result = item.result;
   const sources = useMemo(() => item.tool === 'WebSearch' ? searchSources(result) : [], [item.tool, result]);
@@ -141,7 +142,12 @@ export function ToolCard({ item, disconnected = false, action, openFile, session
     : shellStatus === 'unknown' ? 'No output recorded.' : 'Waiting for output…';
   const summary = toolSummary(item.tool, item.input, pathLabel);
   const command = item.tool === 'Bash' ? summary : '';
-  const hasDetails = !disclosure || !!(Object.keys(item.input).length || result || shell);
+  const log = useRef<HTMLPreElement>(null);
+  const follow = useRef(true);
+  useLayoutEffect(() => {
+    if (liveDetails && log.current && follow.current) log.current.scrollTop = log.current.scrollHeight;
+  }, [liveDetails, liveOutput, finalOutput]);
+  const hasDetails = !liveDetails && (!disclosure || !!(Object.keys(item.input).length || result || shell));
   const Trigger = hasDetails ? 'button' : 'span';
   const agentName = (item.tool === 'Task' || item.tool === 'Agent') && typeof item.input.subagent_type === 'string' ? item.input.subagent_type : null;
   const path = item.input.file_path ?? diff?.file;
@@ -152,7 +158,7 @@ export function ToolCard({ item, disconnected = false, action, openFile, session
   const output = item.result?.content ?? '';
   const preview = !open && !hideOutput && item.previewOutput
     ? ((finalOutput ?? shell?.output)?.split('\n', 3).join('\n').trimEnd() ?? '') : '';
-  const showFullShellOutput = !!disclosure && item.tool === 'Bash';
+  const showFullShellOutput = (!!disclosure || liveDetails) && item.tool === 'Bash';
   const resultText = output.length > 8000 && !showFullShellOutput
     ? output.slice(0, 8000) + (item.tool === 'Bash' ? '\n… (output truncated)' : '\n…')
     : output || '(no output)';
@@ -263,7 +269,10 @@ export function ToolCard({ item, disconnected = false, action, openFile, session
               {shell.truncated && (liveOutput || (item.previewOutput && finalOutput)) ? (
                 <p className="px-3 pt-2 text-xs text-muted-foreground">{item.previewOutput ? 'Additional output omitted.' : 'Earlier output omitted.'}</p>
               ) : null}
-              {liveOutput ? <pre tabIndex={0} aria-label="Live shell output" className="m-0 max-h-64 overflow-auto whitespace-pre-wrap break-words px-3 py-2 font-mono text-content-code">{liveOutput}</pre> : null}
+              {liveOutput ? <pre ref={liveDetails ? log : undefined} onScroll={liveDetails ? (event) => {
+                const el = event.currentTarget;
+                follow.current = el.scrollHeight - el.scrollTop - el.clientHeight < 24;
+              } : undefined} tabIndex={0} aria-label="Live shell output" className="m-0 max-h-64 overflow-auto whitespace-pre-wrap break-words px-3 py-2 font-mono text-content-code">{liveOutput}</pre> : null}
               {!typedResult && (finalOutput || !liveOutput) ? (
                 <pre
                   tabIndex={0}

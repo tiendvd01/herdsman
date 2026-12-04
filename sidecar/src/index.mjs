@@ -624,7 +624,18 @@ async function onCommand(cmd) {
   }
   if (metadataFailure && !['interrupt', 'shutdown', 'permission_response'].includes(cmd.cmd)) throw metadataFailure;
   switch (cmd.cmd) {
+    case 'list_background_tasks':
+      return { type: 'background_tasks', tasks: await engine.listBackgroundTasks?.() ?? [] };
+    case 'stop_task':
+      if (typeof cmd.target !== 'string' || !cmd.target || !engine.stopTask) {
+        throw new Error('This task cannot be stopped in the current session.');
+      }
+      await engine.stopTask(cmd.target, cmd.background === true);
+      return;
     case 'read_subagent_output':
+      if (cmd.rich && engine.readSubagentConversation) {
+        return { type: 'subagent_output', text: '', events: await engine.readSubagentConversation(cmd.target) };
+      }
       if (!engine.readSubagentOutput) throw new Error('This session does not support reading subagent threads.');
       return { type: 'subagent_output', text: await engine.readSubagentOutput(cmd.target) };
     case 'send_subagent_message':

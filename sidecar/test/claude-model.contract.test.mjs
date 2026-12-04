@@ -392,6 +392,23 @@ test('Claude projects streaming thinking, tool progress, and parallel task lifec
   assert.equal(JSON.stringify(s.events).includes('hidden'), false);
 });
 
+test('Claude stops the selected background shell without interrupting the session', { timeout: 3000 }, async (t) => {
+  const stopped = [];
+  const s = fixture(t, undefined, () => [
+    { type: 'system', subtype: 'task_started', task_id: 'shell', run_id: '1', task_type: 'local_bash', description: 'Run checks' },
+    { type: 'system', subtype: 'task_updated', task_id: 'shell', run_id: '1', patch: { is_backgrounded: true } },
+    result(),
+  ], { async stopTask(id) { stopped.push(id); } });
+  s.engine.prompt('Run checks');
+  await s.waitForTurns(1);
+  const task = s.events.find((event) => event.type === 'activity_status');
+  assert.equal(task.label, 'Run checks');
+  assert.equal(task.background, true);
+  await assert.rejects(s.engine.stopTask('claude-task:shell:0'), /no longer running/);
+  await s.engine.stopTask(task.activity_id);
+  assert.deepEqual(stopped, ['shell']);
+});
+
 test('Claude shows an accepted checklist and plan and leaves the list intact after a failed update', { timeout: 3000 }, async (t) => {
   const call = (id, name, input = {}) => assistant('claude', [{ type: 'tool_use', id, name, input }]);
   const response = (id, tool_use_result, is_error = false) => ({

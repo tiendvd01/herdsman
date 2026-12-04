@@ -366,6 +366,7 @@ async fn send_command(stream: UnixStream, sid: &str, mut cmd: Value) -> AppResul
         Some("fork_session") => "forked",
         Some("side_question") => "side_answer",
         Some("read_subagent_output") => "subagent_output",
+        Some("list_background_tasks") => "background_tasks",
         _ => "ack",
     };
     cmd["req"] = json!(1);
@@ -1233,6 +1234,24 @@ mod tests {
             let (result, ()) = tokio::time::timeout(Duration::from_secs(3), async { tokio::join!(client, server) }).await.unwrap();
             assert_eq!(result.err().as_ref().map(|error| error.code.as_str()), expected);
         }
+    }
+
+    #[tokio::test]
+    async fn command_accepts_background_task_list() {
+        let (bridge, peer) = UnixStream::pair().unwrap();
+        let server = async {
+            let (read, mut write) = peer.into_split();
+            let mut commands = BufReader::new(read).lines();
+            commands.next_line().await.unwrap().unwrap();
+            let hello = json!({"type": "hello", "proto": proto(), "req": 0, "last_seq": 0, "session_id": "test"});
+            write.write_all(format!("{hello}\n").as_bytes()).await.unwrap();
+            let command: Value = serde_json::from_str(&commands.next_line().await.unwrap().unwrap()).unwrap();
+            assert_eq!(command["cmd"], "list_background_tasks");
+            let reply = json!({"type": "background_tasks", "req": 1, "tasks": [{"id": "process", "label": "Run checks", "item_id": "shell"}]});
+            write.write_all(format!("{reply}\n").as_bytes()).await.unwrap();
+        };
+        let (result, ()) = tokio::join!(send_command(bridge, "test", json!({"cmd": "list_background_tasks"})), server);
+        assert_eq!(result.unwrap()["tasks"][0]["item_id"], "shell");
     }
 
     #[tokio::test]

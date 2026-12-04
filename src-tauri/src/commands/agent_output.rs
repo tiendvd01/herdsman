@@ -75,19 +75,8 @@ pub async fn subagent_send(
         return Err(AppError::new("invalid_input", "Choose a subagent and enter a message."));
     }
     if terminal {
-        let session = store::session_get(&st.db.lock(), &session_id)?;
-        let hc = st.hc()?;
-        let all = hc.list(&[], true).await?;
-        let mut parent = all.iter().find(|node| node.address == target && node.state == "live")
-            .and_then(|node| node.parent.as_deref());
-        for _ in 0..=6 {
-            let Some(address) = parent else { break };
-            if session.hc_terminal.as_deref() == Some(address) && target != address {
-                return hc.send(&target, &message).await;
-            }
-            parent = all.iter().find(|node| node.address == address).and_then(|node| node.parent.as_deref());
-        }
-        return Err(AppError::new("subagent_unavailable", "This subagent terminal is unavailable."));
+        let hc = child_terminal(&st, &session_id, &target).await?;
+        return hc.send(&target, &message).await;
     }
     crate::agent::command(&st, &session_id, json!({
         "cmd": "send_subagent_message", "target": target, "message": message,
@@ -95,9 +84,47 @@ pub async fn subagent_send(
 }
 
 #[tauri::command]
-pub async fn subagent_output(st: St<'_>, session_id: String, target: String) -> AppResult<String> {
-    let reply = crate::agent::command(&st, &session_id, json!({
-        "cmd": "read_subagent_output", "target": target,
-    })).await?;
-    Ok(reply.get("text").and_then(|text| text.as_str()).unwrap_or_default().to_owned())
+pub async fn subagent_output(st: St<'_>, session_id: String, target: String) -> AppResult<serde_json::Value> {
+    crate::agent::command(&st, &session_id, json!({
+        "cmd": "read_subagent_output", "target": target, "rich": true,
+    })).await
+}
+
+async fn child_terminal<'a>(st: &'a St<'_>, session_id: &str, target: &str) -> AppResult<&'a crate::hc::Hc> {
+    let session = store::session_get(&st.db.lock(), session_id)?;
+    let hc = st.hc()?;
+    let all = hc.list(&[], true).await?;
+    let mut parent = all.iter().find(|node| node.address == target && node.state == "live")
+        .and_then(|node| node.parent.as_deref());
+    for _ in 0..=6 {
+        let Some(address) = parent else { break };
+        if session.hc_terminal.as_deref() == Some(address) && target != address {
+            return Ok(hc);
+        }
+        parent = all.iter().find(|node| node.address == address).and_then(|node| node.parent.as_deref());
+    }
+    Err(AppError::new("subagent_unavailable", "This subagent terminal is unavailable."))
+}
+
+#[tauri::command]
+pub async fn session_stop_task(
+    st: St<'_>,
+    session_id: String,
+    target: String,
+    terminal: bool,
+    background: bool,
+) -> AppResult<()> {
+    if terminal {
+        let hc = child_terminal(&st, &session_id, &target).await?;
+        return hc.kill(&target).await;
+    }
+    crate::agent::command(&st, &session_id, json!({
+        "cmd": "stop_task", "target": target, "background": background,
+    })).await.map(|_| ())
+}
+
+#[tauri::command]
+pub async fn session_background_tasks(st: St<'_>, session_id: String) -> AppResult<serde_json::Value> {
+    let reply = crate::agent::command(&st, &session_id, json!({ "cmd": "list_background_tasks" })).await?;
+    Ok(reply["tasks"].clone())
 }

@@ -1,0 +1,147 @@
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { afterEach, expect, it, vi } from 'vitest';
+import { SessionTasks } from '@/components/conversation/SessionTasks';
+import { api } from '@/lib/api';
+import type { Session } from '@/lib/types';
+import { useSessionStore, type Item } from '@/stores/useSessionStore';
+
+vi.mock('@/lib/api', () => ({ api: { sessionStopTask: vi.fn() }, errMsg: (error: Error) => error.message }));
+afterEach(() => {
+  cleanup();
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+  useSessionStore.getState().release('session-1');
+});
+
+it('opens a task sheet, retries a failed stop and updates when the selected task stops', async () => {
+  const session = { id: 'session-1', engine: 'claude' } as Session;
+  const shell: Extract<Item, { kind: 'activity_status' }> = {
+    kind: 'activity_status', key: 'one', activityId: 'claude-task:shell:1', label: 'Run checks',
+    status: 'running', detail: 'Waiting for test results', background: true, ts: 0,
+  };
+  const store = useSessionStore.getState();
+  shell.taskToolUseId = 'shell-tool';
+  store.applyEvents('session-1', [
+    { type: 'tool_use', seq: 1, ts: 0, tool_use_id: 'shell-tool', tool: 'Bash', input: { command: 'pnpm test' }, live_shell: true },
+  ]);
+  const second = { ...shell, key: 'two', activityId: 'claude-task:other:1', label: 'Collect results' };
+  vi.stubGlobal('innerHeight', 900);
+  const client = new QueryClient();
+  const behind = vi.fn();
+  const outside = vi.fn();
+  const view = (items: Item[]) => (
+    <QueryClientProvider client={client}>
+      <div data-slot="chat" ref={(element) => {
+        if (element) Object.defineProperty(element, 'clientHeight', { value: 600 });
+      }}>
+        <button onClick={behind}>Chat action</button>
+        <SessionTasks session={session} items={items} />
+      </div>
+      <button onClick={outside}>Outside chat</button>
+    </QueryClientProvider>
+  );
+  vi.mocked(api.sessionStopTask).mockRejectedValueOnce(new Error('Could not stop task')).mockResolvedValueOnce(undefined);
+  const { rerender } = render(view([shell, second]));
+
+  expect(screen.queryByRole('button', { name: /Run checks/ })).toBeNull();
+  expect(screen.getByRole('button', { name: '2 active tasks' }).querySelector('svg.animate-spin')).toBeTruthy();
+  fireEvent.click(screen.getByRole('button', { name: '2 active tasks' }));
+  fireEvent.click(screen.getByRole('button', { name: /Run checks/ }));
+  const panel = screen.getByRole('dialog', { name: 'Run checks' });
+  expect(panel.style.height).toBe('450px');
+  expect(panel.closest('[data-slot="chat"]')).toBeTruthy();
+  expect(panel.getAttribute('aria-modal')).not.toBe('true');
+  const action = screen.getByRole('button', { name: 'Chat action' });
+  fireEvent.pointerDown(action);
+  fireEvent.click(action);
+  expect(behind).toHaveBeenCalledOnce();
+
+  const sheet = within(panel);
+  fireEvent.click(sheet.getByRole('button', { name: 'Collapse task sheet' }));
+  expect(sheet.queryByRole('button', { name: 'Stop' })).toBeNull();
+  fireEvent.click(sheet.getByRole('button', { name: 'Expand task sheet' }));
+
+  const handle = sheet.getByRole('separator', { name: 'Resize task sheet' });
+  fireEvent.pointerDown(handle, { button: 0, clientY: 400, pointerId: 1 });
+  fireEvent.pointerMove(handle, { clientY: 300, pointerId: 1 });
+  fireEvent.pointerUp(handle, { pointerId: 1 });
+  expect(panel.style.height).toBe('550px');
+  fireEvent.pointerDown(handle, { button: 0, clientY: 300, pointerId: 1 });
+  fireEvent.pointerMove(handle, { clientY: 600, pointerId: 1 });
+  fireEvent.pointerUp(handle, { pointerId: 1 });
+  expect(panel.style.height).toBe('250px');
+
+  fireEvent.keyDown(handle, { key: 'Home' });
+  expect(sheet.queryByRole('button', { name: 'Stop' })).toBeNull();
+  fireEvent.keyDown(handle, { key: 'End' });
+  expect(panel.style.height).toBe('584px');
+  fireEvent.doubleClick(handle);
+  expect(panel.style.height).toBe('450px');
+  expect(sheet.getByLabelText('Shell command').textContent).toBe('pnpm test');
+  expect(sheet.getByLabelText('Shell output').textContent).toContain('Waiting for output');
+  act(() => store.applyEvents('session-1', [{ type: 'shell_update', seq: 2, ts: 0, tool_use_id: 'shell-tool', output: 'started\n' }]));
+  expect(sheet.getByLabelText('Live shell output').textContent).toBe('started\n');
+  act(() => store.applyEvents('session-1', [{ type: 'shell_update', seq: 3, ts: 0, tool_use_id: 'shell-tool', output_delta: 'test passed' }]));
+  expect(sheet.getByLabelText('Live shell output').textContent).toBe('started\ntest passed');
+
+  fireEvent.click(sheet.getByRole('button', { name: 'Stop' }));
+  expect((await sheet.findByRole('alert')).textContent).toBe('Could not stop task');
+  fireEvent.click(sheet.getByRole('button', { name: 'Stop' }));
+  await waitFor(() => expect((sheet.getByRole('button', { name: 'Stop requested' }) as HTMLButtonElement).disabled).toBe(true));
+  expect(vi.mocked(api.sessionStopTask).mock.calls).toEqual([
+    ['session-1', 'claude-task:shell:1', undefined, undefined],
+    ['session-1', 'claude-task:shell:1', undefined, undefined],
+  ]);
+
+  fireEvent.keyDown(handle, { key: 'End' });
+  fireEvent.pointerDown(action);
+  fireEvent.click(action);
+  expect(screen.getByRole('dialog', { name: 'Run checks' })).toBeTruthy();
+
+  const outsideButton = screen.getByRole('button', { name: 'Outside chat' });
+  act(() => outsideButton.focus());
+  expect(screen.getByRole('dialog', { name: 'Run checks' })).toBeTruthy();
+  fireEvent.pointerDown(outsideButton, { pointerType: 'mouse', button: 0 });
+  fireEvent.click(outsideButton);
+  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+  expect(outside).toHaveBeenCalledOnce();
+  expect(document.activeElement).toBe(outsideButton);
+  fireEvent.click(screen.getByRole('button', { name: /Run checks/ }));
+  const reopened = screen.getByRole('dialog', { name: 'Run checks' });
+  expect(reopened.style.height).toBe('450px');
+  rerender(view([{ ...shell, status: 'stopped' }, second]));
+  expect(within(reopened).getByText('Stopped')).toBeTruthy();
+  fireEvent.click(within(reopened).getByRole('button', { name: 'Close' }));
+  expect(screen.getByRole('button', { name: '1 active task' })).toBeTruthy();
+  expect(screen.getByRole('button', { name: /Collect results/ })).toBeTruthy();
+});
+
+it('renders the selected Claude subagent with the shared conversation viewport', () => {
+  vi.spyOn(HTMLElement.prototype, 'offsetHeight', 'get').mockImplementation(function (this: HTMLElement) {
+    return this.hasAttribute('data-index') ? 120 : 800;
+  });
+  vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockReturnValue(800);
+  const session = { id: 'session-1', engine: 'claude' } as Session;
+  const store = useSessionStore.getState();
+  const agent: Item = {
+    kind: 'activity_status', key: 'agent', activityId: 'claude-task:child:1', label: 'Review',
+    status: 'running', subagent: true, agentToolUseId: 'agent-tool', prompt: 'Check the tests', ts: 0,
+  };
+  store.applyEvents(session.id, [
+    { type: 'assistant_message', seq: 1, ts: 0, parent_tool_use_id: 'agent-tool', message_id: 'reply',
+      blocks: [{ kind: 'text', text: '**Tests passed**' }] },
+    { type: 'delta', seq: null, ts: 0, parent_tool_use_id: 'agent-tool', message_id: 'live', text: 'Checking coverage' },
+  ]);
+  render(
+    <QueryClientProvider client={new QueryClient()}>
+      <SessionTasks session={session} items={[agent]} />
+    </QueryClientProvider>,
+  );
+  fireEvent.click(screen.getByRole('button', { name: '1 active task' }));
+  fireEvent.click(screen.getByRole('button', { name: /Review/ }));
+  const conversation = within(screen.getByRole('region', { name: 'Subagent conversation' }));
+  expect(conversation.getByText('Check the tests')).toBeTruthy();
+  expect(conversation.getByText('Tests passed').tagName).toBe('STRONG');
+  expect(conversation.getByText('Checking coverage')).toBeTruthy();
+});

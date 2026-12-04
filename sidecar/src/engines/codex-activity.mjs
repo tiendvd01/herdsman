@@ -115,6 +115,15 @@ export function createCodexActivity(emit, recordedActivity) {
   function complete(item, fallbackStatus) {
     if (!item?.id || finished.has(item.id)) return;
     const id = item.id;
+    if (item.type === 'commandExecution' && item.status === 'inProgress' && item.processId && !fallbackStatus) {
+      trackBackground(item);
+      const entry = active.get(id);
+      const output = item.aggregatedOutput;
+      if (entry && typeof output === 'string' && output.length > entry.written) {
+        outputDelta(id, output.slice(entry.written));
+      }
+      return;
+    }
     if (item.type === 'hook') {
       clearTimeout(pendingHooks.get(id));
       pendingHooks.delete(id);
@@ -167,6 +176,7 @@ export function createCodexActivity(emit, recordedActivity) {
     for (const timer of pendingHooks.values()) clearTimeout(timer);
     pendingHooks.clear();
     for (const { item } of active.values()) {
+      if (item.type === 'commandExecution' && item.processId && item.status === 'inProgress') continue;
       complete(item, status === 'completed' && item.type !== 'turnDiff' ? 'unknown' : status);
     }
   }
@@ -240,5 +250,11 @@ export function createCodexActivity(emit, recordedActivity) {
     }
   }
 
-  return { start, complete, finishTurn, onNotification, getItem: (id) => active.get(id)?.item };
+  function trackBackground(item) {
+    start(item);
+    const entry = active.get(item.id);
+    if (entry?.item.type === 'commandExecution') entry.item = { ...entry.item, ...item };
+  }
+
+  return { start, complete, finishTurn, onNotification, trackBackground, getItem: (id) => active.get(id)?.item };
 }

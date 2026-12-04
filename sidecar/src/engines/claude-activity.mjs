@@ -229,13 +229,14 @@ export function trackClaudeTasks(emit) {
     let task = tasks.get(msg.task_id);
     if (msg.run_id && task?.run && msg.run_id < task.run) return;
     if (!task || (msg.run_id && task.run && msg.run_id !== task.run)) {
-      if (task && !task.hidden && active(task.status)) {
+      if (task?.visible && !task.hidden && active(task.status)) {
         emit('activity_status', { activity_id: task.id, status: 'unknown' });
       }
       task = { run: msg.run_id, id: `claude-task:${msg.task_id}:${msg.run_id ?? ''}` };
       tasks.set(msg.task_id, task);
     }
-    if (msg.ambient || msg.skip_transcript || msg.task_type === 'local_bash') task.hidden = true;
+    if (msg.ambient || msg.skip_transcript) task.hidden = true;
+    if (msg.task_type === 'local_bash') task.shell = true;
     if (task.hidden) return;
     const patch = msg.patch ?? {};
     if (msg.task_type === 'local_agent') task.agent = true;
@@ -247,20 +248,32 @@ export function trackClaudeTasks(emit) {
     const detail = taskDetail(msg) || text(patch.error);
     const background = patch.is_backgrounded ?? msg.is_backgrounded;
     if (terminal(task.status) && !finished && !terminal(status)) return;
-    if (!status && !label && !detail && background === undefined) return;
+    task.background = background ?? task.background;
+    task.label = label ?? task.label;
     task.status = status ?? task.status ?? 'running';
+    if (task.shell && !task.visible && !task.background) return;
+    if (!status && !label && !detail && background === undefined) return;
     emit('activity_status', {
-      activity_id: task.id, label, status, background,
+      activity_id: task.id, label: task.visible ? label : task.label,
+      status: task.visible ? status : task.status, background,
+      ...(task.toolUseId && { task_tool_use_id: task.toolUseId }),
       ...(task.agent && { agent_id: msg.task_id, agent_tool_use_id: task.toolUseId }),
       ...(detail && { detail }),
     });
+    task.visible = true;
   }
 
   return {
     update,
+    async stop(activityId, stream) {
+      const entry = [...tasks].find(([, task]) => task.id === activityId && task.visible && !task.hidden && active(task.status));
+      if (!entry) throw new Error('This Claude task is no longer running.');
+      if (typeof stream?.stopTask !== 'function') throw new Error('This Claude SDK does not support stopping tasks.');
+      await stream.stopTask(entry[0]);
+    },
     close() {
       for (const task of tasks.values()) {
-        if (!task.hidden && active(task.status)) {
+        if (task.visible && !task.hidden && active(task.status)) {
           emit('activity_status', { activity_id: task.id, status: 'unknown' });
         }
       }

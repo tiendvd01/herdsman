@@ -102,6 +102,7 @@ export function createClaudeEngine(ctx, runQuery = query) {
   const activity = createClaudeActivity(ctx.emit, ctx.recordedClaudeTodos);
   let input = null;
   let q = null;
+  let tasks;
   let running = false;
   let appliedEffort = null;
   let hasContext = !!ctx.resumeId;
@@ -192,7 +193,7 @@ export function createClaudeEngine(ctx, runQuery = query) {
     q = runQuery({ prompt: input, options });
     running = true;
     const shells = trackClaudeShells(q, ctx.emit);
-    const tasks = trackClaudeTasks(ctx.emit);
+    tasks = trackClaudeTasks(ctx.emit);
     pump(q, shells, tasks).catch((err) => {
       ctx.emit('error', { code: 'engine', message: String(err?.message || err), recoverable: true });
       ctx.onTurnState('error');
@@ -472,6 +473,10 @@ export function createClaudeEngine(ctx, runQuery = query) {
       }
       if (initial) initial.prompt = message;
       input.push(message);
+    },
+    async stopTask(target) {
+      if (!running || !tasks) throw new Error('This Claude session is not running.');
+      await tasks.stop(target, q);
     },
     async sendSubagentMessage(taskId, message) {
       if (!q || typeof q.request !== 'function') throw new Error('This Claude session does not support direct subagent messages.');
