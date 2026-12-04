@@ -255,12 +255,14 @@ function ActivityGroup({ row, sessionId, startsReply, working, replying, disclos
   const items = useSessionStore(useShallow((s) => row.steps.map(({ index }) => s.sessions[sessionId]?.items[index])));
   const blocked = useSessionStore((s) => s.sessions[sessionId]?.status === 'blocked');
   const statuses = items.map((item) => item ? stepStatus(item, working && !blocked, row.closed) : 'unknown');
+  const hasThinking = items.some((item) => item?.kind === 'assistant' || (item?.kind === 'activity' && item.activity === 'thinking'));
+  const autoOpen = hasThinking || (row.firstInTurn && working && !row.closed && !row.answered && !replying);
   const disclosure = (key: string): Disclosure => ({ open: disclosures.get(key), onOpenChange: (open) => setOpen(key, open) });
 
   return (
     <Message className={startsReply ? 'pt-2' : undefined}>
       <MessageContent>
-        <ActivityTrace row={row} statuses={statuses} autoOpen={row.firstInTurn && working && !row.closed && !row.answered && !replying} disclosure={disclosure(row.key)}>
+        <ActivityTrace row={row} statuses={statuses} autoOpen={autoOpen} disclosure={disclosure(row.key)}>
           {row.steps.map(({ key, blockStart, blockEnd }, index) => {
             const item = items[index];
             return item && (
@@ -384,7 +386,7 @@ function ItemView({ item, sessionId, onSelect, openFile, blockStart, blockEnd, d
         <div className="flex flex-col gap-4 pt-2">
           {item.blocks.slice(blockStart, blockEnd).map((b, i) =>
             b.kind === 'thinking' ? (
-              <Reasoning key={i} title="Thinking" disclosure={disclosure} status={status && activityStatusLabel[status]}>
+              <Reasoning key={i} title="Thinking" defaultOpen disclosure={disclosure} status={status && activityStatusLabel[status]}>
                 <p className="whitespace-pre-wrap text-xs text-muted-foreground">{b.text}</p>
               </Reasoning>
             ) : (
@@ -418,7 +420,7 @@ function ItemView({ item, sessionId, onSelect, openFile, blockStart, blockEnd, d
       const thinking = item.activity === 'thinking';
       return (
         <div className="pt-2">
-          <Reasoning title={thinking ? 'Thinking' : 'Proposed plan'} disclosure={disclosure} status={status && activityStatusLabel[status]}>
+          <Reasoning title={thinking ? 'Thinking' : 'Proposed plan'} defaultOpen={thinking} disclosure={disclosure} status={status && activityStatusLabel[status]}>
             <Markdown sessionId={sessionId} text={text} openFile={openFile} />
           </Reasoning>
         </div>

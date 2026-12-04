@@ -733,7 +733,7 @@ function SessionTabPanel({ session, ws, id, tabId, visible }: {
             </TabsList>
           </div>
           <TabsContent forceMount value="chat" hidden={mode !== 'chat'} className={cn(mode === 'chat' && 'flex', contentTabFrame)}>
-            <SessionView session={session} ws={ws} />
+            <SessionView session={session} ws={ws} visible={visible && mode === 'chat'} />
           </TabsContent>
           <TabsContent value="log" className="flex min-h-0 min-w-0 flex-1 flex-col data-[state=inactive]:hidden">
             {visible && mode === 'log' && <SessionLog terminal={session.hc_terminal} />}

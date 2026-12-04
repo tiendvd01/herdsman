@@ -5,7 +5,7 @@ import { api, errMsg } from '@/lib/api';
 import type { Session, Workspace } from '@/lib/types';
 import { useUiStore } from '@/stores/useUiStore';
 import { useSessionStore } from '@/stores/useSessionStore';
-import { useQueryClient } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { qk } from '@/lib/queries';
 import { Button } from '@/components/ui/button';
 import { toast } from '@/components/ui/toast';
@@ -13,11 +13,12 @@ import { useLiveStatus } from '@/components/layout/WorkspaceView';
 import { ENGINE_LABEL } from '@/components/ui/engine-icon';
 import { COLUMN, MessageList } from './MessageList';
 import { EmptySession } from './EmptySession';
+import { BranchPicker, BranchLabel } from '@/components/composer/BranchPicker';
 import { Composer } from '@/components/composer/Composer';
 import { QuestionCard, type UserQuestion } from '@/components/permission/QuestionCard';
 import { PermissionCard } from '@/components/permission/PermissionCard';
 
-export function SessionView({ session, ws }: { session: Session; ws: Workspace }) {
+export function SessionView({ session, ws, visible = true }: { session: Session; ws: Workspace; visible?: boolean }) {
   const qc = useQueryClient();
   const view = useSessionStore((s) => s.sessions[session.id]);
   const status = useLiveStatus(session);
@@ -27,6 +28,25 @@ export function SessionView({ session, ws }: { session: Session; ws: Workspace }
   const [nonce, setNonce] = useState(0);
   const agentName = ENGINE_LABEL[session.engine] ?? 'Agent';
   const historyOnly = ws.deleted_at != null;
+
+  const watchCheckout = visible && !historyOnly && ws.dir_kind === 'project';
+  const { data: checkout, refetch: refetchCheckout } = useQuery({
+    queryKey: qk.projectCheckout(ws.project_id),
+    queryFn: () => api.projectCheckout(ws.project_id),
+    enabled: watchCheckout,
+    refetchInterval: 5000,
+  });
+  useEffect(() => {
+    if (!watchCheckout) return;
+    const refresh = () => { void refetchCheckout(); };
+    refresh();
+    window.addEventListener('focus', refresh);
+    return () => window.removeEventListener('focus', refresh);
+  }, [watchCheckout, refetchCheckout]);
+
+  const branch = ws.dir_kind === 'project'
+    ? checkout?.kind === 'branch' ? checkout.name : checkout ? 'Detached HEAD' : null
+    : ws.worktree_removed ? null : ws.branch;
 
   useEffect(() => {
     let active = true;
@@ -130,6 +150,9 @@ export function SessionView({ session, ws }: { session: Session; ws: Workspace }
         onNeedResume={needsResume ? resume : undefined}
         agentName={agentName}
         firstPrompt={!!isEmpty}
+        branch={branch && (ws.dir_kind === 'project'
+          ? <BranchPicker projectId={ws.project_id} label={branch} current={checkout?.kind === 'branch' ? checkout.name : undefined} />
+          : <BranchLabel label={branch} />)}
       />}
     </div>
   );

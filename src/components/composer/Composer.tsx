@@ -1,6 +1,6 @@
 import { TruncatedText } from '@/components/ui/truncated-text';
 // Message box: send, paste/attach images, slash commands, interrupt a turn; permission mode.
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { ArrowUp, FileIcon, Gauge, ImageIcon, Maximize2, Minimize2, Paperclip, Square, X } from 'lucide-react';
 import { create } from 'zustand';
 import { skipToken, useIsMutating, useQuery, useQueryClient } from '@tanstack/react-query';
@@ -192,6 +192,7 @@ export function Composer({
   onNeedResume,
   agentName = 'Agent',
   firstPrompt,
+  branch,
 }: {
   session: Session;
   status: SessionStatus;
@@ -200,6 +201,7 @@ export function Composer({
   onNeedResume?: () => Promise<void>;
   agentName?: string;
   firstPrompt?: boolean;
+  branch?: ReactNode;
 }) {
   const modelList = useModelList(session.id).data;
   const reportedModel = useSessionStore((s) => s.sessions[session.id]?.model);
@@ -477,7 +479,7 @@ export function Composer({
   const showStop = working && !sessionCommand;
 
   return (
-    <div className={cn(COLUMN, 'flex flex-col gap-1.5 pb-6', expanded ? 'min-h-0 shrink' : 'shrink-0')}>
+    <div className={cn(COLUMN, 'flex flex-col gap-1.5', branch ? 'pb-2' : 'pb-6', expanded ? 'min-h-0 shrink' : 'shrink-0')}>
       {sideQuestion && !sideQuestion.hidden && (
         <Alert role="region" aria-label="Side question" className="flex max-h-48 flex-col gap-1 overflow-y-auto" variant={sideQuestion.error ? 'destructive' : 'default'}>
           <div className="flex items-center justify-between gap-2">
@@ -703,6 +705,11 @@ export function Composer({
           </Button>
         </PromptInputFooter>
       </PromptInput>
+      {branch && (
+        <div className="flex min-w-0 shrink-0 items-center px-1 text-xs text-muted-foreground">
+          {branch}
+        </div>
+      )}
     </div>
   );
 }

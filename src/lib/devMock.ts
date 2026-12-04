@@ -64,6 +64,7 @@ let mockSeq = 1000;
 export function installDevMock() {
   const fileContents = new Map<string, string>();
   const postscripts = new Map<string, string>();
+  const projectBranches = new Map<string, string>();
   const sampleFile = (path: string) => path === 'README.md' ? '# Herdsman\n\nA workspace for coding agents.\n' : 'export const workspace = "Herdsman";\n';
   mockWindows('main');
   mockIPC(
@@ -281,8 +282,16 @@ export function installDevMock() {
           return `@@ -1 +1 @@\n-# Agent workspace\n+# Herdsman at commit ${a.commit}`;
         case 'file_diff':
           return '@@ -1 +1 @@\n-# Agent workspace\n+# Herdsman';
-        case 'git_branches':
-          return { is_repo: true, branches: ['main', 'develop'], checked_out: ['main'], default_branch: 'main', current: 'main' };
+        case 'git_branches': {
+          const current = projectBranches.get(a.projectId) ?? 'main';
+          return { is_repo: true, branches: ['main', 'develop'], checked_out: [current], default_branch: 'main', current };
+        }
+        case 'project_checkout':
+          return { kind: 'branch', name: projectBranches.get(a.projectId) ?? 'main' };
+        case 'project_switch_branch':
+          if (!['main', 'develop'].includes(a.branch)) throw new Error('Branch is no longer available');
+          projectBranches.set(a.projectId, a.branch);
+          return;
         case 'plugin:webview|set_webview_zoom':
           throw new Error('Native webview zoom is unavailable in the browser preview');
         case 'history_stored': {

@@ -7,6 +7,9 @@ import { RightPanel } from '@/components/panels/RightPanel';
 import { GitHistoryRows } from '@/components/panels/GitHistoryRows';
 import { materialFileIcon } from '@/components/files/materialFileIcons';
 import { WorkspaceView } from '@/components/layout/WorkspaceView';
+import { SessionView } from '@/components/conversation/SessionView';
+import type { Session, Workspace } from '@/lib/types';
+import { Sidebar } from '@/components/layout/Sidebar';
 import { TooltipProvider } from '@/components/ui/tooltip';
 import { runTabShortcut } from '@/lib/keyboardShortcuts';
 import { api } from '@/lib/api';
@@ -17,14 +20,17 @@ import { useUiStore } from '@/stores/useUiStore';
 vi.mock('@/lib/api', () => ({
   api: {
     projectList: vi.fn(), filesChanged: vi.fn(), fileDiff: vi.fn(), gitHistory: vi.fn(async () => null),
-    commitChanges: vi.fn(), commitFileDiff: vi.fn(),
+    commitChanges: vi.fn(), commitFileDiff: vi.fn(), projectCheckout: vi.fn(),
+    gitBranches: vi.fn(), projectSwitchBranch: vi.fn(),
+    sessionOpen: vi.fn(async () => {}), sessionCloseView: vi.fn(async () => {}),
+    sessionListModels: vi.fn(async () => ({ models: [] })),
+    sessionListCommands: vi.fn(async () => ({ commands: [] })),
   },
   errMsg: String,
 }));
 vi.mock('@/components/files/FileEditor', () => ({
   FileEditor: ({ file }: { file: { draft: string } }) => <div>{file.draft}</div>,
 }));
-vi.mock('@/components/conversation/SessionView', () => ({ SessionView: () => null }));
 
 // Shiki's WASM loader uses Blob.stream, which jsdom does not implement.
 beforeAll(() => vi.stubGlobal('Blob', Blob));
@@ -37,6 +43,83 @@ beforeEach(() => {
     sidebarOpen: false, sessionByWorkspace: {}, tempTabs: {}, statuses: {},
   });
   useFileStore.setState({ tabs: [], diffs: [], active: {} });
+});
+
+it('shows and refreshes the checkout below the chat composer', async () => {
+  const client = new QueryClient({ defaultOptions: { queries: { staleTime: Infinity, retry: false } } });
+  client.setQueryData(qk.projects, [
+    { id: 'p1', name: 'Shared project', path: '/shared' },
+    { id: 'p2', name: 'Worktree project', path: '/worktree-project' },
+  ]);
+  client.setQueryData(qk.workspaces('p1', true), [
+    { id: 'w1', name: 'Shared workspace', dir_kind: 'project' },
+  ]);
+  client.setQueryData(qk.workspaces('p2', true), [
+    { id: 'w2', name: 'Worktree workspace', dir_kind: 'worktree', branch: 'existing' },
+  ]);
+  useUiStore.setState({ sidebarOpen: true });
+  const fetchCheckout = vi.mocked(api.projectCheckout);
+  fetchCheckout.mockResolvedValue({ kind: 'branch', name: 'main' });
+
+  const session = { id: 's1', engine: 'claude', permission_mode: 'ask' } as Session;
+  const ws = { id: 'w1', project_id: 'p1', dir_kind: 'project' } as Workspace;
+  const view = (workspace: Workspace) => (
+    <QueryClientProvider client={client}>
+      <TooltipProvider><Sidebar /><SessionView session={session} ws={workspace} /></TooltipProvider>
+    </QueryClientProvider>
+  );
+  const { rerender } = render(view(ws));
+
+  const branch = await screen.findByText('main');
+  const form = screen.getByRole('textbox').closest('form');
+  expect(form?.nextElementSibling?.contains(branch)).toBe(true);
+  expect(branch.closest('nav')).toBeNull();
+  expect(fetchCheckout).toHaveBeenCalledWith('p1');
+  expect(fetchCheckout).not.toHaveBeenCalledWith('p2');
+
+  fetchCheckout.mockResolvedValue({ kind: 'detached' });
+  fireEvent.focus(window);
+  expect(await screen.findByText('Detached HEAD')).toBeTruthy();
+  expect(screen.queryByText('main')).toBeNull();
+
+  rerender(view({ ...ws, id: 'w2', project_id: 'p2', dir_kind: 'worktree', branch: 'existing' }));
+  expect(form?.nextElementSibling?.contains(screen.getByText('existing'))).toBe(true);
+  expect(fetchCheckout).not.toHaveBeenCalledWith('p2');
+});
+
+it('switches the shared project checkout for all project-folder sessions', async () => {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const ws = { id: 'w1', project_id: 'p1', dir_kind: 'project' } as Workspace;
+  const session = { id: 's1', engine: 'claude', permission_mode: 'ask' } as Session;
+  const checkout = vi.mocked(api.projectCheckout);
+  checkout.mockResolvedValue({ kind: 'branch', name: 'main' });
+  vi.mocked(api.gitBranches).mockResolvedValue({
+    is_repo: true, branches: ['main', 'develop', 'occupied'], checked_out: ['main', 'occupied'],
+    current: 'main', default_branch: 'main',
+  });
+  vi.mocked(api.projectSwitchBranch).mockImplementation(async () => {
+    checkout.mockResolvedValue({ kind: 'branch', name: 'develop' });
+  });
+
+  render(
+    <QueryClientProvider client={client}>
+      <TooltipProvider>
+        <SessionView session={session} ws={ws} />
+        <SessionView session={{ ...session, id: 's2' }} ws={{ ...ws, id: 'w2' }} visible={false} />
+        <SessionView session={{ ...session, id: 's3' }} ws={{ ...ws, id: 'w3', dir_kind: 'worktree', branch: 'occupied' }} />
+      </TooltipProvider>
+    </QueryClientProvider>,
+  );
+
+  const [trigger] = await screen.findAllByRole('button', { name: 'Switch branch (main)' });
+  fireEvent.keyDown(trigger, { key: 'Enter' });
+  const occupied = await screen.findByRole('menuitemradio', { name: /occupied/ });
+  expect(occupied.getAttribute('aria-disabled')).toBe('true');
+  fireEvent.click(await screen.findByRole('menuitemradio', { name: 'develop' }));
+
+  expect(await screen.findAllByRole('button', { name: 'Switch branch (develop)' })).toHaveLength(2);
+  expect(api.projectSwitchBranch).toHaveBeenCalledExactlyOnceWith('p1', 'develop');
+  expect(screen.getByText('occupied')).toBeTruthy();
 });
 
 it('keeps the list open and separates diff tabs from other files, workspaces and editor drafts', async () => {

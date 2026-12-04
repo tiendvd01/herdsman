@@ -354,6 +354,8 @@ pub fn run() {
             commands::workspaces::workspace_unarchive,
             commands::workspaces::workspace_delete,
             commands::workspaces::git_branches,
+            commands::workspaces::project_checkout,
+            commands::workspaces::project_switch_branch,
             commands::sessions::session_history,
             commands::sessions::session_create,
             commands::sessions::session_side_question,

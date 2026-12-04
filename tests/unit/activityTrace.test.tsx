@@ -84,7 +84,11 @@ it('replays each step once and keeps resolved questions and reply text as group 
   expect(live.map((row) => row.kind === 'activity' ? row.steps.length : row.kind)).toEqual([1, 2, 'message', 8, 'message']);
   render(<MessageList sessionId={sessionId} working={false} agentName="Claude" />);
   expect(screen.getByText('Progress update')).toBeTruthy();
-  expect(screen.getAllByRole('button', { name: /Activity ·/ }).map((button) => button.getAttribute('aria-expanded'))).toEqual(['false', 'false', 'false']);
+  expect(screen.getAllByRole('button', { name: /Activity ·/ }).map((button) => button.getAttribute('aria-expanded'))).toEqual(['false', 'true', 'true']);
+  const thinking = screen.getByText('Summary of earlier steps').closest('details');
+  expect(thinking?.open).toBe(true);
+  fireEvent.click(within(thinking!).getByText('Thinking'));
+  expect(thinking?.open).toBe(false);
 });
 
 it('keeps known interruption distinct from missing results and updates late results in place', () => {

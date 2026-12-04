@@ -243,6 +243,10 @@ export const api = {
   workspaceDelete: (id: string, removeWorktreeDir: boolean, confirmDirty = false) =>
     invoke<void>('workspace_delete', { id, removeWorktreeDir, confirmDirty }),
   gitBranches: (projectId: string) => invoke<BranchInfo>('git_branches', { projectId }),
+  projectSwitchBranch: (projectId: string, branch: string) =>
+    invoke<void>('project_switch_branch', { projectId, branch }),
+  projectCheckout: (projectId: string) =>
+    invoke<{ kind: 'branch'; name: string } | { kind: 'detached' } | null>('project_checkout', { projectId }),
 
   sessionHistory: (workspaceId: string) => invoke<Session[]>('session_history', { workspaceId }),
   sessionGet: (id: string) => invoke<Session>('session_get', { id }),

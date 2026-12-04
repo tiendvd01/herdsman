@@ -165,6 +165,29 @@ pub async fn current_branch(dir: &Path) -> Option<String> {
     reference.trim_end().strip_prefix("refs/heads/").map(str::to_owned)
 }
 
+#[derive(Debug, PartialEq, serde::Serialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum Checkout {
+    Branch { name: String },
+    Detached,
+}
+
+pub async fn checkout(dir: &Path) -> Option<Checkout> {
+    if let Some(name) = current_branch(dir).await {
+        return Some(Checkout::Branch { name });
+    }
+    git(dir, &["rev-parse", "--verify", "HEAD"]).await.ok()?;
+    Some(Checkout::Detached)
+}
+
+pub async fn switch_branch(dir: &Path, branch: &str) -> AppResult<()> {
+    if branch.starts_with('-') || !branches(dir).await?.iter().any(|name| name == branch) {
+        return Err(AppError::new("branch_unavailable", format!("Branch '{branch}' is no longer available")));
+    }
+    git(dir, &["switch", "--no-guess", "--no-overwrite-ignore", "--", branch]).await?;
+    Ok(())
+}
+
 pub async fn default_branch(dir: &Path, branches: &[String]) -> Option<String> {
     let remote_head = git(dir, &["symbolic-ref", "--quiet", "refs/remotes/origin/HEAD"]).await.ok();
     let origin_default = remote_head.as_deref().and_then(|name| name.trim_end().strip_prefix("refs/remotes/origin/"));
@@ -404,6 +427,49 @@ mod tests {
         git(p, &["add", "."]).await.unwrap();
         git(p, &["commit", "-m", "init"]).await.unwrap();
         dir
+    }
+
+    #[tokio::test]
+    async fn checkout_tracks_branch_switches_and_detached_head() {
+        let repo = init_repo().await;
+        let dir = repo.path();
+        assert_eq!(
+            checkout(dir).await,
+            Some(Checkout::Branch { name: "main".into() })
+        );
+        git(dir, &["switch", "-c", "feature/login"]).await.unwrap();
+        assert_eq!(
+            checkout(dir).await,
+            Some(Checkout::Branch { name: "feature/login".into() })
+        );
+        git(dir, &["switch", "--detach"]).await.unwrap();
+        assert_eq!(checkout(dir).await, Some(Checkout::Detached));
+        let outside = tempfile::tempdir().unwrap();
+        assert_eq!(checkout(outside.path()).await, None);
+    }
+
+    #[tokio::test]
+    async fn switch_branch_preserves_conflicting_edits_and_respects_worktrees() {
+        let repo = init_repo().await;
+        let dir = repo.path();
+        git(dir, &["switch", "-c", "feature"]).await.unwrap();
+        let readme = dir.join("README.md");
+        std::fs::write(&readme, "feature\n").unwrap();
+        git(dir, &["commit", "-am", "feature"]).await.unwrap();
+
+        switch_branch(dir, "main").await.unwrap();
+        assert_eq!(current_branch(dir).await.as_deref(), Some("main"));
+        assert!(switch_branch(dir, "HEAD").await.is_err());
+        std::fs::write(&readme, "local\n").unwrap();
+        assert!(switch_branch(dir, "feature").await.is_err());
+        assert_eq!(std::fs::read_to_string(&readme).unwrap(), "local\n");
+        assert_eq!(current_branch(dir).await.as_deref(), Some("main"));
+
+        std::fs::write(&readme, "hello\n").unwrap();
+        let worktrees = tempfile::tempdir().unwrap();
+        worktree_add_existing(dir, &worktrees.path().join("feature"), "feature").await.unwrap();
+        assert!(switch_branch(dir, "feature").await.is_err());
+        assert_eq!(current_branch(dir).await.as_deref(), Some("main"));
     }
 
     #[tokio::test]

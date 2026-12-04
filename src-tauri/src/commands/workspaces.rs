@@ -320,6 +320,18 @@ pub struct BranchInfo {
 }
 
 #[tauri::command]
+pub async fn project_checkout(st: St<'_>, project_id: String) -> AppResult<Option<git::Checkout>> {
+    let project = store::project_get(&st.db.lock(), &project_id)?;
+    Ok(git::checkout(Path::new(&project.path)).await)
+}
+
+#[tauri::command]
+pub async fn project_switch_branch(st: St<'_>, project_id: String, branch: String) -> AppResult<()> {
+    let project = store::project_get(&st.db.lock(), &project_id)?;
+    git::switch_branch(Path::new(&project.path), &branch).await
+}
+
+#[tauri::command]
 pub async fn git_branches(st: St<'_>, project_id: String) -> AppResult<BranchInfo> {
     let p = store::project_get(&st.db.lock(), &project_id)?;
     let dir = Path::new(&p.path);
