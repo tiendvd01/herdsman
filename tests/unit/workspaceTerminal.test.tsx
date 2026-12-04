@@ -166,16 +166,18 @@ describe('workspace launcher', () => {
     fireEvent.click(screen.getByRole('menuitem', { name: 'Terminal' }));
     const terminal = await screen.findByRole('tab', { name: 'Terminal t1' });
     expect(api.workspaceTerminalCreate).toHaveBeenCalledWith('w1');
-    expect(await screen.findByText('Connected to t1')).toBeTruthy();
+    const connection = await screen.findByText('Connected to t1');
 
     const shortcut = IS_MAC ? { metaKey: true } : { ctrlKey: true };
     fireEvent.keyDown(terminal, { ...shortcut, code: 'Digit1' });
-    expect(screen.queryByText('Connected to t1')).toBeNull();
+    expect(connection.closest('[role="tabpanel"][hidden]')).toBeTruthy();
     fireEvent.keyDown(window, { ...shortcut, code: 'Digit2' });
-    expect(await screen.findByText('Connected to t1')).toBeTruthy();
+    expect(screen.getByText('Connected to t1')).toBe(connection);
+    expect(connection.closest('[role="tabpanel"][hidden]')).toBeNull();
     fireEvent.keyDown(window, { ...shortcut, code: 'KeyW' });
     expect(screen.queryByRole('alertdialog')).toBeNull();
     await waitFor(() => expect(screen.queryByRole('tab', { name: 'Terminal t1' })).toBeNull());
+    expect(screen.queryByText('Connected to t1')).toBeNull();
     expect(api.workspaceTerminalStop).toHaveBeenCalledWith('w1', 't1');
     expect(api.workspaceTerminalStop).toHaveBeenCalledTimes(1);
     const agent = screen.getByRole('tab', { name: /Existing agent/ });

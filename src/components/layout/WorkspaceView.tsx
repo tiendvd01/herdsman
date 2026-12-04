@@ -658,16 +658,14 @@ function WorkspacePane({ project, ws, visible }: { project: Project; ws?: Worksp
           id={domId(sessionKey(session.id), 'panel')} tabId={domId(sessionKey(session.id), 'tab')}
           visible={session.id === visibleSession?.id} />
       ))}
-      {selectedTerminal && ws ? (
-        <div role="tabpanel" id={domId(terminalKey(selectedTerminal.address), 'panel')}
-          aria-labelledby={domId(terminalKey(selectedTerminal.address), 'tab')}
-          className={cn('flex', contentTabFrame)}>
-          <Suspense fallback={<Spinner label="Opening terminal" className="m-3 text-muted-foreground" />}>
-            <WorkspaceTerminal key={selectedTerminal.address} workspaceId={ws.id} address={selectedTerminal.address}
-              live={selectedTerminal.state === 'live'} />
-          </Suspense>
-        </div>
-      ) : null}
+      {ws && terminals.map((terminal) => {
+        const key = terminalKey(terminal.address);
+        return (
+          <TerminalTabPanel key={key} terminal={terminal} workspaceId={ws.id}
+            id={domId(key, 'panel')} tabId={domId(key, 'tab')}
+            visible={visible && selectedTerminal?.address === terminal.address} />
+        );
+      })}
       {selectedFile ? (
         <div role="tabpanel" id={domId(fileKey(selectedFile.id), 'panel')} aria-labelledby={domId(fileKey(selectedFile.id), 'tab')}
           className={cn('flex', contentTabFrame)}>
@@ -681,7 +679,7 @@ function WorkspacePane({ project, ws, visible }: { project: Project; ws?: Worksp
         </div>
       ) : null}
       {order.filter((key) => !key.startsWith('session:')
-        && key !== (selectedTerminal && terminalKey(selectedTerminal.address))
+        && !key.startsWith('terminal:')
         && key !== (selectedFile && fileKey(selectedFile.id))
         && key !== (selectedDiff && diffKey(selectedDiff.id))).map((key) => (
         <div key={key} role="tabpanel" id={domId(key, 'panel')} aria-labelledby={domId(key, 'tab')} hidden />
@@ -698,6 +696,29 @@ function WorkspacePane({ project, ws, visible }: { project: Project; ws?: Worksp
         </Empty>
       )}
       {empty && !canCreateSession && <CreateWorkspaceEmptyState projects={[project]} />}
+    </div>
+  );
+}
+
+function TerminalTabPanel({ terminal, workspaceId, id, tabId, visible }: {
+  terminal: WorkspaceTerminalRef;
+  workspaceId: string;
+  id: string;
+  tabId: string;
+  visible: boolean;
+}) {
+  const [opened, setOpened] = useState(visible);
+  if (visible && !opened) setOpened(true);
+
+  return (
+    <div role="tabpanel" id={id} aria-labelledby={tabId}
+      hidden={!visible} className={cn(visible && 'flex', contentTabFrame)}>
+      {opened && (
+        <Suspense fallback={<Spinner label="Opening terminal" className="m-3 text-muted-foreground" />}>
+          <WorkspaceTerminal workspaceId={workspaceId} address={terminal.address}
+            live={terminal.state === 'live'} visible={visible} />
+        </Suspense>
+      )}
     </div>
   );
 }

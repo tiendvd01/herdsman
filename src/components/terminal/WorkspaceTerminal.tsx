@@ -12,10 +12,11 @@ import { Button } from '@/components/ui/button';
 
 let nextFontAlias = 0;
 
-export default function WorkspaceTerminal({ workspaceId, address, live }: {
+export default function WorkspaceTerminal({ workspaceId, address, live, visible = true }: {
   workspaceId?: string;
   address: string;
   live: boolean;
+  visible?: boolean;
 }) {
   const container = useRef<HTMLDivElement>(null);
   const renderer = useRef<{ terminal: Terminal; fit: FitAddon }>();
@@ -59,8 +60,7 @@ export default function WorkspaceTerminal({ workspaceId, address, live }: {
       throw error;
     }
     renderer.current = { terminal, fit };
-    fit.fit();
-    terminal.focus();
+    if (!element.closest('[hidden]')) fit.fit();
 
     let connected = false;
     let inputQueue = Promise.resolve();
@@ -76,7 +76,9 @@ export default function WorkspaceTerminal({ workspaceId, address, live }: {
     const resize = terminal.onResize(({ rows, cols }) => {
       if (connected) void api.workspaceTerminalResize(id, rows, cols).catch(report);
     });
-    const observer = new ResizeObserver(() => fit.fit());
+    const observer = new ResizeObserver(([entry]) => {
+      if (entry.contentRect.width && entry.contentRect.height) fit.fit();
+    });
     observer.observe(element);
 
     const onOutput = (buffer: ArrayBuffer) => {
@@ -108,6 +110,10 @@ export default function WorkspaceTerminal({ workspaceId, address, live }: {
       void attachment.then(() => api.workspaceTerminalDetach(id)).catch(() => {});
     };
   }, [workspaceId, address, attempt]);
+
+  useEffect(() => {
+    if (visible) renderer.current?.terminal.focus();
+  }, [visible, workspaceId, address, attempt]);
 
   useEffect(() => {
     const view = renderer.current;
@@ -171,7 +177,7 @@ export default function WorkspaceTerminal({ workspaceId, address, live }: {
     if (options.fontFamily === fontFamily && options.fontSize === fontSize) return;
     options.fontFamily = fontFamily;
     options.fontSize = fontSize;
-    view.fit.fit();
+    if (!container.current?.closest('[hidden]')) view.fit.fit();
   }, [fontFamily, fontSize]);
 
   return (
