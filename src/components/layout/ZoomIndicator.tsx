@@ -1,4 +1,4 @@
-// Spec 006: a short-lived pill showing the zoom level or text size right after it changes.
+// a short-lived pill showing the zoom level or text size right after it changes.
 import { useEffect, useState } from 'react';
 import { contentAtLimit, contentPx, formatZoom, zoomAtLimit } from '@/lib/uiZoom';
 import { useUiStore } from '@/stores/useUiStore';

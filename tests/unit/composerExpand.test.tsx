@@ -1,4 +1,4 @@
-// Spec 012: expand button in the composer — toggle, keeps text, Esc collapses before interrupt, send collapses.
+// expand button in the composer — toggle, keeps text, Esc collapses before interrupt, send collapses.
 import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
@@ -248,19 +248,19 @@ describe('Composer expand', () => {
     vi.mocked(api.sessionListCommands).mockResolvedValue({
       commands: [
         { name: 'compact', description: 'Compact context', argument_hint: '', builtin: true },
-        { name: 'speckit-plan', description: 'Plan the feature', argument_hint: '', builtin: false },
+        { name: 'feature-plan', description: 'Plan the feature', argument_hint: '', builtin: false },
       ],
     });
     renderComposer();
     fireEvent.change(box(), { target: { value: '/' } });
-    await waitFor(() => expect(screen.getByRole('option', { name: /speckit-plan/ })).toBeTruthy());
+    await waitFor(() => expect(screen.getByRole('option', { name: /feature-plan/ })).toBeTruthy());
     const opts = screen.getAllByRole('option').map((o) => o.textContent);
-    expect(opts[0]).toContain('/speckit-plan');
+    expect(opts[0]).toContain('/feature-plan');
     expect(opts[1]).toContain('/compact');
 
-    fireEvent.change(box(), { target: { value: '/spec' } });
+    fireEvent.change(box(), { target: { value: '/feat' } });
     fireEvent.keyDown(box(), { key: 'Enter' });
-    expect(box().value).toBe('/speckit-plan ');
+    expect(box().value).toBe('/feature-plan ');
   });
 
   it('falls back to the built-in list when the engine cannot report commands', async () => {
@@ -273,25 +273,25 @@ describe('Composer expand', () => {
 
   it('finds Codex skills from either prefix and sends the native skill name with the request', async () => {
     vi.mocked(api.sessionListCommands).mockResolvedValue({
-      commands: [{ name: 'speckit-plan', description: 'Plan the feature', argument_hint: '', builtin: false }],
+      commands: [{ name: 'feature-plan', description: 'Plan the feature', argument_hint: '', builtin: false }],
     });
     renderComposer('idle', false, 'codex');
-    fireEvent.change(box(), { target: { value: '/spec' } });
-    expect(await screen.findByRole('option', { name: /\$speckit-plan.*Plan the feature/ })).toBeTruthy();
+    fireEvent.change(box(), { target: { value: '/feat' } });
+    expect(await screen.findByRole('option', { name: /\$feature-plan.*Plan the feature/ })).toBeTruthy();
     fireEvent.keyDown(box(), { key: 'Enter' });
-    expect(box().value).toBe('$speckit-plan ');
-    fireEvent.change(box(), { target: { value: '$speckit-plan include milestones' } });
+    expect(box().value).toBe('$feature-plan ');
+    fireEvent.change(box(), { target: { value: '$feature-plan include milestones' } });
     fireEvent.keyDown(box(), { key: 'Enter' });
     await waitFor(() => expect(api.sessionPromptQueue).toHaveBeenNthCalledWith(1, 's1', {
-      kind: 'enqueue', message_id: expect.any(String), text: '$speckit-plan include milestones', images: [],
+      kind: 'enqueue', message_id: expect.any(String), text: '$feature-plan include milestones', images: [],
     }));
     await waitFor(() => expect(box().value).toBe(''));
 
-    fireEvent.change(box(), { target: { value: '$speckit-plan' } });
-    expect(screen.getByRole('option', { name: /\$speckit-plan/ })).toBeTruthy();
+    fireEvent.change(box(), { target: { value: '$feature-plan' } });
+    expect(screen.getByRole('option', { name: /\$feature-plan/ })).toBeTruthy();
     fireEvent.keyDown(box(), { key: 'Enter' });
     await waitFor(() => expect(api.sessionPromptQueue).toHaveBeenNthCalledWith(2, 's1', {
-      kind: 'enqueue', message_id: expect.any(String), text: '$speckit-plan', images: [],
+      kind: 'enqueue', message_id: expect.any(String), text: '$feature-plan', images: [],
     }));
   });
 

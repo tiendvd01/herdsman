@@ -1,4 +1,4 @@
-// Spacing scale shared by the whole app (spec 009). Every padding / margin / gap / space-*
+// Spacing scale shared by the whole app. Every padding / margin / gap / space-*
 // class in src/ must use one of these Tailwind steps (1 step = 4px at 100% zoom) or `0`.
 // tests/unit/spacingScale.test.ts enforces it.
 //

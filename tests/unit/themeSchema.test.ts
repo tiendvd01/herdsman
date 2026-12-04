@@ -1,4 +1,4 @@
-// Spec 016: theme file validation (built-in and custom share it).
+// theme file validation (built-in and custom share it).
 import { describe, expect, it } from 'vitest';
 import { parseThemeFile } from '@/theme/schema';
 

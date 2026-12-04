@@ -1,4 +1,4 @@
-// Spec 017: spinner for working sessions (tab dot) — StatusDot spin prop.
+// spinner for working sessions (tab dot) — StatusDot spin prop.
 import { describe, expect, it } from 'vitest';
 import { render } from '@testing-library/react';
 import { StatusDot } from '@/components/ui/status-dot';

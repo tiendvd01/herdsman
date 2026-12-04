@@ -1,4 +1,4 @@
-// Safe markdown (FR-012, FR-015): GFM, KaTeX, code highlighting, Mermaid, ```chart. Never injects raw agent HTML.
+// Safe markdown: GFM, KaTeX, code highlighting, Mermaid, ```chart. Never injects raw agent HTML.
 import { memo, useMemo } from 'react';
 import ReactMarkdown, { type Components } from 'react-markdown';
 import remarkGfm from 'remark-gfm';

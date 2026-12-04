@@ -1,4 +1,4 @@
-// Four per-session approval modes; "Bypass all approvals" needs its own confirmation (FR-022a/b).
+// Four per-session approval modes; "Bypass all approvals" needs its own confirmation.
 import { useState } from 'react';
 import { Check, ChevronDown, Shield, ShieldAlert } from 'lucide-react';
 import { api, errMsg } from '@/lib/api';

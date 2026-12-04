@@ -1,4 +1,4 @@
-// Spec 007: ⌘B / ⌘R toggle the two sidebars — key matching, no default action, no effect while a dialog is open.
+// ⌘B / ⌘R toggle the two sidebars — key matching, no default action, no effect while a dialog is open.
 import { cleanup, render } from '@testing-library/react';
 import { createElement } from 'react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';

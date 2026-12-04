@@ -1,4 +1,4 @@
-// Bridges events from the Rust backend into stores/query cache, plus OS notifications (FR-020).
+// Bridges events from the Rust backend into stores/query cache, plus OS notifications.
 import { useEffect } from 'react';
 import { listen } from '@tauri-apps/api/event';
 import { useQueryClient } from '@tanstack/react-query';

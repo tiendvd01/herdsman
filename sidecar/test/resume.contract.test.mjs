@@ -1,4 +1,4 @@
-// contracts/sidecar-socket.md — test 4; constitution II (seq không reset khi resume)
+// Sequence numbers continue across session resume.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';

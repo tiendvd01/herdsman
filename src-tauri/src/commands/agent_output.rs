@@ -54,7 +54,7 @@ pub fn build_tree(addr: &str, all: &[Terminal], depth: u8) -> Option<AgentNode> 
     })
 }
 
-/// FR-025: cây agent cha → con dựng từ `parent` của terminal hc.
+/// cây agent cha → con dựng từ `parent` của terminal hc.
 #[tauri::command]
 pub async fn agent_tree(st: St<'_>, session_id: String) -> AppResult<Option<AgentNode>> {
     let s = store::session_get(&st.db.lock(), &session_id)?;

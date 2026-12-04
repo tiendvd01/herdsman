@@ -1,5 +1,5 @@
-// spec 071: MCP servers per project. Herdsman servers can be enabled per project.
-// spec 072: servers Claude loads by itself can be turned off per project, by name.
+// MCP servers per project. Herdsman servers can be enabled per project.
+// servers Claude loads by itself can be turned off per project, by name.
 import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { AlertTriangle, Plus, RefreshCw } from 'lucide-react';

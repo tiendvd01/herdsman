@@ -1,4 +1,4 @@
-// T051 (một phần, jsdom): khối mermaid/chart được chuyển sang component vẽ; khi đang stream thì hiện code thô;
+// khối mermaid/chart được chuyển sang component vẽ; khi đang stream thì hiện code thô;
 // khối lỗi hiện lại mã nguồn. Việc vẽ SVG thật kiểm trong app (quickstart #2, #3).
 import { describe, expect, it } from 'vitest';
 import { render, screen, waitFor } from '@testing-library/react';

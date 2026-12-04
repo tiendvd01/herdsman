@@ -1,4 +1,4 @@
-// Spec 016: writes src/styles/theme-roles.css (Tailwind `@theme inline` colour block) from src/theme/roles.ts.
+// writes src/styles/theme-roles.css (Tailwind `@theme inline` colour block) from src/theme/roles.ts.
 // Node >= 24 runs the .ts directly. `--check` only verifies the file is up to date (exit 1 if not).
 import { readFileSync, writeFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';

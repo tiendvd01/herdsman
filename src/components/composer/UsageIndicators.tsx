@@ -1,4 +1,4 @@
-// Session context usage (spec 014).
+// Session context usage.
 import { useSessionStore } from '@/stores/useSessionStore';
 import { clampPct, levelOf, type UsageLevel } from '@/lib/usageFormat';
 import { cn } from '@/lib/utils';

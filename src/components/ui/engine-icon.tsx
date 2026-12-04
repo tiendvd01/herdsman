@@ -1,4 +1,4 @@
-// Spec 008: engine shown as an icon after the session title (icons from herdr-app).
+// engine shown as an icon after the session title (icons from herdr-app).
 import { Bot } from 'lucide-react';
 import claudeUrl from '@/assets/engines/claude.svg';
 import codexUrl from '@/assets/engines/codex.svg';

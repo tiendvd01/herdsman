@@ -1,5 +1,5 @@
-// Spec 004: a vertical splitter on the edge of a sidebar — drag, keyboard (WAI-ARIA window splitter), double-click to reset.
-// Spec 013: `orientation="horizontal"` is a row splitter on the top edge of the expanded composer (drag up = taller).
+// a vertical splitter on the edge of a sidebar — drag, keyboard (WAI-ARIA window splitter), double-click to reset.
+// `orientation="horizontal"` is a row splitter on the top edge of the expanded composer (drag up = taller).
 import { useEffect, useRef, useState } from 'react';
 import { KEY_STEP } from '@/lib/layout';
 import { currentZoomFactor } from '@/lib/uiZoom';
@@ -121,7 +121,7 @@ export function ResizeHandle({ side, label, orientation = 'vertical', value, min
         className={cn(
           horizontal ? 'h-px w-full' : 'h-full w-px',
           'bg-transparent transition-colors group-focus-visible/resize:bg-ring',
-          // Spec 013: the composer's row splitter shows no line on hover/drag (cursor alone signals it); sidebars keep theirs.
+          // the composer's row splitter shows no line on hover/drag (cursor alone signals it); sidebars keep theirs.
           !horizontal && 'group-hover/resize:bg-ring group-data-[dragging]/resize:bg-ring',
         )}
       />

@@ -1,4 +1,4 @@
-// FR-008a–c: rename, archive, delete a workspace; warns when the worktree has uncommitted changes.
+// rename, archive, delete a workspace; warns when the worktree has uncommitted changes.
 import { useEffect, useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { MoreHorizontal } from 'lucide-react';
@@ -40,7 +40,7 @@ export function WorkspaceMenu({ ws, variant = 'header' }: { ws: Workspace; varia
         await api.workspaceDelete(ws.id, removeWt, confirmDirty);
         toast('Workspace deleted. Find its sessions under All sessions.');
       }
-      // Only leave the workspace when it is the one being viewed (spec 002 FR-004/FR-005).
+      // Only leave the workspace when it is the one being viewed.
       const ui = useUiStore.getState();
       ui.hideReopenedWorkspace(ws.id);
       if (ui.workspaceId === ws.id) ui.selectWorkspace(ws.project_id, null);

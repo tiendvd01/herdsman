@@ -1,4 +1,4 @@
-// Spec 016 — THE colour role registry. Every colour the UI uses is declared here once.
+// THE colour role registry. Every colour the UI uses is declared here once.
 //
 // To add a colour for ALL themes: add one entry to ROLES (key, cssVar, tailwind, derive), run `pnpm theme:gen`
 // (also runs before dev/build/test), then use `bg-<name>` / `text-<name>` / `var(<cssVar>)`. No theme file needs editing:

@@ -1,4 +1,4 @@
-// Pure zoom/pan math for the Mermaid viewer (spec 018). Scale is relative to the "fit" size (1 = fit).
+// Pure zoom/pan math for the Mermaid viewer. Scale is relative to the "fit" size (1 = fit).
 export const MIN_SCALE = 0.25;
 export const MAX_SCALE = 8;
 export const ZOOM_FACTOR = 1.25;

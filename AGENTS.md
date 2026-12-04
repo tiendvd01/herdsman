@@ -2,7 +2,7 @@
 
 ## Project Structure
 
-Herdsman is a Tauri desktop app. The React and TypeScript frontend lives in `src/`. Feature components are under `src/components/`, shared primitives under `src/components/ui/`, state under `src/stores/`, and frontend API bindings in `src/lib/api.ts`. The Rust backend lives in `src-tauri/src/`, with SQLite migrations in `src-tauri/migrations/`. The Node.js agent sidecar lives in `sidecar/src/`. Static web assets are in `public/`, and feature specs and implementation notes are in `specs/`.
+Herdsman is a Tauri desktop app. The React and TypeScript frontend lives in `src/`. Feature components are under `src/components/`, shared primitives under `src/components/ui/`, state under `src/stores/`, and frontend API bindings in `src/lib/api.ts`. The Rust backend lives in `src-tauri/src/`, with SQLite migrations in `src-tauri/migrations/`. The Node.js agent sidecar lives in `sidecar/src/`. Static web assets are in `public/`.
 
 ## Build and Development
 
@@ -23,7 +23,7 @@ Run `pnpm test` for Vitest and React Testing Library tests in `tests/unit/`. Use
 
 ## Commits and Pull Requests
 
-Use short imperative commit subjects, such as “Add session history side panel.” In pull requests, explain the user-facing change and list the checks you ran. Link related issues or specs when available and include screenshots for visible UI changes.
+Use short imperative commit subjects, such as “Add session history side panel.” In pull requests, explain the user-facing change and list the checks you ran. Link related issues when available and include screenshots for visible UI changes.
 
 ## Code Navigation
 

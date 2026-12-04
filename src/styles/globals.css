@@ -7,7 +7,7 @@
 
 :root {
   --radius: 4px;
-  /* Spec 006: content text-size offset, set from the store (−2…+4px). */
+  /* content text-size offset, set from the store (−2…+4px). */
   --content-step: 0px;
   --code-content-size: var(--code-font-size, calc(var(--text-xs) + var(--content-step)));
 }
@@ -22,7 +22,7 @@
   background-color: transparent !important;
 }
 
-/* Spec 011: regions that stay dark in both themes (Log) use the dark scrollbar colors. */
+/* regions that stay dark in both themes (Log) use the dark scrollbar colors. */
 .bg-term-bg {
   --scrollbar-thumb: var(--term-scrollbar-thumb);
   --scrollbar-thumb-hover: var(--term-scrollbar-thumb-hover);
@@ -86,7 +86,7 @@
     background: color-mix(in srgb, var(--foreground) 15%, transparent);
   }
 
-  /* Spec 011: thin scrollbar everywhere — 8px gutter, 4px visible thumb, no arrows. */
+  /* thin scrollbar everywhere — 8px gutter, 4px visible thumb, no arrows. */
   ::-webkit-scrollbar {
     width: 8px;
     height: 8px;

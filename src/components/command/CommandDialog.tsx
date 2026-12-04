@@ -310,7 +310,7 @@ function CommandBody({ close }: { close: () => void }) {
     { label: sidebarOpen ? 'Hide sidebar' : 'Show sidebar', kbd: hotkey('sidebar'), Icon: PanelLeft, run: () => toggleSidebar('left') },
     { label: rightOpen ? 'Hide side panel' : 'Show side panel', kbd: hotkey('side-panel'), Icon: PanelRight, run: () => toggleSidebar('right') },
     { label: 'Toggle theme', kbd: hotkey('theme'), Icon: Moon, run: cycleTheme },
-    // Spec 006: zoom and content text size
+    // zoom and content text size
     { label: `Zoom in (${formatZoom(zoom)})`, kbd: hotkey('in'), Icon: ZoomIn, run: ui.zoomIn, keywords: 'zoom bigger larger' },
     { label: `Zoom out (${formatZoom(zoom)})`, kbd: hotkey('out'), Icon: ZoomOut, run: ui.zoomOut, keywords: 'zoom smaller' },
     { label: 'Reset zoom', kbd: hotkey('reset'), Icon: ZoomIn, run: ui.zoomReset, keywords: 'zoom actual size 100%' },

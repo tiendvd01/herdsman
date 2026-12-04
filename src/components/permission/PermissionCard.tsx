@@ -1,7 +1,7 @@
 // Confirmation composition adapted from shadcn/ui AI Elements (MIT).
 import { usePathLabel } from '@/lib/homePath';
 import { TruncatedText } from '@/components/ui/truncated-text';
-// Allow/Deny card (FR-021): diff for Edit/Write, the full command for Bash. Never expires on its own (FR-023).
+// Allow/Deny card: diff for Edit/Write, the full command for Bash. Never expires on its own.
 import { useMemo, useRef, useState } from 'react';
 import { ShieldAlert } from 'lucide-react';
 import { api, errMsg } from '@/lib/api';

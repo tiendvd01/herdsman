@@ -1,4 +1,4 @@
-// Add a project: pick a folder on this machine and give it a display name (FR-001).
+// Add a project: pick a folder on this machine and give it a display name.
 import { useEffect, useState } from 'react';
 import { open as openDialog } from '@tauri-apps/plugin-dialog';
 import { useQueryClient } from '@tanstack/react-query';

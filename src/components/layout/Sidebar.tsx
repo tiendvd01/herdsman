@@ -4,7 +4,7 @@ import { PanelReveal } from './PanelReveal';
 import { usePathLabel } from '@/lib/homePath';
 import { SidebarLayout } from './SidebarLayout';
 import { TruncatedText } from '@/components/ui/truncated-text';
-// Left sidebar: app header, ⌘K search, projects → workspaces, hc status (BR 3.1, FR-001–003, FR-019).
+// Left sidebar: app header, ⌘K search, projects → workspaces, hc status.
 import { useEffect, useState, type ReactNode } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { AlertTriangle, Check, ChevronsUpDown, ChevronRight, GitBranch, GitMerge, GitPullRequest, GitPullRequestClosed, GitPullRequestDraft, MoreHorizontal, Plus, Search, Square } from 'lucide-react';

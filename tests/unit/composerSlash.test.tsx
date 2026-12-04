@@ -1,4 +1,4 @@
-// Spec 071: Herdsman project skills appear in the slash menu under their short name.
+// Herdsman project skills appear in the slash menu under their short name.
 import { beforeAll, describe, expect, it, vi } from 'vitest';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
@@ -17,7 +17,7 @@ vi.mock('@/lib/api', () => ({
       commands: [
         { name: 'herdsman-project:delivery', description: 'Open a delivery session', argument_hint: '', builtin: false, plugin: 'herdsman-project' },
         { name: 'review', description: 'Review changes', argument_hint: '', builtin: true },
-        // Agents started before spec 071 send no `plugin` field.
+        // Older agents send no `plugin` field.
         { name: 'herdsman-project:devflow', description: '(herdsman-project) Run devflow', argument_hint: '', builtin: false },
       ],
     })),

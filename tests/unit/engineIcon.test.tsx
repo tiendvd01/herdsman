@@ -1,4 +1,4 @@
-// Spec 008: session tabs mark the engine with an icon instead of its name.
+// session tabs mark the engine with an icon instead of its name.
 import { describe, expect, it } from 'vitest';
 import { render } from '@testing-library/react';
 import claudeUrl from '@/assets/engines/claude.svg';

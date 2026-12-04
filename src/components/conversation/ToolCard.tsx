@@ -2,7 +2,7 @@ import { Trace, TraceIcon, TraceLine, TraceTitle } from '@/components/ui/trace';
 import { FileLink, ToolOutputLinks, type OpenFile } from './fileLinks';
 import { usePathLabel } from '@/lib/homePath';
 import { TruncatedText } from '@/components/ui/truncated-text';
-// A tool call as a collapsible card; Edit/Write show their diff (FR-013).
+// A tool call as a collapsible card; Edit/Write show their diff.
 import { useMemo, useState, type ReactNode } from 'react';
 import { Bot, ChevronDown, FileText, Globe, Pencil, Search, SquareTerminal, Wrench } from 'lucide-react';
 import type { Item } from '@/stores/useSessionStore';

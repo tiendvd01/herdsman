@@ -1,4 +1,4 @@
-// Spec 002: workspace menu in the sidebar — labels, items, and deleting a workspace that is not open keeps the current selection.
+// workspace menu in the sidebar — labels, items, and deleting a workspace that is not open keeps the current selection.
 import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';

@@ -1,4 +1,4 @@
-// Spec 010: font presets — stacks, fallback for unknown ids, applying to <html>, store migration.
+// font presets — stacks, fallback for unknown ids, applying to <html>, store migration.
 import { describe, expect, it } from 'vitest';
 import { DEFAULT_FONT, fontChoices, fontOption, fontStack } from '@/lib/fonts';
 import { applyFonts } from '@/lib/theme';

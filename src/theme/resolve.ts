@@ -1,4 +1,4 @@
-// Spec 016: theme file → full colour table (listed value wins, otherwise the role's derive rule).
+// theme file → full colour table (listed value wins, otherwise the role's derive rule).
 import { contrast, mix, toCss } from './color.ts';
 import { ROLES, type Base } from './roles.ts';
 import type { ParsedTheme } from './schema.ts';
@@ -56,7 +56,7 @@ const PAIRS: [string, string[]][] = [
   ['diff_del_fg', ['diff_del']],
 ];
 
-/** Text/background pairs below 4.5:1 (spec 016 FR-012). */
+/** Text/background pairs below 4.5:1. */
 export function contrastReport(r: ResolvedTheme): { fg: string; bg: string; ratio: number }[] {
   const out: { fg: string; bg: string; ratio: number }[] = [];
   for (const [fg, bgs] of PAIRS)

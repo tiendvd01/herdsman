@@ -1,4 +1,4 @@
-// spec 071: add or edit an MCP server managed by Herdsman. Secret values are write-only.
+// add or edit an MCP server managed by Herdsman. Secret values are write-only.
 import { useState } from 'react';
 import { Plus, X } from 'lucide-react';
 import { Button } from '@/components/ui/button';

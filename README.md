@@ -68,4 +68,3 @@ To publish an update, set the repository secret `TAURI_SIGNING_PRIVATE_KEY` to t
 | [`src-tauri/`](src-tauri/) | Rust backend, Tauri configuration, and SQLite migrations |
 | [`sidecar/`](sidecar/) | Node.js process that runs agent sessions |
 | [`tests/unit/`](tests/unit/) | Frontend tests using Vitest and React Testing Library |
-| [`specs/`](specs/README.md) | Feature specifications and implementation notes |

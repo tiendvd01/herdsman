@@ -1,4 +1,3 @@
-// contracts/sidecar-socket.md — test 3; FR-021, FR-022a, FR-023
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';

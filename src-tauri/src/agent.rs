@@ -826,7 +826,7 @@ fn persist_events(st: &AppState, sid: &str, events: &[Value]) {
     let _ = store::session_set_seen(&db, sid, max_seq);
 }
 
-/// Nội dung đưa vào chỉ mục tìm kiếm cho một event (FR-028).
+/// Nội dung đưa vào chỉ mục tìm kiếm cho một event.
 pub fn index_text(ev: &Value) -> Option<(String, String)> {
     match ev.get("type").and_then(|t| t.as_str())? {
         "user_message" => Some(("user".into(), ev.get("text")?.as_str()?.to_string())),

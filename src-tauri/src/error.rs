@@ -1,4 +1,4 @@
-//! Lỗi trả về UI dạng `{code, message}` (contracts/tauri-commands.md).
+//! Lỗi trả về UI dạng `{code, message}`.
 use serde::Serialize;
 
 #[derive(Debug, thiserror::Error, Serialize)]

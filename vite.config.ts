@@ -13,7 +13,7 @@ export default defineConfig({
     port: 1420,
     strictPort: true,
     host: host || false,
-    watch: { ignored: ['**/src-tauri/**', '**/sidecar/**', '**/specs/**'] },
+    watch: { ignored: ['**/src-tauri/**', '**/sidecar/**'] },
   },
   worker: { format: 'es' },
   build: { target: 'safari15', chunkSizeWarningLimit: 4000 },

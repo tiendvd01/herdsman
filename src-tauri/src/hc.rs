@@ -1,4 +1,4 @@
-//! Client cho hc (herdr-core) qua CLI `hc … --json` (contracts/hc-integration.md).
+//! Client cho hc (herdr-core) qua CLI `hc … --json`.
 //! Mọi tiến trình agent/task chạy trong terminal của hc, không phải tiến trình con của app.
 use crate::error::{AppError, AppResult};
 use serde::{Deserialize, Serialize};

@@ -6,8 +6,8 @@ import { applyTheme } from '@/theme/apply';
 import { buildCatalog, pickTheme, type ThemeCatalog } from '@/theme/catalog';
 import { resolveTheme, type ResolvedTheme } from '@/theme/resolve';
 
-// Spec 016: colours come from theme files (src/theme/builtin/*.json + <data_dir>/themes/*.json) through the role registry.
-// Theme mode (System/Light/Dark, spec 010) decides light or dark; `lightTheme` / `darkTheme` pick the theme for each.
+// colours come from theme files (src/theme/builtin/*.json + <data_dir>/themes/*.json) through the role registry.
+// Theme mode (System/Light/Dark) decides light or dark; `lightTheme` / `darkTheme` pick the theme for each.
 
 const DARK_QUERY = '(prefers-color-scheme: dark)';
 const darkMql = () => (typeof window.matchMedia === 'function' ? window.matchMedia(DARK_QUERY) : null);

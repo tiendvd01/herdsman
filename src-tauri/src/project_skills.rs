@@ -490,7 +490,6 @@ pub async fn prepare(st: &AppState, workspace: &store::Workspace, sid: &str) -> 
 }
 
 /// Resume/restart: keep the skills staged when the session was created; rebuild only a lost copy
-/// (spec 071 FR-003).
 pub async fn prepare_missing(st: &AppState, workspace: &store::Workspace, sid: &str) -> Vec<String> {
     prepare_with(st, workspace, sid, stage_if_missing).await
 }

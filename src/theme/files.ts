@@ -1,4 +1,4 @@
-// Spec 016: custom theme files as read from <data_dir>/themes/. A tiny store (not react-query), so renderers that
+// custom theme files as read from <data_dir>/themes/. A tiny store (not react-query), so renderers that
 // sit outside a QueryClientProvider (Mermaid, Chart) can still follow the theme.
 import { create } from 'zustand';
 import { api } from '@/lib/api';

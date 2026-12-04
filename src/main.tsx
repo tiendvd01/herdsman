@@ -22,10 +22,10 @@ async function boot() {
     installDevMock();
   }
   const { default: App } = await import('./App');
-  // Spec 006: apply the saved zoom and text size before the first render, so the default size never flashes.
+  // apply the saved zoom and text size before the first render, so the default size never flashes.
   const { useUiStore } = await import('./stores/useUiStore');
   const { applyZoom, applyCodeFontSize, applyContentStep } = await import('./lib/uiZoom');
-  // Spec 016: paint the chosen theme (cached resolved colours, else built-in) before React renders, so no theme flashes.
+  // paint the chosen theme (cached resolved colours, else built-in) before React renders, so no theme flashes.
   const { applyFonts, bootTheme } = await import('./lib/theme');
   bootTheme();
   const { zoom, contentStep, uiFont, codeFont, codeFontSize } = useUiStore.getState();

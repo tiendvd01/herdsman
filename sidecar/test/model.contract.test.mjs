@@ -1,4 +1,4 @@
-// specs/005-chat-model-switcher/contracts/model-switch.md — test 1–6 (+ US2: đổi khi đang chờ quyền)
+// Model-switching contract, including a switch while approval is pending.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { Client, startSidecar, tmpDataDir } from './helpers.mjs';

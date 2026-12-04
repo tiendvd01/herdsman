@@ -1,5 +1,5 @@
 import { TruncatedText } from '@/components/ui/truncated-text';
-// Per-session model picker next to the permission mode menu (specs/005-chat-model-switcher).
+// Per-session model picker next to the permission mode menu.
 // The list comes from the session's engine; the label only changes once the agent has acked.
 import { useEffect, useState } from 'react';
 import { AlertCircle, Check, ChevronDown, Loader2, RotateCw } from 'lucide-react';

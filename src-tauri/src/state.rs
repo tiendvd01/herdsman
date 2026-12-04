@@ -24,7 +24,7 @@ pub struct AppState {
     pub terminals: Mutex<HashMap<String, Terminal>>,
     pub hc_connected: AtomicBool,
     pub hc_version: Mutex<Option<String>>,
-    /// Keychain in the app; in-memory for tests (spec 071).
+    /// Keychain in the app; in-memory for tests.
     pub secrets: Arc<dyn crate::secrets::SecretStore>,
 }
 

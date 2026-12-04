@@ -1,4 +1,4 @@
--- spec 071: MCP servers managed by Herdsman, enabled per project. Secret values live in the Keychain.
+-- MCP servers managed by Herdsman, enabled per project. Secret values live in the Keychain.
 CREATE TABLE mcp_servers (
     id TEXT PRIMARY KEY,
     name TEXT NOT NULL UNIQUE,

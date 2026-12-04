@@ -1,4 +1,4 @@
-// Spec 004: resizable sidebars — width limits and the layout math that keeps the main column usable.
+// resizable sidebars — width limits and the layout math that keeps the main column usable.
 
 export interface WidthLimits {
   min: number;
@@ -8,7 +8,7 @@ export interface WidthLimits {
 
 export const LEFT = { min: 184, max: 440, def: 232 } as const satisfies WidthLimits;
 export const RIGHT = { min: 256, max: 660, def: 308, wide: 504 } as const satisfies WidthLimits & { wide: number };
-/** Spec 013: height of the expanded composer editor (px). */
+/** height of the expanded composer editor (px). */
 export const COMPOSER = { min: 120, max: 1200, def: 300 } as const satisfies WidthLimits;
 /** The expanded editor never takes more than this share of the window height. */
 export const COMPOSER_VIEWPORT_SHARE = 0.8;
@@ -59,7 +59,7 @@ export function layoutWidths({ left, right, leftOpen, rightOpen, viewport }: Lay
     l -= cut;
     over -= cut;
   }
-  // Spec 006: at high zoom even both minimums may not fit. Hide the right panel for now (then the left
+  // at high zoom even both minimums may not fit. Hide the right panel for now (then the left
   // sidebar) instead of squeezing the conversation; the saved open state is untouched, so it comes back
   // as soon as there is room again.
   if (over > 0 && r > 0) {
@@ -79,7 +79,7 @@ export function layoutWidths({ left, right, leftOpen, rightOpen, viewport }: Lay
   };
 }
 
-/** Spec 013: saved editor height, clamped to its limits and to what the window currently allows (the saved value is untouched). */
+/** saved editor height, clamped to its limits and to what the window currently allows (the saved value is untouched). */
 export function effectiveComposerHeight(saved: unknown, viewportHeight: number): number {
   const cap = Math.max(COMPOSER.min, Math.floor(COMPOSER_VIEWPORT_SHARE * viewportHeight));
   return Math.min(cap, clampWidth(saved, COMPOSER));

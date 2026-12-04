@@ -1,4 +1,4 @@
-// Smoke test Agent SDK (T050): một lượt prompt với Claude thật → assistant_message + turn_end.
+// Smoke test Agent SDK: một lượt prompt với Claude thật → assistant_message + turn_end.
 // Bỏ qua khi HERDSMAN_SKIP_SMOKE=1 (CI không có tài khoản Claude).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';

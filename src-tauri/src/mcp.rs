@@ -1,5 +1,5 @@
-//! spec 071: MCP servers managed by Herdsman, enabled per project and handed to new Claude sessions.
-//! spec 072: servers Claude loads by itself can be turned off per project; the session gets their
+//! MCP servers managed by Herdsman, enabled per project and handed to new Claude sessions.
+//! servers Claude loads by itself can be turned off per project; the session gets their
 //! names as a deny list (`mcp-denied.json`), so no Claude config file is ever edited.
 //!
 //! Definitions live in SQLite; env and header values live in the Keychain (`secrets.rs`). At launch
@@ -440,7 +440,7 @@ fn native_toggle(db: &Connection, project_id: &str, name: &str, enabled: bool) -
     Ok(())
 }
 
-/// spec 072: turns a server Claude loads by itself on or off for one project. Only Herdsman's
+/// turns a server Claude loads by itself on or off for one project. Only Herdsman's
 /// database changes; `.mcp.json` and `~/.claude.json` stay as they are.
 #[tauri::command]
 pub async fn mcp_native_toggle(

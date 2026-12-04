@@ -1,4 +1,4 @@
-// Server Unix socket NDJSON theo contracts/sidecar-socket.md.
+// Server Unix socket NDJSON.
 import { once } from 'node:events';
 import fs from 'node:fs';
 import net from 'node:net';

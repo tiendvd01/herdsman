@@ -1,9 +1,9 @@
-// Spec 006: whole-UI zoom steps and the content text-size step, plus applying them to the page.
+// whole-UI zoom steps and the content text-size step, plus applying them to the page.
 
 /** Fixed zoom steps relative to the app's default display scale. */
 export const ZOOM_STEPS = [0.8, 0.9, 1, 1.1, 1.2, 1.35, 1.5] as const;
 export const ZOOM_DEFAULT = 1;
-/** Spec 024: 100% now renders at the previous 110% scale. */
+/** 100% now renders at the previous 110% scale. */
 const BASE_UI_SCALE = 1.1;
 /** Content text-size offset in px from the default (13px body / 12px code). */
 export const CONTENT_STEP = { min: -2, max: 4, def: 0 } as const;

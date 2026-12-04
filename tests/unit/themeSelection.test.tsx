@@ -1,4 +1,4 @@
-// Spec 016 US4: Light/Dark theme choice, System + macOS, ⌘⇧L, migration, <html> state.
+// Light/Dark theme choice, System + macOS, ⌘⇧L, migration, <html> state.
 import { act, renderHook } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -139,7 +139,7 @@ describe('persistence', () => {
     expect(useUiStore.getState().darkTheme).toBe('dark');
   });
 
-  it('migrates the spec 015 Light style to a theme id (v3 → v4)', () => {
+  it('migrates the legacy Light style to a theme id (v3 → v4)', () => {
     expect(migrateUi({ lightStyle: 'paper' }, 3)).toMatchObject({ lightTheme: 'paper', darkTheme: 'dark' });
     expect(migrateUi({ lightStyle: 'default' }, 3)).toMatchObject({ lightTheme: 'light' });
     expect('lightStyle' in migrateUi({ lightStyle: 'paper' }, 3)).toBe(false);

@@ -1,4 +1,4 @@
-// Spec 006: zoom steps, content text size, shortcut matching and the v1 → v2 migration.
+// zoom steps, content text size, shortcut matching and the v1 → v2 migration.
 import { describe, expect, it, vi } from 'vitest';
 import { applyZoom, clampContentStep, clampZoom, currentZoomFactor, formatZoom, nextZoom, zoomAtLimit, ZOOM_STEPS } from '@/lib/uiZoom';
 import { matchShortcut } from '@/lib/keyboardShortcuts';

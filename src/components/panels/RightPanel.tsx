@@ -171,7 +171,7 @@ function LoadError({ error }: { error: unknown }) {
   return <Alert variant="destructive"><AlertDescription>{errMsg(error)}</AlertDescription></Alert>;
 }
 
-// ── Agents (FR-025) ──
+// ── Agents ──
 function AgentsPanel({ sessionId }: { sessionId?: string }) {
   const { data, isLoading, error } = useQuery({
     queryKey: qk.agentTree(sessionId ?? ''),

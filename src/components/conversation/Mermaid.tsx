@@ -1,4 +1,4 @@
-// Mermaid: renders lazily when scrolled into view, cached by content + theme; on error shows the source (FR-014).
+// Mermaid: renders lazily when scrolled into view, cached by content + theme; on error shows the source.
 import { useEffect, useState } from 'react';
 import { Maximize2 } from 'lucide-react';
 import { CodeBlock } from './CodeBlock';

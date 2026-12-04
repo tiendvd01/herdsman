@@ -1,4 +1,4 @@
-// Spec 011: thin scrollbar with theme-contrasting thumb colors.
+// thin scrollbar with theme-contrasting thumb colors.
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
@@ -21,7 +21,7 @@ function contrast(a: string, b: string): number {
   return (hi + 0.05) / (lo + 0.05);
 }
 
-// Spec 016: colours come from the built-in theme files, not from CSS blocks.
+// colours come from the built-in theme files, not from CSS blocks.
 const vars = (id: string) => cssVars(builtinThemes().find((t) => t.id === id)!);
 const light = vars('light');
 const dark = vars('dark');

@@ -1,4 +1,4 @@
-// Spec 016: small sRGB colour helpers. Only erasable TypeScript + explicit `.ts` imports (the theme CSS generator runs this under plain Node).
+// small sRGB colour helpers. Only erasable TypeScript + explicit `.ts` imports (the theme CSS generator runs this under plain Node).
 
 export type RGB = [number, number, number];
 

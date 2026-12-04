@@ -1,4 +1,4 @@
-// Spec 004: display widths of the two sidebars for the current window size (kept apart from layout.ts so the store can import it).
+// display widths of the two sidebars for the current window size (kept apart from layout.ts so the store can import it).
 import { useEffect, useState } from 'react';
 import { layoutWidths, type LayoutWidths } from '@/lib/layout';
 import { useUiStore } from '@/stores/useUiStore';
@@ -27,7 +27,7 @@ export function useLayoutWidths(): LayoutWidths {
   return layoutWidths({ left, right, leftOpen, rightOpen, viewport });
 }
 
-/** Spec 013: window height in CSS px (same zoom handling as the width). */
+/** window height in CSS px (same zoom handling as the width). */
 export function useViewportHeight(): number {
   const cssHeight = () => window.innerHeight / currentZoomFactor();
   const zoom = useUiStore((s) => s.zoom);

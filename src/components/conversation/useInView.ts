@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 
-/** true khi phần tử vào (gần) khung nhìn — để render Mermaid/chart lười (SC-006). */
+/** true khi phần tử vào (gần) khung nhìn — để render Mermaid/chart lười. */
 export function useInView<T extends Element>(margin = '200px') {
   const ref = useRef<T>(null);
   const [seen, setSeen] = useState(false);

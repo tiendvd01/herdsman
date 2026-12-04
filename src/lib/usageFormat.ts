@@ -1,4 +1,4 @@
-// Formatting for context usage and rate limits (spec 014).
+// Formatting for context usage and rate limits.
 import type { LimitWindow } from './types';
 
 export type UsageLevel = 'normal' | 'warn' | 'danger';

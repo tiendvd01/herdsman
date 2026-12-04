@@ -242,7 +242,7 @@ async fn stop_workspace_sessions(st: &AppState, ws_id: &str) {
     }
 }
 
-/// FR-008a/c: archive; có tuỳ chọn xoá worktree (cảnh báo nếu còn thay đổi chưa commit).
+/// archive; có tuỳ chọn xoá worktree (cảnh báo nếu còn thay đổi chưa commit).
 #[tauri::command]
 pub async fn workspace_archive(st: St<'_>, id: String, remove_worktree_dir: bool, confirm_dirty: Option<bool>) -> AppResult<Workspace> {
     let _lifecycle = crate::workspace_terminal::LIFECYCLE.lock().await;

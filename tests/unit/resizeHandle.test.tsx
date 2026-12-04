@@ -1,4 +1,4 @@
-// Spec 004: the sidebar resize handle — aria, pointer drag, double-click reset and keyboard.
+// the sidebar resize handle — aria, pointer drag, double-click reset and keyboard.
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { ResizeHandle, type ResizeHandleProps } from '@/components/layout/ResizeHandle';
@@ -99,7 +99,7 @@ describe('ResizeHandle', () => {
     expect(props.onChange).toHaveBeenLastCalledWith(356);
   });
 
-  describe('horizontal (spec 013)', () => {
+  describe('horizontal', () => {
     const dragY = (el: HTMLElement, from: number, to: number) => {
       fireEvent.pointerDown(el, { button: 0, clientY: from, pointerId: 1 });
       fireEvent.pointerMove(el, { clientY: to, pointerId: 1 });

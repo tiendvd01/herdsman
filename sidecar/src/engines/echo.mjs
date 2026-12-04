@@ -62,7 +62,7 @@ export function createEchoEngine(ctx) {
     async setModel(m) {
       model = m;
     },
-    // Model giả lập để demo/test luồng đổi model không tốn API (specs/005 research R7).
+    // Model giả lập để demo/test luồng đổi model không tốn API.
     async listModels() {
       return [
         { value: 'echo', display_name: 'Echo', description: 'Simulated replies' },

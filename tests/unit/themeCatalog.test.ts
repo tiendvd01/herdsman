@@ -1,4 +1,4 @@
-// Spec 016: custom themes — valid ones join the catalog, bad ones are reported and skipped, nothing breaks.
+// custom themes — valid ones join the catalog, bad ones are reported and skipped, nothing breaks.
 import { describe, expect, it } from 'vitest';
 import { buildCatalog, builtinThemes, pickTheme, type ThemeFile } from '@/theme/catalog';
 

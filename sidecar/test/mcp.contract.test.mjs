@@ -1,4 +1,4 @@
-// spec 071: MCP servers reach Claude through a short-lived 0600 file, never through argv.
+// MCP servers reach Claude through a short-lived 0600 file, never through argv.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -83,7 +83,7 @@ test('an unreadable MCP file becomes a warning and the session still opens', asy
   await c.waitFor((e) => e.type === 'session_started');
 });
 
-// spec 072: servers Claude loads by itself that the project turned off.
+// servers Claude loads by itself that the project turned off.
 test('disabled MCP servers reach Claude as a deny list in flag settings', async (t) => {
   let options;
   const engine = createClaudeEngine({

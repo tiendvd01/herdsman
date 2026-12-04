@@ -1,4 +1,4 @@
-// Spec 016: write a resolved theme onto <html> — CSS custom properties + the `dark` class.
+// write a resolved theme onto <html> — CSS custom properties + the `dark` class.
 import { cssVars, type ResolvedTheme } from './resolve.ts';
 
 let applied = new Set<string>();

@@ -310,7 +310,7 @@ pub async fn session_permission(st: St<'_>, id: String, request_id: String, deci
     agent::command(&st, &id, cmd).await.map(|_| ())
 }
 
-/// FR-022a/b: đổi chế độ quyền; `bypass` cần xác nhận rõ.
+/// đổi chế độ quyền; `bypass` cần xác nhận rõ.
 #[tauri::command]
 pub async fn session_set_permission_mode(st: St<'_>, id: String, mode: String, confirm_bypass: Option<bool>) -> AppResult<()> {
     if !MODES.contains(&mode.as_str())
@@ -355,7 +355,7 @@ pub async fn session_set_permission_mode(st: St<'_>, id: String, mode: String, c
     store::session_confirm_permission_mode(&st.db.lock(), &id, &mode)
 }
 
-/// specs/005: danh sách model engine hỗ trợ. Agent chạy từ bản app cũ không biết `list_models`.
+/// danh sách model engine hỗ trợ. Agent chạy từ bản app cũ không biết `list_models`.
 #[tauri::command]
 pub async fn session_list_models(st: St<'_>, id: String) -> AppResult<Value> {
     match agent::command(&st, &id, json!({"cmd": "list_models"})).await {
@@ -445,7 +445,7 @@ pub async fn account_usage(st: St<'_>, provider: String) -> AppResult<Value> {
     agent::account_usage(&st, &provider).await
 }
 
-/// specs/005 FR-004/FR-007: đổi model; chỉ ghi DB sau khi agent ack.
+/// đổi model; chỉ ghi DB sau khi agent ack.
 #[tauri::command]
 pub async fn session_set_model(st: St<'_>, id: String, model: String) -> AppResult<()> {
     let model = model.trim().to_string();

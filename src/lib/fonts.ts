@@ -1,4 +1,4 @@
-// Fonts for Settings → Appearance (spec 010): bundled Geist + every family installed on the machine (offline only).
+// Fonts for Settings → Appearance: bundled Geist + every family installed on the machine (offline only).
 export type FontKind = 'ui' | 'code';
 
 export interface FontOption {
@@ -40,7 +40,7 @@ export const FONTS: Record<FontKind, FontOption[]> = { ui: UI_FONTS, code: CODE_
 export const FAMILY_PREFIX = 'family:';
 export const familyId = (name: string) => FAMILY_PREFIX + name;
 
-/** Known option for an id; unknown or stale ids fall back to the default (FR-012). */
+/** Known option for an id; unknown or stale ids fall back to the default. */
 export function fontOption(kind: FontKind, id: string | null | undefined): FontOption {
   const list = FONTS[kind];
   const preset = list.find((f) => f.id === id);

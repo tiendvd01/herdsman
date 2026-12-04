@@ -1,4 +1,4 @@
-// Spec 016: role registry — complete, derivable, and the generated Tailwind block never goes stale.
+// role registry — complete, derivable, and the generated Tailwind block never goes stale.
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
@@ -90,7 +90,7 @@ describe('theme-roles.css', () => {
   });
 });
 
-// FR-003 / FR-005: adding a role is one entry; every theme gets it, themes can override it.
+// adding a role is one entry; every theme gets it, themes can override it.
 describe('adding a colour', () => {
   const link: Role = { key: 'link', cssVar: '--link', tailwind: true, derive: (b) => b.foreground };
 

@@ -1,4 +1,4 @@
-// Regenerates every app icon from the single source design (spec 003, FR-008).
+// Regenerates every app icon from the single source design.
 //   src/assets/herdsman_lightmode.png  source art (herdsman_darkmode.png is the dark-mode twin used in the UI)
 //   → src-tauri/icons/icon.svg    macOS grid: 824×824 body centred on a 1024 canvas + soft shadow
 //   → icns / png (macOS, Linux) from the padded icon; ico / Square*Logo (Windows) from the full-bleed mark

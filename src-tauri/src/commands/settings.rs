@@ -25,7 +25,7 @@ pub fn app_info(st: St<'_>) -> AppInfo {
     }
 }
 
-/// Installed font family names, sorted, without hidden `.`-prefixed system families (spec 010).
+/// Installed font family names, sorted, without hidden `.`-prefixed system families.
 #[tauri::command]
 pub async fn font_families() -> Vec<String> {
     tokio::task::spawn_blocking(list_font_families).await.unwrap_or_default()
@@ -69,7 +69,7 @@ fn read_terminal_font(family: &str) -> AppResult<Vec<u8>> {
     Err(AppError::new("terminal_font", format!("Font cannot be loaded: {family}")))
 }
 
-/// A custom theme file as read from disk (spec 016); the frontend validates the contents.
+/// A custom theme file as read from disk; the frontend validates the contents.
 #[derive(Serialize, Debug, PartialEq)]
 pub struct ThemeFile {
     file: String,
@@ -102,7 +102,7 @@ fn read_theme_files(dir: &Path) -> Vec<ThemeFile> {
     out
 }
 
-/// Custom themes in `<data_dir>/themes/` (spec 016).
+/// Custom themes in `<data_dir>/themes/`.
 #[tauri::command]
 pub async fn theme_files(st: St<'_>) -> Result<Vec<ThemeFile>, ()> {
     let dir = st.data_dir.join("themes");

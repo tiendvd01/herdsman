@@ -7,7 +7,7 @@ import { FileEditor } from '@/components/files/FileEditor';
 import { useFileClose } from '@/components/files/FileCloseDialog';
 import { isDirty, useFileStore } from '@/stores/useFileStore';
 import { TruncatedText } from '@/components/ui/truncated-text';
-// Center column: workspace header, session tab row, conversation (BR 3.1; FR-009, FR-018, FR-027, FR-029).
+// Center column: workspace header, session tab row, conversation.
 import { lazy, Suspense, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { FileDiff, FileText, PanelLeft, PanelRight, Plus, Terminal as TerminalIcon, X } from 'lucide-react';
@@ -99,7 +99,7 @@ function RightPanelToggle({ buttonRef }: { buttonRef?: React.Ref<HTMLButtonEleme
   );
 }
 
-/** Tooltip text with its keyboard shortcut (spec 007). */
+/** Tooltip text with its keyboard shortcut. */
 function ShortcutHint({ label, kbd }: { label: string; kbd: string }) {
   return (
     <span className="flex items-center gap-2">
@@ -230,7 +230,7 @@ function WorkspacePane({ project, ws, visible }: { project: Project; ws?: Worksp
   const [pendingClose, setPendingClose] = useState<{ id: string; wasDone: boolean } | null>(null);
   const closePending = pendingClose !== null;
   const statusOf = (s: Session) => statuses[s.id]?.state ?? s.status;
-  // FR-029: the tab row only shows unfinished sessions + the one being viewed + temporary tabs.
+  // the tab row only shows unfinished sessions + the one being viewed + temporary tabs.
   const tabs = useMemo(
     () =>
       sessions

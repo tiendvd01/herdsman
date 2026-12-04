@@ -1,5 +1,5 @@
 import { RadioGroup, RadioGroupItem } from '@/components/ui/radio-group';
-// FR-004–008, US5/US7: create a workspace (project folder or new worktree) with one empty session.
+// create a workspace (project folder or new worktree) with one empty session.
 import { useEffect, useId, useState } from 'react';
 import { GitBranch } from 'lucide-react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';

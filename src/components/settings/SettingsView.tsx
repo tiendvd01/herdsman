@@ -215,7 +215,7 @@ function ThemePreviewGroup({ dark }: { dark: boolean }) {
   );
 }
 
-/** Where custom theme files go, plus what was wrong with the ones that were skipped (spec 016 FR-006, FR-008, FR-012). */
+/** Where custom theme files go, plus what was wrong with the ones that were skipped. */
 function CustomThemes() {
   const catalog = useThemeCatalog();
   const load = useThemeFiles((s) => s.load);

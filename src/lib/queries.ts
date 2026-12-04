@@ -17,7 +17,7 @@ export const qk = {
   projectFilesChanged: (projectId: string) => ['files', 'project', projectId] as const,
 };
 
-/** Installed font families (spec 010); fetched once per app run. */
+/** Installed font families; fetched once per app run. */
 export const useFontFamilies = () => useQuery({ queryKey: ['fontFamilies'], queryFn: api.fontFamilies, staleTime: Infinity, retry: false });
 export const useAppInfo = () => useQuery({ queryKey: qk.appInfo, queryFn: api.appInfo, refetchInterval: 15000 });
 export const useProjects = () => useQuery({ queryKey: qk.projects, queryFn: api.projectList });

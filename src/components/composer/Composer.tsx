@@ -1,5 +1,5 @@
 import { TruncatedText } from '@/components/ui/truncated-text';
-// Message box (FR-016): send, paste/attach images, slash commands, interrupt a turn; permission mode (FR-022a/b).
+// Message box: send, paste/attach images, slash commands, interrupt a turn; permission mode.
 import { useEffect, useRef, useState } from 'react';
 import { ArrowUp, FileIcon, Gauge, ImageIcon, Maximize2, Minimize2, Paperclip, Square, X } from 'lucide-react';
 import { skipToken, useIsMutating, useQuery, useQueryClient } from '@tanstack/react-query';
@@ -203,9 +203,9 @@ export function Composer({
   const sendInFlight = useRef(false);
   const [slashOpen, setSlashOpen] = useState(false);
   const [slashIdx, setSlashIdx] = useState(0);
-  // Spec 012: taller editor for long prompts; UI-only, back to normal on session switch.
+  // taller editor for long prompts; UI-only, back to normal on session switch.
   const [expanded, setExpanded] = useState(false);
-  // Spec 013: saved editor height (default 300px), clamped to what the window allows right now.
+  // saved editor height (default 300px), clamped to what the window allows right now.
   const composerHeight = useUiStore((s) => s.composerHeight);
   const setComposerHeight = useUiStore((s) => s.setComposerHeight);
   const viewportHeight = useViewportHeight();
@@ -637,7 +637,7 @@ export function Composer({
           placeholder={placeholder}
           className={cn(
             'block min-h-[40px] w-full resize-none overflow-x-hidden overflow-y-auto bg-transparent px-0.5 text-content placeholder:text-muted-foreground focus:outline-none',
-            // Expanded: saved height (spec 013), but shrink when the pane is short so the toolbar stays on screen.
+            // Expanded: saved height, but shrink when the pane is short so the toolbar stays on screen.
             expanded ? 'shrink' : 'max-h-60 field-sizing-content',
           )}
           style={expanded ? { height: editorHeight } : undefined}

@@ -1,4 +1,4 @@
-// Spec 016: validate a theme file (built-in or custom) — one path for both.
+// validate a theme file (built-in or custom) — one path for both.
 import { isHex, isHexA, luminance } from './color.ts';
 import { ALPHA_ROLES, ROLE_KEYS } from './roles.ts';
 

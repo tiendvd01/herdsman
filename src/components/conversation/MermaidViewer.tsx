@@ -1,4 +1,4 @@
-// Fullscreen-ish viewer for a rendered Mermaid svg: zoom (buttons, Ctrl/Cmd+wheel, keys) and drag-to-pan (spec 018).
+// Fullscreen-ish viewer for a rendered Mermaid svg: zoom (buttons, Ctrl/Cmd+wheel, keys) and drag-to-pan.
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import * as D from '@radix-ui/react-dialog';
 import { Minus, Plus, RotateCcw, X } from 'lucide-react';

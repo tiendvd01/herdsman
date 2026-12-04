@@ -1,5 +1,5 @@
-// Spec 071: MCP servers per project — toggle, add, remove, secrets never shown.
-// Spec 072: servers Claude loads by itself are turned on or off per project.
+// MCP servers per project — toggle, add, remove, secrets never shown.
+// servers Claude loads by itself are turned on or off per project.
 import { describe, expect, it, vi, beforeEach } from 'vitest';
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';

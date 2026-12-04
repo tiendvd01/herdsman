@@ -5,7 +5,7 @@ import { emit } from '@tauri-apps/api/event';
 import type { Workspace } from './types';
 
 const now = Date.now();
-// spec 072: names of servers Claude loads by itself that the mock project turned off.
+// names of servers Claude loads by itself that the mock project turned off.
 const mockMcpDisabled = new Set(['docs-index']);
 const P = { id: 'p1', name: 'herdsman', path: '/Users/dev/herdsman', sort: 1, created_at: now, missing: false };
 const P2 = { id: 'p2', name: 'api-server', path: '/Users/dev/api-server', sort: 2, created_at: now, missing: false };
@@ -183,8 +183,6 @@ export function installDevMock() {
             { name: 'compact', description: 'Compact context', argument_hint: '', builtin: true },
             { name: 'init', description: 'Create CLAUDE.md for the project', argument_hint: '', builtin: true },
             { name: 'review', description: 'Review current changes', argument_hint: '', builtin: true },
-            { name: 'speckit-plan', description: 'Execute the implementation planning workflow', argument_hint: '', builtin: false },
-            { name: 'speckit-specify', description: 'Create or update the feature specification', argument_hint: '<description>', builtin: false },
             { name: 'herdsman-project:delivery', description: 'Open a delivery session for the pending work', argument_hint: '[link]', builtin: false, plugin: 'herdsman-project' },
           ] };
         case 'session_set_model': {

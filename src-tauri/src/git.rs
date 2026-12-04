@@ -621,7 +621,7 @@ mod tests {
         assert_eq!(worktree_add(repo.path(), &wt_root.path().join("c"), "feat-a", "main").await.unwrap_err().code, "branch_exists");
         assert_eq!(worktree_add(repo.path(), &wt_root.path().join("d"), "x", "nope").await.unwrap_err().code, "base_not_found");
 
-        // hai worktree sửa cùng file không đè lên nhau (SC-005)
+        // hai worktree sửa cùng file không đè lên nhau
         std::fs::write(a.join("README.md"), "A\n").unwrap();
         std::fs::write(b.join("README.md"), "B\n").unwrap();
         assert_eq!(std::fs::read_to_string(repo.path().join("README.md")).unwrap(), "hello\n");

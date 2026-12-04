@@ -1,4 +1,4 @@
-// Spec 016: built-in + custom themes → one catalog (valid themes, errors, warnings).
+// built-in + custom themes → one catalog (valid themes, errors, warnings).
 import { contrastReport, resolveTheme, type ResolvedTheme } from './resolve.ts';
 import { parseThemeFile, type ThemeIssue } from './schema.ts';
 

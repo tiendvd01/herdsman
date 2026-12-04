@@ -1,4 +1,4 @@
-// Spec 004: width clamping, layout math for narrow windows, and the v0 → v1 store migration.
+// width clamping, layout math for narrow windows, and the v0 → v1 store migration.
 import { describe, expect, it } from 'vitest';
 import { clampWidth, COMPOSER, effectiveComposerHeight, layoutWidths, LEFT, MAIN_MIN, RIGHT } from '@/lib/layout';
 import { migrateUi } from '@/stores/useUiStore';
@@ -57,7 +57,7 @@ describe('layoutWidths', () => {
     expect(viewport - w.left).toBeGreaterThanOrEqual(MAIN_MIN);
   });
 
-  it('hides the right panel, then the left sidebar, when even the minimums do not fit (spec 006, high zoom)', () => {
+  it('hides the right panel, then the left sidebar, when even the minimums do not fit at high zoom', () => {
     const a = layoutWidths({ left: 300, right: 400, leftOpen: true, rightOpen: true, viewport: 640 });
     expect(a).toMatchObject({ left: 640 - MAIN_MIN, right: 0 });
     const b = layoutWidths({ left: 300, right: 400, leftOpen: true, rightOpen: true, viewport: 500 });
@@ -79,7 +79,7 @@ describe('migrateUi v0 → v1', () => {
   });
 });
 
-describe('effectiveComposerHeight (spec 013)', () => {
+describe('effectiveComposerHeight', () => {
   it('defaults to 300px for a missing or invalid saved height', () => {
     expect(effectiveComposerHeight(undefined, 1000)).toBe(COMPOSER.def);
     expect(effectiveComposerHeight('x', 1000)).toBe(300);

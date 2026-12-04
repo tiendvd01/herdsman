@@ -7,7 +7,7 @@ import { DEFAULT_FONT } from '@/lib/fonts';
 import { clampContentStep, clampZoom, CONTENT_STEP, nextZoom, normalizeCodeFontSize, ZOOM_DEFAULT } from '@/lib/uiZoom';
 
 export type Theme = 'system' | 'light' | 'dark';
-/** Spec 016: theme ids picked for Light and for Dark (built-in `light`/`paper`/`dark` or a custom theme file name). */
+/** theme ids picked for Light and for Dark (built-in `light`/`paper`/`dark` or a custom theme file name). */
 export const isThemeId = (v: unknown): v is string => typeof v === 'string' && v.length > 0 && v.length <= 64;
 export type Screen = 'projects' | 'pull-requests' | 'skills' | 'mcp' | 'settings';
 export type RightTab = 'agents' | 'files' | 'project-files' | 'history';
@@ -31,18 +31,18 @@ interface UiState {
   rightTab: RightTab;
   gitTreeView: boolean;
   rightOpen: boolean;
-  rightWidth: number; // saved width of the right side panel (px), spec 004
+  rightWidth: number; // saved width of the right side panel (px)
   sidebarOpen: boolean;
-  sidebarWidth: number; // saved width of the left sidebar (px), spec 004
-  composerHeight: number; // saved height of the expanded composer editor (px), spec 013
+  sidebarWidth: number; // saved width of the left sidebar (px)
+  composerHeight: number; // saved height of the expanded composer editor (px)
   theme: Theme;
   lightTheme: string;
   darkTheme: string;
-  zoom: number; // whole-UI zoom step, spec 006
-  contentStep: number; // content text-size offset (px), spec 006
+  zoom: number; // whole-UI zoom step
+  contentStep: number; // content text-size offset (px)
   /** Last zoom/text-size change, for the on-screen indicator (not persisted). */
   zoomFlash: { kind: 'zoom' | 'text'; at: number } | null;
-  uiFont: string; // Settings → Appearance, spec 010
+  uiFont: string; // Settings → Appearance
   codeFont: string;
   codeFontSize: number | null;
   completionNotifications: boolean;
@@ -254,7 +254,7 @@ export const useUiStore = create<UiState>()(
   ),
 );
 
-/** v0 → v1 (spec 004): the two-step `rightWide` toggle became a pixel `rightWidth`; the left sidebar gained `sidebarWidth`. */
+/** v0 → v1: the two-step `rightWide` toggle became a pixel `rightWidth`; the left sidebar gained `sidebarWidth`. */
 export function migrateUi(persisted: unknown, version: number): Partial<UiState> {
   const p = { ...((persisted ?? {}) as Record<string, unknown>) };
   if (version < 1) {
@@ -263,17 +263,17 @@ export function migrateUi(persisted: unknown, version: number): Partial<UiState>
     delete p.rightWide;
   }
   if (version < 2) {
-    // spec 006: whole-UI zoom and content text size
+    // whole-UI zoom and content text size
     p.zoom = ZOOM_DEFAULT;
     p.contentStep = CONTENT_STEP.def;
   }
   if (version < 3) {
-    // spec 010: font choices for Settings → Appearance.
+    // font choices for Settings → Appearance.
     p.uiFont ??= DEFAULT_FONT.ui;
     p.codeFont ??= DEFAULT_FONT.code;
   }
   if (version < 4) {
-    // spec 016: the Light style (spec 015) became a theme id for Light and one for Dark.
+    // the Light style became a theme id for Light and one for Dark.
     p.lightTheme = p.lightStyle === 'paper' ? 'paper' : 'light';
     p.darkTheme = 'dark';
     delete p.lightStyle;

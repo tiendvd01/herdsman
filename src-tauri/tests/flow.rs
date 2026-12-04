@@ -1,5 +1,4 @@
 //! Test tích hợp với hc thật + sidecar thật (engine echo, không gọi model).
-//! T018 (contract hc), T065 (tiêu chí BR #3: duyệt quyền Edit), T073 (tiêu chí BR #1: tắt app rồi mở lại).
 //! Bỏ qua khi không có hc/node (CI không có hc).
 use herdsman_lib::{agent, commands, hc, state::AppState, store};
 use parking_lot::Mutex;
@@ -95,13 +94,13 @@ async fn session_survives_app_restart_and_permission_flow() {
     let term = agent::spawn_new_sidecar(&st, &s, &ws).await.expect("chạy sidecar qua hc");
     let hcc = st.hc().unwrap().clone();
 
-    // T018: terminal có đủ label, lọc theo herdsman.app=1 thấy nó
+    // terminal có đủ label, lọc theo herdsman.app=1 thấy nó
     let listed = hcc.list(&[("herdsman.app", "1"), ("herdsman.session", &s.id)], false).await.unwrap();
     assert_eq!(listed.len(), 1);
     assert_eq!(listed[0].label("herdsman.workspace"), Some(ws.id.as_str()));
     assert_eq!(listed[0].label("herdsman.kind"), Some("session"));
 
-    // T065: agent xin quyền Edit → có diff → Allow → chạy tiếp
+    // agent xin quyền Edit → có diff → Allow → chạy tiếp
     agent::command(&st, &s.id, json!({
         "cmd": "prompt",
         "text": "hãy edit README",
@@ -128,7 +127,7 @@ async fn session_survives_app_restart_and_permission_flow() {
     wait_for(&data_dir, &named.id, |e| e["type"] == "session_started", 10).await;
     assert!(!read_log(&data_dir, &named.id).iter().any(|e| e["type"] == "user_message"));
 
-    // T073: "tắt app" — bỏ toàn bộ state backend; sidecar trong hc vẫn sống, request vẫn chờ.
+    // "tắt app" — bỏ toàn bộ state backend; sidecar trong hc vẫn sống, request vẫn chờ.
     let last_seq_before = read_log(&data_dir, &s.id).last().unwrap()["seq"].as_i64().unwrap();
     drop(st);
     drop(env);
@@ -256,7 +255,7 @@ fn env_dir(p: &PathBuf) -> PathBuf {
     p.join("sock")
 }
 
-/// T100: `hc send` vào terminal sidecar → user_message nguồn hc_send. T096: agent con có parent = terminal session.
+/// `hc send` vào terminal sidecar → user_message nguồn hc_send. Agent con có parent = terminal session.
 #[tokio::test]
 async fn hc_send_and_agent_tree() {
     let tmp = tempfile::Builder::new().prefix("hsg-").tempdir_in("/tmp").unwrap();
@@ -315,7 +314,7 @@ async fn hc_send_and_agent_tree() {
     }
 }
 
-/// specs/005 T021 + constitution I: agent đổi model rồi app "tắt" trước khi kịp ghi DB →
+/// agent đổi model rồi app "tắt" trước khi kịp ghi DB →
 /// mở lại, phát lại log thì `sessions.model` khớp model agent đang dùng.
 #[tokio::test]
 async fn model_change_survives_app_restart() {

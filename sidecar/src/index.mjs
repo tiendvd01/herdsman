@@ -228,7 +228,7 @@ function leavePermissionWait() {
   }
 }
 
-// spec 072: names of servers Claude loads by itself that the project turned off. Not secret, and
+// names of servers Claude loads by itself that the project turned off. Not secret, and
 // Herdsman keeps the file for resume, so it is read but never deleted.
 let mcpDenied;
 let mcpDeniedWarning;

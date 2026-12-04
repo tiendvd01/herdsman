@@ -1,4 +1,4 @@
-// Kiểu dữ liệu khớp backend Rust (src-tauri/src/store.rs, commands.rs) và AgentEvent (contracts/sidecar-socket.md).
+// Kiểu dữ liệu khớp backend Rust (src-tauri/src/store.rs, commands.rs) và AgentEvent.
 
 export type SessionStatus = 'idle' | 'working' | 'blocked' | 'done' | 'error';
 export type PermissionMode = 'ask' | 'accept_edits' | 'auto' | 'bypass' | 'custom';
@@ -102,7 +102,7 @@ export interface AppInfo {
   data_dir: string;
 }
 
-/** Raw custom theme file from `<data_dir>/themes/` (spec 016); validated in the frontend. */
+/** Raw custom theme file from `<data_dir>/themes/`; validated in the frontend. */
 export interface ThemeFile {
   file: string;
   text?: string | null;
@@ -147,7 +147,7 @@ export interface BranchInfo {
   current: string | null;
 }
 
-// ── Model switching (specs/005-chat-model-switcher) ──
+// ── Model switching ──
 export interface ModelOption {
   value: string;
   display_name: string;

@@ -1,4 +1,4 @@
-//! spec 071: secret values (MCP env and headers) live in the Keychain, never in SQLite or logs.
+//! secret values (MCP env and headers) live in the Keychain, never in SQLite or logs.
 use crate::error::{AppError, AppResult};
 use parking_lot::Mutex;
 use std::collections::HashMap;

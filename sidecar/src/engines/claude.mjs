@@ -1,4 +1,4 @@
-// Engine Claude: Claude Agent SDK → AgentEvent chuẩn hoá (contracts/sidecar-socket.md).
+// Engine Claude: Claude Agent SDK → AgentEvent chuẩn hoá.
 import { accessSync, constants, statSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { delimiter, join, resolve } from 'node:path';
@@ -180,7 +180,7 @@ export function createClaudeEngine(ctx, runQuery = query) {
       options.plugins = [{ type: 'local', path: ctx.projectSkillsPlugin, skipMcpDiscovery: true }];
     }
     if (ctx.mcpServers && Object.keys(ctx.mcpServers).length) options.mcpServers = ctx.mcpServers;
-    // spec 072: flag settings, so Claude skips these servers without any config file being edited.
+    // flag settings, so Claude skips these servers without any config file being edited.
     if (ctx.mcpDenied?.length) options.settings = { deniedMcpServers: ctx.mcpDenied.map((serverName) => ({ serverName })) };
     if (resumeId) options.resume = resumeId;
     if (model) options.model = model;
@@ -266,7 +266,7 @@ export function createClaudeEngine(ctx, runQuery = query) {
             resumeId = msg.session_id;
             model = msg.model || model;
             ctx.onEngineSession(msg.session_id, msg.model);
-            // spec 071: say which Herdsman MCP servers could not start; the session keeps going.
+            // say which Herdsman MCP servers could not start; the session keeps going.
             for (const server of Array.isArray(msg.mcp_servers) ? msg.mcp_servers : []) {
               if (server?.status === 'failed' && ctx.mcpServers && Object.hasOwn(ctx.mcpServers, server.name)) {
                 ctx.emit('project_skills_warning', { message: `${server.name}: MCP server failed to connect` });

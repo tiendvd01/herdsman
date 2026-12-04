@@ -1,4 +1,4 @@
-// Wrapper có kiểu cho các Tauri command (contracts/tauri-commands.md).
+// Wrapper có kiểu cho các Tauri command.
 import { Channel, invoke } from '@tauri-apps/api/core';
 import type {
   AccountUsageSnapshot,
@@ -72,7 +72,7 @@ export type ProjectSkillChange =
   | ({ kind: 'set'; enabled: boolean } & ProjectSkillId)
   | { kind: 'remove'; source_id: string; confirmed: string[] };
 
-/** spec 071: MCP servers managed by Herdsman. Secret values never come back from the app. */
+/** MCP servers managed by Herdsman. Secret values never come back from the app. */
 export type McpTransport = 'stdio' | 'http' | 'sse';
 
 export interface McpServerView {
@@ -93,7 +93,7 @@ export interface NativeMcpServer {
   transport: string;
   scope: 'project' | 'local' | 'user';
   source: string;
-  /** spec 072: false when this project turned the server off for new Claude sessions. */
+  /** false when this project turned the server off for new Claude sessions. */
   enabled: boolean;
 }
 
