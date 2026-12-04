@@ -15,7 +15,7 @@ import type { AgentEvent, SessionStatus } from './types';
 const { eventDisposition } = runtimeContract(contract);
 
 const NOTIFY: Partial<Record<SessionStatus, string>> = {
-  blocked: 'Agent needs your approval',
+  blocked: 'Agent needs your input',
   error: 'Agent hit an error',
 };
 
@@ -75,26 +75,34 @@ export function useBackendEvents() {
       }),
       listen<{ session_id: string; workspace_id: string; state: SessionStatus; kind?: string | null; completion?: Completion; completion_seq?: number; completion_ts?: number }>('status:changed', (e) => {
         const { session_id, workspace_id, state, kind, completion, completion_seq, completion_ts } = e.payload;
-        const prev = useUiStore.getState().statuses[session_id]?.state;
-        useUiStore.getState().setStatus(session_id, { state, kind, workspace_id, completionSeq: completion?.seq ?? completion_seq, completionTs: completion?.ts ?? completion_ts });
+        const ui = useUiStore.getState();
+        const prev = ui.statuses[session_id]?.state;
+        const seq = completion?.seq ?? completion_seq;
+        const ts = completion?.ts ?? completion_ts;
+        ui.setStatus(session_id, { state, kind, workspace_id, completionSeq: seq, completionTs: ts });
         qc.invalidateQueries({ queryKey: qk.sessions(workspace_id) });
         qc.invalidateQueries({ queryKey: qk.historySessions });
+        const sessionTitle = () => qc.fetchQuery({
+          queryKey: ['session', session_id],
+          queryFn: () => api.sessionGet(session_id),
+          retry: false,
+        }).then((session) => session.title ?? 'Session', () => 'Session');
         if (
-          completion && completion.ts >= performance.timeOrigin
-          && completion.seq > (notifiedTurns.get(session_id) ?? 0)
+          state === 'idle' && seq !== undefined && ts !== undefined && ts >= performance.timeOrigin
+          && seq > (notifiedTurns.get(session_id) ?? 0)
         ) {
-          notifiedTurns.set(session_id, completion.seq);
-          const { completionNotifications, completionSound } = useUiStore.getState();
-          if (completionNotifications) {
-            const sound = completionSound ? (IS_MAC ? 'Tink' : 'message-new-instant') : undefined;
-            void notify('Agent finished', completion.title ?? 'Session', sound).catch(() => {});
+          notifiedTurns.set(session_id, seq);
+          if (ui.completionNotifications) {
+            const sound = ui.completionSound ? (IS_MAC ? 'Tink' : 'message-new-instant') : undefined;
+            const body = completion ? Promise.resolve(completion.title ?? 'Session') : sessionTitle();
+            void body.then((title) => notify('Agent finished', title, sound)).catch(console.error);
           }
         }
         const title = NOTIFY[state];
-        if (title && prev && prev !== state && !document.hasFocus()) {
-          qc.fetchQuery({ queryKey: ['session', session_id], queryFn: () => import('./api').then((m) => m.api.sessionGet(session_id)) })
-            .then((s) => notify(title, s.title ?? 'Session'))
-            .catch(() => notify(title, 'Session'));
+        const viewingSession = ui.screen === 'projects' && !ui.sessionLauncherOpen
+          && ui.workspaceId === workspace_id && ui.sessionByWorkspace[workspace_id] === session_id;
+        if (title && prev !== state && (!document.hasFocus() || !viewingSession)) {
+          void sessionTitle().then((body) => notify(title, body)).catch(console.error);
         }
       }),
       listen('workspace:changed', () => {

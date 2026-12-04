@@ -106,7 +106,7 @@ it('applies live preferences without replaying muted completions or suppressing 
     status('needs-approval', 'working');
     status('needs-approval', 'blocked');
   });
-  await waitFor(() => expect(send).toHaveBeenCalledWith({ title: 'Agent needs your approval', body: 'Build project' }));
+  await waitFor(() => expect(send).toHaveBeenCalledWith({ title: 'Agent needs your input', body: 'Build project' }));
   expect(send).toHaveBeenCalledTimes(2);
   expect(useUiStore.getState().statuses.preferences?.state).toBe('idle');
 
@@ -117,6 +117,45 @@ it('applies live preferences without replaying muted completions or suppressing 
   });
   await waitFor(() => expect(send).toHaveBeenCalledTimes(3));
   expect(send).toHaveBeenLastCalledWith({ title: 'Agent finished', body: 'Build project' });
+});
+
+it('notifies on the completion metadata sent by the session stream', async () => {
+  mountEvents();
+  act(() => {
+    const payload = {
+      session_id: 'stream-completion', workspace_id: 'workspace', state: 'idle',
+      kind: 'turn_complete', completion_seq: 7, completion_ts: Date.now(),
+    };
+    listeners.get('status:changed')?.({ payload });
+    status('stream-completion', 'idle', { seq: 7, ts: payload.completion_ts, title: 'Build project' });
+  });
+  await waitFor(() => expect(send).toHaveBeenCalledExactlyOnceWith({
+    title: 'Agent finished', body: 'Build project', sound: 'Tink',
+  }));
+});
+
+it('alerts for attention in another session even when Herdsman is focused', async () => {
+  vi.spyOn(document, 'hasFocus').mockReturnValue(true);
+  const { screen, workspaceId, sessionByWorkspace, sessionLauncherOpen } = useUiStore.getState();
+  useUiStore.setState({
+    screen: 'projects', workspaceId: 'workspace', sessionLauncherOpen: false,
+    sessionByWorkspace: { workspace: 'visible' },
+  });
+  try {
+    mountEvents();
+    act(() => {
+      status('visible', 'working');
+      status('visible', 'blocked');
+      status('waiting', 'blocked');
+      status('waiting', 'blocked');
+      status('failed', 'error');
+    });
+    await waitFor(() => expect(send).toHaveBeenCalledTimes(2));
+    expect(send).toHaveBeenCalledWith({ title: 'Agent needs your input', body: 'Build project' });
+    expect(send).toHaveBeenCalledWith({ title: 'Agent hit an error', body: 'Build project' });
+  } finally {
+    useUiStore.setState({ screen, workspaceId, sessionByWorkspace, sessionLauncherOpen });
+  }
 });
 
 it('acknowledges a delivery after its events have been applied', async () => {
