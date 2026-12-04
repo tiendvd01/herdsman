@@ -357,7 +357,7 @@ async fn exchange_agent_hello(
 }
 
 async fn send_command(stream: UnixStream, sid: &str, mut cmd: Value) -> AppResult<Value> {
-    let timeout_seconds = if cmd["cmd"] == "side_question" { 120 } else { 15 };
+    let timeout_seconds = if matches!(cmd["cmd"].as_str(), Some("side_question" | "edit_prompt")) { 120 } else { 15 };
     let (r, mut w) = stream.into_split();
     let mut reader = BufReader::new(r);
     let expected_reply = match cmd["cmd"].as_str() {
@@ -766,6 +766,7 @@ fn persist_events(st: &AppState, sid: &str, events: &[Value]) {
     let ws = store::workspace_get(&db, &session.workspace_id).ok();
     let mut max_seq = session.last_seen_seq;
     let mut items: Vec<(i64, String, String)> = Vec::new();
+    let mut rewinds = Vec::new();
     for ev in events {
         let seq = safe_integer(&ev["seq"]).unwrap_or(0) as i64;
         max_seq = max_seq.max(seq);
@@ -810,18 +811,24 @@ fn persist_events(st: &AppState, sid: &str, events: &[Value]) {
             _ => {}
         }
         if seq > session.indexed_seq {
+            if ev["type"] == "history_rewind" {
+                if let Some(before) = safe_integer(&ev["before_seq"]).map(|value| value as i64) {
+                    items.retain(|(indexed, _, _)| *indexed < before);
+                    rewinds.push((before, seq));
+                }
+            }
             if let Some((role, text)) = index_text(ev) {
                 items.push((seq, role, text));
             }
         }
     }
     if let Some(ws) = ws {
-        if !items.is_empty() {
+        if !items.is_empty() || !rewinds.is_empty() {
             let idx: Vec<IndexItem> = items
                 .iter()
                 .map(|(seq, role, text)| IndexItem { session_id: sid, workspace_id: &ws.id, project_id: &ws.project_id, seq: *seq, role, text })
                 .collect();
-            let _ = store::index_messages(&db, &idx, sid, max_seq);
+            let _ = store::index_messages_after_rewind(&db, &idx, sid, max_seq, &rewinds);
         }
     }
     let _ = store::session_set_seen(&db, sid, max_seq);

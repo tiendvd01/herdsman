@@ -518,3 +518,69 @@ test('Claude AskUserQuestion returns answers keyed by the original question text
   reply = { decision: 'deny' };
   assert.equal((await canUseTool('AskUserQuestion', input, { toolUseID: 'questions' })).behavior, 'deny');
 });
+
+test('Claude resends with the previous transcript entry as the resume anchor', async (t) => {
+  const root = await fs.realpath(tmpDataDir());
+  const previousConfig = process.env.CLAUDE_CONFIG_DIR;
+  process.env.CLAUDE_CONFIG_DIR = root;
+  t.after(async () => {
+    if (previousConfig === undefined) delete process.env.CLAUDE_CONFIG_DIR;
+    else process.env.CLAUDE_CONFIG_DIR = previousConfig;
+    await fs.rm(root, { force: true, recursive: true });
+  });
+
+  const sessionId = '00000000-0000-4000-8000-000000000001';
+  const first = '00000000-0000-4000-8000-000000000002';
+  const answer = '00000000-0000-4000-8000-000000000003';
+  const target = '00000000-0000-4000-8000-000000000004';
+  const edits = '00000000-0000-4000-8000-000000000005';
+  const directory = join(root, 'projects', root.replace(/[^a-zA-Z0-9]/g, '-'));
+  await fs.mkdir(directory, { recursive: true });
+  const record = (uuid, parentUuid, type, text) => ({
+    uuid, parentUuid, type, sessionId, timestamp: new Date().toISOString(),
+    cwd: root, message: { role: type, content: [{ type: 'text', text }] },
+  });
+  await fs.writeFile(join(directory, sessionId + '.jsonl'), [
+    record(first, null, 'user', 'Keep this'),
+    record(answer, first, 'assistant', 'Earlier answer'),
+    record(target, answer, 'user', 'Replace this'),
+  ].map(JSON.stringify).join('\n') + '\n');
+
+  let options;
+  const events = [];
+  const engine = createClaudeEngine({
+    cwd: root,
+    mode: 'ask',
+    resumeId: sessionId,
+    onEngineSession: (id) => events.push(id),
+    onTurnState: () => {},
+    emit: () => {},
+  }, ({ options: settings, prompt }) => {
+    options = settings;
+    return {
+      close() {},
+      async *[Symbol.asyncIterator]() {
+        yield { type: 'system', subtype: 'init', session_id: settings.resume ?? settings.sessionId };
+        for await (const message of prompt) {
+          assert.equal(message.uuid, edits);
+          assert.equal(message.message.content.at(-1).text, 'Edited');
+          yield { ...assistant('claude', [{ type: 'text', text: 'Edited answer' }]), user_message_uuid: edits };
+          yield { ...result(), user_message_uuid: edits };
+        }
+      },
+    };
+  });
+  t.after(() => engine.shutdown());
+  await engine.rewindBefore({ submission_id: target, text: 'Replace this' });
+  await new Promise((accept) => engine.prompt('Edited', [], { id: edits, accept, effort: 'high' }));
+  assert.equal(options.resume, sessionId);
+  assert.equal(options.resumeSessionAt, answer);
+  assert.equal(options.effort, 'high');
+
+  await engine.rewindBefore({ submission_id: first, text: 'Keep this' });
+  await new Promise((accept) => engine.prompt('Edited', [], { id: edits, accept }));
+  assert.equal(options.resume, undefined);
+  assert.equal(options.resumeSessionAt, undefined);
+  assert.notEqual(options.sessionId, sessionId);
+  assert.deepEqual(events, [sessionId, options.sessionId]);
+});

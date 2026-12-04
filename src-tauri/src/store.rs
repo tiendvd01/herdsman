@@ -463,7 +463,17 @@ pub fn fold_vi(s: &str) -> String {
 }
 
 pub fn index_messages(c: &Connection, items: &[IndexItem], session_id: &str, upto_seq: i64) -> AppResult<()> {
+    index_messages_after_rewind(c, items, session_id, upto_seq, &[])
+}
+
+pub fn index_messages_after_rewind(
+    c: &Connection, items: &[IndexItem], session_id: &str, upto_seq: i64, rewinds: &[(i64, i64)],
+) -> AppResult<()> {
     let tx = c.unchecked_transaction()?;
+    for (before, marker) in rewinds {
+        tx.execute("DELETE FROM message_fts WHERE session_id = ?1 AND seq >= ?2 AND seq < ?3",
+            params![session_id, before, marker])?;
+    }
     {
         let mut st = tx.prepare("INSERT INTO message_fts (session_id, workspace_id, project_id, seq, role, text) VALUES (?1, ?2, ?3, ?4, ?5, ?6)")?;
         for it in items {
@@ -729,6 +739,20 @@ mod tests {
         assert_eq!(session_get(&reopened, &named.id).unwrap().title.as_deref(), Some(title));
         assert_eq!(session_get(&reopened, &duplicate.id).unwrap().title.as_deref(), Some(title));
         assert!(session_get(&reopened, &original.id).unwrap().title.is_none());
+    }
+
+    #[test]
+    fn rewind_removes_superseded_messages_from_search() {
+        let c = open_memory().unwrap();
+        let (p, w, s) = seed(&c);
+        let item = |seq, text| IndexItem {
+            session_id: &s.id, workspace_id: &w.id, project_id: &p.id, seq, role: "user", text,
+        };
+        index_messages(&c, &[item(1, "retained"), item(3, "obsolete")], &s.id, 3).unwrap();
+        index_messages_after_rewind(&c, &[item(6, "replacement")], &s.id, 6, &[(3, 5)]).unwrap();
+        assert_eq!(search(&c, "retained", None, 10).unwrap().len(), 1);
+        assert!(search(&c, "obsolete", None, 10).unwrap().is_empty());
+        assert_eq!(search(&c, "replacement", None, 10).unwrap().len(), 1);
     }
 
     #[test]

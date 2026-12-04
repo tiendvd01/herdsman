@@ -1,4 +1,5 @@
 // Engine Claude: Claude Agent SDK → AgentEvent chuẩn hoá.
+import { randomUUID } from 'node:crypto';
 import { accessSync, constants, statSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { delimiter, join, resolve } from 'node:path';
@@ -98,6 +99,11 @@ export async function probeClaudeUsage(cwd, runQuery = query) {
  *   onInitialModelSettled: () => void,
  *   onTurnState: (state: 'working'|'idle'|'error', kind?: 'turn_complete') => void}} ctx
  */
+export async function claudeHasPrompt(cwd, sessionId, id) {
+  const messages = await getSessionMessages(sessionId, { dir: cwd });
+  return messages.some((message) => message.type === 'user' && message.uuid === id);
+}
+
 export function createClaudeEngine(ctx, runQuery = query) {
   const activity = createClaudeActivity(ctx.emit, ctx.recordedClaudeTodos);
   let input = null;
@@ -109,6 +115,10 @@ export function createClaudeEngine(ctx, runQuery = query) {
   let contextWindow;
   let contextRevision = 0;
   let resumeId = ctx.resumeId;
+  let resumeAt;
+  let rewindSourceId;
+  let freshSessionId;
+  let pumpDone;
   let mode = ctx.mode;
   let model = ctx.model;
   let interrupted = false;
@@ -152,9 +162,9 @@ export function createClaudeEngine(ctx, runQuery = query) {
     return true;
   }
 
-  function start() {
+  function start(effort) {
     input = new InputQueue();
-    appliedEffort = null;
+    appliedEffort = effort ?? null;
     contextWindow = undefined;
     const options = {
       cwd: ctx.cwd,
@@ -188,13 +198,17 @@ export function createClaudeEngine(ctx, runQuery = query) {
     if (ctx.mcpServers && Object.keys(ctx.mcpServers).length) options.mcpServers = ctx.mcpServers;
     // flag settings, so Claude skips these servers without any config file being edited.
     if (ctx.mcpDenied?.length) options.settings = { deniedMcpServers: ctx.mcpDenied.map((serverName) => ({ serverName })) };
+    if (effort) options.effort = effort;
     if (resumeId) options.resume = resumeId;
+    if (resumeAt) options.resumeSessionAt = resumeAt;
+    if (freshSessionId) options.sessionId = freshSessionId;
     if (model) options.model = model;
     q = runQuery({ prompt: input, options });
     running = true;
     const shells = trackClaudeShells(q, ctx.emit);
     tasks = trackClaudeTasks(ctx.emit);
-    pump(q, shells, tasks).catch((err) => {
+    pumpDone = pump(q, shells, tasks).catch((err) => {
+      if (input?.closed) return;
       ctx.emit('error', { code: 'engine', message: String(err?.message || err), recoverable: true });
       ctx.onTurnState('error');
     }).finally(() => {
@@ -276,11 +290,17 @@ export function createClaudeEngine(ctx, runQuery = query) {
       ctx.emit('turn_usage', { output_tokens: outputTokens }, { live: true });
     }
     for await (const msg of stream) {
-      if (pendingSubmission && !msg.parent_tool_use_id &&
+      const rejectedRewind = rewindSourceId && msg.type === 'result' && msg.is_error
+        && msg.errors?.some((error) => error.startsWith('Resume rejected'));
+      if (pendingSubmission && !rejectedRewind && !msg.parent_tool_use_id &&
         (msg.user_message_uuid === pendingSubmission.id || msg.user_message_uuids?.includes(pendingSubmission.id)
           || (msg.type === 'user' && msg.uuid === pendingSubmission.id))) {
         const submission = pendingSubmission;
         pendingSubmission = undefined;
+        if (freshSessionId) ctx.onEngineSession(resumeId, model);
+        resumeAt = undefined;
+        freshSessionId = undefined;
+        rewindSourceId = undefined;
         submission.accept();
       }
       switch (msg.type) {
@@ -288,7 +308,7 @@ export function createClaudeEngine(ctx, runQuery = query) {
           if (msg.subtype === 'init') {
             resumeId = msg.session_id;
             model = msg.model || model;
-            ctx.onEngineSession(msg.session_id, msg.model);
+            if (!freshSessionId) ctx.onEngineSession(msg.session_id, msg.model);
             // say which Herdsman MCP servers could not start; the session keeps going.
             for (const server of Array.isArray(msg.mcp_servers) ? msg.mcp_servers : []) {
               if (server?.status === 'failed' && ctx.mcpServers && Object.hasOwn(ctx.mcpServers, server.name)) {
@@ -455,7 +475,7 @@ export function createClaudeEngine(ctx, runQuery = query) {
       return resumeId;
     },
     prompt(text, images = [], submission) {
-      if (!running) start();
+      if (!running) start(rewindSourceId ? submission?.effort : undefined);
       const content = [];
       for (const img of images) {
         content.push({ type: 'image', source: { type: 'base64', media_type: img.media_type, data: img.data_b64 } });
@@ -556,6 +576,50 @@ export function createClaudeEngine(ctx, runQuery = query) {
       const result = await q.askSideQuestion(question, { signal: AbortSignal.timeout(110_000) });
       if (!result?.response) throw new Error('Claude did not return an answer. Try again.');
       return result.response;
+    },
+    async rewindBefore(target) {
+      if (!resumeId) throw new Error('Claude has no saved conversation to rewind.');
+      const messages = await getSessionMessages(resumeId, { dir: ctx.cwd, includeSystemMessages: true });
+      let index = messages.findIndex((message) => message.type === 'user' && message.uuid === target.submission_id);
+      if (index === -1 && !target.submission_id && !target.files?.length && !target.images?.length) {
+        const candidates = messages.flatMap(({ type, message }, i) => {
+          const content = message?.content;
+          const text = typeof content === 'string' ? content
+            : Array.isArray(content) && content.every((part) => part.type === 'text')
+              ? content.map((part) => part.text).join('') : null;
+          return type === 'user' && text === target.text ? [i] : [];
+        });
+        if (candidates.length === 1) [index] = candidates;
+      }
+      if (index < 0) throw new Error('Could not identify this prompt in the Claude transcript.');
+      if (q) {
+        input.close();
+        q.close();
+        await pumpDone;
+      }
+      rewindSourceId = resumeId;
+      resumeAt = messages[index - 1]?.uuid;
+      if (!resumeAt) {
+        freshSessionId = randomUUID();
+        resumeId = undefined;
+      }
+      initial = null;
+      hasContext = Boolean(resumeAt);
+      lastResultId = undefined;
+      return freshSessionId ?? resumeId;
+    },
+    async cancelRewind() {
+      if (!rewindSourceId) return;
+      if (q) {
+        input.close();
+        q.close();
+        await pumpDone;
+      }
+      resumeId = rewindSourceId;
+      rewindSourceId = undefined;
+      resumeAt = undefined;
+      freshSessionId = undefined;
+      hasContext = true;
     },
     async forkConversation() {
       if (!resumeId || !(await getSessionMessages(resumeId, { dir: ctx.cwd, limit: 1 })).length) {

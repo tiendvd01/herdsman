@@ -146,3 +146,49 @@ function SubagentConversation() {
     </QueryClientProvider>
   );
 }
+
+it('copies visible message text and offers editing only for user messages', async () => {
+  const writeText = vi.fn(async () => {});
+  const clipboard = Object.getOwnPropertyDescriptor(navigator, 'clipboard');
+  Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText } });
+  try {
+    const onEditMessage = vi.fn();
+    store.applyEvents(sessionId, [
+      { type: 'user_message', seq: 1, ts: 1, text: 'Original prompt', source: 'app' },
+      { type: 'assistant_message', seq: 2, ts: 2, message_id: 'reply', blocks: [
+        { kind: 'thinking', text: 'Reasoning' },
+        { kind: 'text', text: '**Raw Markdown**' },
+      ] },
+    ]);
+    const { rerender } = render(<MessageList sessionId={sessionId} working={false} agentName="Claude" onEditMessage={onEditMessage} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Edit message' }));
+    expect(onEditMessage).toHaveBeenCalledWith('Original prompt', 1);
+
+    const [copyPrompt, copyReply] = screen.getAllByRole('button', { name: 'Copy message' });
+    await act(async () => fireEvent.click(copyPrompt));
+    await act(async () => fireEvent.click(copyReply));
+    expect(writeText.mock.calls).toEqual([['Original prompt'], ['**Raw Markdown**']]);
+    expect(screen.getAllByRole('button', { name: 'Copied' })).toHaveLength(2);
+
+    rerender(<MessageList sessionId={sessionId} working={false} agentName="Claude" />);
+    expect(screen.queryByRole('button', { name: 'Edit message' })).toBeNull();
+  } finally {
+    if (clipboard) Object.defineProperty(navigator, 'clipboard', clipboard);
+    else Reflect.deleteProperty(navigator, 'clipboard');
+  }
+});
+
+it('places Fork beside Copy on the latest assistant reply', async () => {
+  store.applyEvents(sessionId, [
+    { type: 'user_message', seq: 1, ts: 1, text: 'Prompt', source: 'app' },
+    { type: 'assistant_message', seq: 2, ts: 2, message_id: 'earlier', blocks: [{ kind: 'text', text: 'Earlier reply' }] },
+    { type: 'assistant_message', seq: 3, ts: 3, message_id: 'latest', blocks: [{ kind: 'text', text: 'Latest reply' }] },
+  ]);
+  const onFork = vi.fn(async () => {});
+  render(<MessageList sessionId={sessionId} working={false} agentName="Claude" onFork={onFork} />);
+  const button = screen.getByRole('button', { name: 'Fork conversation' });
+  const message = screen.getByText('Latest reply').closest<HTMLElement>('[data-slot="message"]')!;
+  expect(within(message).getByRole('button', { name: 'Copy message' }).nextElementSibling).toBe(button);
+  await act(async () => fireEvent.click(button));
+  expect(onFork).toHaveBeenCalledTimes(1);
+});

@@ -17,6 +17,22 @@ describe('applyEvent', () => {
     expect(v.items.map((i) => i.kind)).toEqual(['user', 'assistant']);
   });
 
+  it('replays a rewind and retains only the prefix and replacement turn', () => {
+    const v = view();
+    for (const event of [
+      { seq: 1, type: 'user_message', text: 'Keep', source: 'app' },
+      { seq: 2, type: 'tool_use', tool_use_id: 'keep', tool: 'Read', input: {} },
+      { seq: 3, type: 'user_message', text: 'Replace', source: 'app' },
+      { seq: 4, type: 'tool_use', tool_use_id: 'drop', tool: 'Read', input: {} },
+      { seq: 5, type: 'history_rewind', before_seq: 3, edit_id: 'edit' },
+      { seq: 6, type: 'user_message', text: 'Edited prompt', source: 'app' },
+    ]) applyEvent(v, ev(event));
+
+    expect(v.items.filter((item) => item.kind === 'user').map((item) => item.text)).toEqual(['Keep', 'Edited prompt']);
+    expect(v.toolIndex).toEqual({ keep: 1 });
+    expect(v.lastSeq).toBe(6);
+  });
+
   it('bỏ qua event trùng khi phát lại', () => {
     const v = view();
     const e = ev({ seq: 5, type: 'user_message', text: 'a', source: 'app' });

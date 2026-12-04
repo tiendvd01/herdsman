@@ -8,6 +8,7 @@ import type { Session, SessionStatus } from '@/lib/types';
 vi.mock('@/lib/api', () => ({
   api: {
     sessionCreate: vi.fn(),
+    sessionFork: vi.fn(),
     sessionPrompt: vi.fn(async () => undefined),
     sessionPromptQueue: vi.fn(async () => undefined),
     sessionInterrupt: vi.fn(async () => undefined),
@@ -500,4 +501,26 @@ it('keeps distinct non-image attachments and sends their bytes after a failed su
   });
   expect(vi.mocked(api.sessionPromptQueue).mock.calls[1][1]).toEqual(request);
   await waitFor(() => expect(box().value).toBe(''));
+});
+
+
+it('runs the footer fork without submitting or replacing the composer draft', async () => {
+  const forkRef = { current: null as (() => Promise<void>) | null };
+  const fork = { ...session, id: 'new-fork' };
+  vi.mocked(api.sessionFork).mockResolvedValueOnce(fork);
+  render(
+    <QueryClientProvider client={new QueryClient()}>
+      <TooltipProvider>
+        <Composer session={session} status="idle" mode="ask" forkRef={forkRef} />
+      </TooltipProvider>
+    </QueryClientProvider>,
+  );
+
+  fireEvent.change(box(), { target: { value: 'Keep this draft' } });
+  await act(async () => { await forkRef.current?.(); });
+  expect(api.sessionFork).toHaveBeenCalledWith(session.id, expect.any(String));
+  expect(useUiStore.getState().sessionByWorkspace[session.workspace_id]).toBe(fork.id);
+  expect(api.sessionPromptQueue).not.toHaveBeenCalled();
+  expect(box().value).toBe('Keep this draft');
+  fireEvent.change(box(), { target: { value: '' } });
 });

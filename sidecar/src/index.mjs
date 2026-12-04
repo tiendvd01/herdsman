@@ -13,7 +13,7 @@ import { recordDiagnostic } from './diagnostics.mjs';
 import { reportStatus } from './osc.mjs';
 import { printEvent } from './screen.mjs';
 import { listenStdin } from './stdin.mjs';
-import { createClaudeEngine } from './engines/claude.mjs';
+import { claudeHasPrompt, createClaudeEngine } from './engines/claude.mjs';
 import { createCodexEngine } from './engines/codex.mjs';
 import { createEchoEngine } from './engines/echo.mjs';
 import { prepareToolResult } from './tool-result.mjs';
@@ -242,6 +242,34 @@ if (args['mcp-denied-file']) {
   }
 }
 
+async function recoverClaudeRewind() {
+  const rewind = meta.pending_claude_rewind;
+  if (!rewind) return;
+  let marked = false;
+  let accepted = false;
+  for (const event of log.readFrom()) {
+    if (event.type === 'history_rewind' && event.edit_id === rewind.id) marked = true;
+    if (event.type === 'user_message' && event.submission_id === rewind.id) accepted = true;
+  }
+  if (!accepted && (marked || await claudeHasPrompt(args.cwd, rewind.session_id, rewind.id))) {
+    if (meta.engine_session_id !== rewind.session_id) {
+      saveMeta({ engine_session_id: rewind.session_id, assigning_engine_id: false });
+      emit('engine_session', { engine_session_id: rewind.session_id });
+    }
+    if (!marked) emit('history_rewind', { before_seq: rewind.before_seq, edit_id: rewind.id });
+    emit('user_message', rewind.message);
+  }
+  saveMeta({ pending_claude_rewind: null });
+}
+
+if (meta.pending_claude_rewind && args.engine === 'claude') {
+  try {
+    await recoverClaudeRewind();
+  } catch (error) {
+    failMetadataStartup(error);
+  }
+}
+
 const resumeId = meta.engine_session_id;
 // A stored null means the session has already fallen back to Claude's default.
 let currentModel = Object.hasOwn(meta, 'model') ? meta.model : (args.model ?? null);
@@ -405,10 +433,11 @@ function validateAttachmentSizes(attachments) {
   }
 }
 
-function submitPrompt(text, images = [], source = 'app', reasoning, queued) {
+function submitPrompt(text, images = [], source = 'app', reasoning, queued, existingAttachments) {
   if (metadataFailure) throw metadataFailure;
-  const { attachments, discard } = queued
-    ? { attachments: queued.attachments, discard: () => {} }
+  const savedAttachments = existingAttachments ?? queued?.attachments;
+  const { attachments, discard } = savedAttachments
+    ? { attachments: savedAttachments, discard: () => {} }
     : storePromptAttachments(images);
   const files = attachments.filter(({ kind }) => kind === 'file');
   const message = {
@@ -425,14 +454,22 @@ function submitPrompt(text, images = [], source = 'app', reasoning, queued) {
     engine.prompt(engineText, images, {
       id, effort, model: currentModel,
       ...(queued && args.engine === 'codex' && { canStart: () => beginQueueHandoff(queued) }),
-      accept: () => {
-        emit('user_message', { ...message, submission_id: id });
-        if (queued) settleQueued(queued);
+      accept: (turnId) => {
+        try {
+          reasoning?.beforeAccept?.();
+          emit('user_message', { ...message, submission_id: id, ...(turnId && { codex_turn_id: turnId }) });
+          if (queued) settleQueued(queued);
+          reasoning?.onAccepted?.();
+        } catch (error) {
+          reasoning?.onRejected?.(error.message);
+          throw error;
+        }
       },
       reject: (message) => {
         discard();
         if (queued) settleQueued(queued, 'waiting', message);
         emit('prompt_submission', { submission_id: id, status: 'rejected', message });
+        reasoning?.onRejected?.(message);
       },
       unknown: (canStillStart) => {
         if (!canStillStart) discard();
@@ -442,6 +479,7 @@ function submitPrompt(text, images = [], source = 'app', reasoning, queued) {
           if (!canStillStart && status === 'working') setStatus('error');
         }
         emit('prompt_submission', { submission_id: id, status: 'unknown', message });
+        reasoning?.onRejected?.(message);
       },
     });
     return;
@@ -506,7 +544,7 @@ function settleQueued(entry, state, reason) {
 }
 
 function shouldQueuePrompt() {
-  return promptQueue.entries.length > 0 || forkingClaude || preparingClaude || status === 'working' || status === 'blocked';
+  return promptQueue.entries.length > 0 || rewinding || forkingClaude || preparingClaude || status === 'working' || status === 'blocked';
 }
 
 function enqueuePrompt({ id, text, images = [], files = [], reasoning_effort: effort, source = 'app' }) {
@@ -552,7 +590,7 @@ function beginQueueHandoff(entry) {
 }
 
 function canDrainQueue(queue) {
-  return !metadataFailure && !shuttingDown && !dispatchingPrompt && !preparingClaude && !forkingClaude
+  return !metadataFailure && !shuttingDown && !rewinding && !dispatchingPrompt && !preparingClaude && !forkingClaude
     && status === 'idle' && !pending.size && !queue.reason && queue.entries[0]?.state === 'waiting';
 }
 
@@ -617,13 +655,97 @@ function shutdown(code = 0) {
 let claudePrompts = Promise.resolve();
 
 let sideQuestionPending = false;
+let rewinding = false;
 
 async function onCommand(cmd) {
   if (shuttingDown && !['shutdown', 'permission_response'].includes(cmd.cmd)) {
     throw Object.assign(new Error('The agent is stopping.'), { code: 'agent_stopping' });
   }
   if (metadataFailure && !['interrupt', 'shutdown', 'permission_response'].includes(cmd.cmd)) throw metadataFailure;
+  if (rewinding && !['edit_prompt', 'interrupt', 'shutdown', 'permission_response'].includes(cmd.cmd)) {
+    throw Object.assign(new Error('Wait for the conversation edit to finish.'), { code: 'agent_busy' });
+  }
   switch (cmd.cmd) {
+    case 'edit_prompt': {
+      if (!engine.rewindBefore) throw Object.assign(new Error('This agent cannot rewind conversations.'), { code: 'unsupported' });
+      if (rewinding || status !== 'idle' || dispatchingPrompt || preparingClaude || forkingClaude || sideQuestionPending
+        || pending.size || promptQueue.entries.length) {
+        throw Object.assign(new Error('Wait for the agent and its prompt queue to finish before editing.'), { code: 'agent_busy' });
+      }
+      const text = cmd.text.trim();
+      if (!/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(cmd.id)) throw new Error('Invalid edit ID.');
+      if (!text || text.startsWith('/')) throw new Error('Enter a message to resend.');
+      let target;
+      let alreadyRewound = false;
+      for (const event of log.readFrom()) {
+        if (event.type === 'user_message') {
+          if (event.submission_id === cmd.id) return;
+          if (alreadyRewound) target = undefined;
+          if (event.seq === cmd.before_seq) target = event;
+        }
+        if (event.type === 'history_rewind' && event.before_seq <= cmd.before_seq) {
+          if (event.edit_id === cmd.id) alreadyRewound = true;
+          else target = undefined;
+        }
+      }
+      if (!target) throw new Error('This message is no longer in the conversation.');
+      const attachments = [...(target.images ?? []), ...(target.files ?? [])];
+      const images = [];
+      for (const attachment of attachments) {
+        if (!/^[a-f0-9]{32}$/.test(attachment.attachment_id ?? '')) throw new Error('A message attachment is unavailable.');
+        const file = attachmentPath(attachment);
+        if (attachment.kind === 'file') fs.accessSync(file, fs.constants.R_OK);
+        else images.push({ media_type: attachment.media_type, data_b64: fs.readFileSync(file, 'utf8') });
+      }
+      const id = cmd.id;
+      const markRewound = () => emit('history_rewind', { before_seq: target.seq, edit_id: id });
+      rewinding = true;
+      try {
+        if (!alreadyRewound) {
+          const sessionId = await engine.rewindBefore(target, (turnId) => {
+            saveMeta({ pending_codex_rewind: { before_seq: target.seq, edit_id: id, turn_id: turnId } });
+          });
+          if (args.engine === 'codex') {
+            markRewound();
+            saveMeta({ pending_codex_rewind: null });
+          } else {
+            saveMeta({ pending_claude_rewind: {
+              id, before_seq: target.seq, session_id: sessionId,
+              message: { text, source: 'app', submission_id: id, images: target.images ?? [], files: target.files ?? [] },
+            } });
+          }
+        }
+        await new Promise((resolve, reject) => {
+          submitPrompt(text, images, 'app', {
+            id,
+            effort: cmd.reasoning_effort,
+            beforeAccept: args.engine === 'claude' ? markRewound : undefined,
+            onAccepted: () => {
+              if (meta.pending_claude_rewind) saveMeta({ pending_claude_rewind: null });
+              resolve();
+            },
+            onRejected: (message) => reject(new Error(message)),
+          }, undefined, attachments);
+        });
+      } catch (error) {
+        if (meta.pending_codex_rewind && !metadataFailure) {
+          try {
+            await recoverCodexRewind();
+          } catch {
+            setStatus('error', 'rewind_recovery');
+            metadataFailure = Object.assign(new Error('Could not reconcile the previous edit. Restart the agent to retry.'), { code: 'rewind_recovery' });
+            throw metadataFailure;
+          }
+        }
+        await engine.cancelRewind?.();
+        if (meta.pending_claude_rewind && !metadataFailure) await recoverClaudeRewind();
+        throw error;
+      } finally {
+        rewinding = false;
+        queueMicrotask(drainQueue);
+      }
+      return;
+    }
     case 'list_background_tasks':
       return { type: 'background_tasks', tasks: await engine.listBackgroundTasks?.() ?? [] };
     case 'stop_task':
@@ -847,6 +969,34 @@ async function onCommand(cmd) {
       return;
     default:
       throw Object.assign(new Error(`unknown command: ${cmd.cmd}`), { code: 'unknown_command' });
+  }
+}
+
+async function recoverCodexRewind() {
+  const rewind = meta.pending_codex_rewind;
+  if (!rewind || args.engine !== 'codex') return;
+  if (metadataFailure) throw metadataFailure;
+  let marked = false;
+  for (const event of log.readFrom()) {
+    if (event.type === 'history_rewind' && event.edit_id === rewind.edit_id) {
+      marked = true;
+      break;
+    }
+  }
+  if (!marked && !(await engine.hasTurn(rewind.turn_id))) {
+    emit('history_rewind', { before_seq: rewind.before_seq, edit_id: rewind.edit_id });
+  }
+  saveMeta({ pending_codex_rewind: null });
+}
+
+if (meta.pending_codex_rewind) {
+  try {
+    await recoverCodexRewind();
+  } catch {
+    // Keep the journal for the next Resume if the provider is unavailable.
+    status = 'error';
+    metadataFailure = Object.assign(new Error('Could not reconcile the previous edit. Restart the agent to retry.'), { code: 'rewind_recovery' });
+    emit('error', { code: 'rewind_recovery', message: metadataFailure.message, recoverable: true });
   }
 }
 

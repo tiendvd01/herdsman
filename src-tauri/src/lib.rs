@@ -365,6 +365,7 @@ pub fn run() {
             commands::sessions::session_create,
             commands::sessions::session_side_question,
             commands::sessions::session_fork,
+            commands::sessions::session_edit_prompt,
             commands::sessions::session_open,
             commands::sessions::session_close_view,
             commands::sessions::session_ack_events,

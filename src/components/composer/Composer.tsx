@@ -1,6 +1,6 @@
 import { TruncatedText } from '@/components/ui/truncated-text';
 // Message box: send, paste/attach images, slash commands, interrupt a turn; permission mode.
-import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useImperativeHandle, useRef, useState, type ReactNode, type Ref } from 'react';
 import { ArrowUp, FileIcon, Gauge, ImageIcon, Maximize2, Minimize2, Paperclip, Square, X } from 'lucide-react';
 import { create } from 'zustand';
 import { skipToken, useIsMutating, useQuery, useQueryClient } from '@tanstack/react-query';
@@ -160,6 +160,7 @@ function updateDraft(sessionId: string, update: (draft: Draft) => Draft) {
     return next;
   }, true);
 }
+const SESSION_COMMAND = /^\/(btw|fork)(?:\s+([\s\S]*))?$/;
 const forkRequests = new Map<string, string>();
 const queuedDrafts = new Map<string, Draft & { id: string }>();
 
@@ -193,6 +194,7 @@ export function Composer({
   agentName = 'Agent',
   firstPrompt,
   branch,
+  forkRef,
 }: {
   session: Session;
   status: SessionStatus;
@@ -202,6 +204,7 @@ export function Composer({
   agentName?: string;
   firstPrompt?: boolean;
   branch?: ReactNode;
+  forkRef?: Ref<() => Promise<void>>;
 }) {
   const modelList = useModelList(session.id).data;
   const reportedModel = useSessionStore((s) => s.sessions[session.id]?.model);
@@ -268,7 +271,7 @@ export function Composer({
     retry: (n, e) => errCode(e) !== 'unsupported' && n < 1,
   });
   const engineCommands = commands.data?.commands;
-  const sessionCommand = /^\/(btw|fork)(?:\s+([\s\S]*))?$/.exec(text.trim());
+  const sessionCommand = SESSION_COMMAND.exec(text.trim());
   const sideQuestionKey = ['side-question', session.id] as const;
   const { data: sideQuestion } = useQuery<SideQuestion>({
     queryKey: sideQuestionKey,
@@ -334,25 +337,27 @@ export function Composer({
     }
   }
 
-  async function send(compact = false) {
-    const body = compact ? '/compact' : text.trim();
+  async function send(compact = false, forkFromMessage = false) {
+    const body = forkFromMessage ? '/fork' : compact ? '/compact' : text.trim();
+    const command = forkFromMessage ? SESSION_COMMAND.exec(body) : sessionCommand;
     if (!body || disabled || sendInFlight.current || (!compact && (changingReasoning || readingAttachments))) return;
-    if (!compact && sessionCommand && session.engine !== 'claude') {
+    if (!compact && command && session.engine !== 'claude') {
       toast('This command is only available for Claude sessions.', 'error');
       return;
     }
-    if (!compact && sessionCommand?.[1] === 'btw') {
-      await askSideQuestion(sessionCommand[2] ?? '');
+    if (!compact && command?.[1] === 'btw') {
+      await askSideQuestion(command[2] ?? '');
       return;
     }
-    const forking = !compact && sessionCommand?.[1] === 'fork';
-    if (forking && (sessionCommand[2] || images.length || working || !!queue?.entries.length)) {
-      toast(sessionCommand[2] || images.length
+    const forking = !compact && command?.[1] === 'fork';
+    const invalidForkDraft = !forkFromMessage && (command?.[2] || images.length);
+    if (forking && (invalidForkDraft || working || !!queue?.entries.length)) {
+      toast(invalidForkDraft
         ? 'Use /fork without a prompt or attachments.'
         : 'Wait for Claude and its prompt queue to finish before forking.', 'error');
       return;
     }
-    if (!compact && !clearCommand &&
+    if (!forking && !compact && !clearCommand &&
         (images.length > 100 || images.reduce((total, file) => total + file.size, 0) > 20 * MIB)) {
       toast('A message supports up to 100 attachments and 20 MiB in total.', 'error');
       return;
@@ -401,7 +406,7 @@ export function Composer({
         qc.invalidateQueries({ queryKey: qk.sessions(session.workspace_id) });
         qc.invalidateQueries({ queryKey: ['workspaces'] });
       }
-      if (!compact && useDrafts.getState().get(session.id) === draft) {
+      if (!forkFromMessage && !compact && useDrafts.getState().get(session.id) === draft) {
         updateDraft(session.id, () => emptyDraft);
         if (ta.current?.id === `composer-${session.id}`) setExpanded(false);
       }
@@ -410,9 +415,11 @@ export function Composer({
     } finally {
       sendInFlight.current = false;
       setSending(false);
-      ta.current?.focus();
+      if (!forkFromMessage) ta.current?.focus();
     }
   }
+
+  useImperativeHandle(forkRef, () => () => send(false, true));
 
   async function updateQueue(action: PromptQueueAction) {
     setQueueUpdating(true);

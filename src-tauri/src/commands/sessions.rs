@@ -393,6 +393,17 @@ pub async fn session_side_question(st: St<'_>, id: String, question: String) -> 
 }
 
 #[tauri::command]
+pub async fn session_edit_prompt(st: St<'_>, id: String, before_seq: u64, text: String, edit_id: String) -> AppResult<()> {
+    let session = store::session_get(&st.db.lock(), &id)?;
+    agent::command(&st, &id, json!({
+        "cmd": "edit_prompt", "id": edit_id, "before_seq": before_seq, "text": text,
+        "reasoning_effort": session.reasoning_effort,
+    })).await.map_err(upgrade_session_command_error)?;
+    record_prompt_activity(&st, &id)?;
+    Ok(())
+}
+
+#[tauri::command]
 pub async fn session_fork(st: St<'_>, id: String, request_id: String) -> AppResult<Session> {
     let compact_id = request_id.replace('-', "");
     if request_id.len() != 36 || compact_id.len() != 32 || !compact_id.bytes().all(|byte| byte.is_ascii_hexdigit()) {

@@ -113,6 +113,16 @@ readline.createInterface({ input: process.stdin }).on('line', (line) => {
         ] }] } });
       } else result({ thread: msg.params.threadId === outside.id ? outside : thread });
       break;
+    case 'thread/revert': {
+      const index = thread.turns.findIndex(({ id }) => id === msg.params.beforeTurnId);
+      if (msg.params.threadId !== thread.id || index < 0) {
+        send({ id: msg.id, error: { code: -32602, message: 'Wrong rewind target' } });
+        break;
+      }
+      thread.turns.splice(index);
+      result({ thread: { ...thread, turns: [] } });
+      break;
+    }
     case 'thread/backgroundTerminals/list':
       if (msg.params.threadId !== thread.id) throw new Error('Wrong background task thread');
       result({ data: msg.params.cursor ? [] : [{ processId: 'background-one', itemId: 'background-item', command: 'Run checks' }], nextCursor: null });
@@ -168,7 +178,9 @@ readline.createInterface({ input: process.stdin }).on('line', (line) => {
       turn++;
       const hasSkill = msg.params.input.some((part) => part.type === 'skill');
       const itemId = hasSkill ? 'skill-' + process.pid + '-' + turn : textId(msg.params.input[0].text, turn);
-      result({ turn: { id: String(turn) } });
+      const entry = { id: String(turn), items: [{ type: 'userMessage', id: 'user-' + turn, content: msg.params.input }] };
+      thread.turns.push(entry);
+      result({ turn: { id: entry.id } });
       send({ method: 'account/rateLimits/updated', params: { rateLimits: {
         primary: { usedPercent: 43, windowDurationMins: 300, resetsAt: 1900000000 },
       } } });
@@ -925,4 +937,59 @@ test('Codex queue waits for approval, preserves attachments and pauses on reject
     client.close();
     await sidecar.stop();
   }
+});
+
+test('Codex edits a prompt in the same thread and replays the rewind boundary', async (t) => {
+  const dataDir = tmpDataDir();
+  t.after(() => fs.rmSync(dataDir, { recursive: true, force: true }));
+  const binary = path.join(dataDir, 'codex-fixture');
+  fs.writeFileSync(binary, `#!/bin/sh\nexec "${process.execPath}" "${binary}.mjs" "$@"\n`, { mode: 0o700 });
+  fs.writeFileSync(binary + '.mjs', fixture);
+  let sidecar = await startSidecar({ dataDir, codexBinary: binary, engine: 'codex' });
+  t.after(() => sidecar.stop());
+  const client = await Client.connect(sidecar.sock);
+  t.after(() => client.close());
+  await client.hello();
+  await client.subscribe();
+  const send = async (text) => {
+    client.send({ cmd: 'queue_prompt', id: randomUUID(), text });
+    const message = await client.waitFor((event) => event.type === 'user_message' && event.text === text);
+    await client.waitFor((event) => event.type === 'status' && event.state === 'idle' && event.seq > message.seq);
+    return message;
+  };
+  await send('Keep this prompt');
+  const target = await send('Edit this prompt');
+  await send('Remove this later prompt');
+
+  const edit = { cmd: 'edit_prompt', id: randomUUID(), before_seq: target.seq };
+  client.send({ ...edit, req: 1, text: 'reject effort' });
+  assert.equal((await client.waitFor((event) => event.req === 1)).type, 'error');
+  await client.waitFor((event) => event.type === 'status' && event.state === 'idle' && event.seq > target.seq
+    && client.events.some((entry) => entry.type === 'history_rewind' && entry.seq < event.seq));
+
+  client.send({ ...edit, req: 2, text: 'Replacement prompt' });
+  const result = await client.waitFor((event) => event.req === 2);
+  assert.equal(result.type, 'ack', JSON.stringify(result));
+  const marker = await client.waitFor((event) => event.type === 'history_rewind');
+  const edited = await client.waitFor((event) => event.type === 'user_message' && event.text === 'Replacement prompt');
+  assert.equal(marker.before_seq, target.seq);
+  assert.ok(edited.seq > marker.seq);
+  assert.equal(client.events.filter((event) => event.type === 'history_rewind').length, 1);
+  assert.equal(client.events.filter((event) => event.type === 'engine_session').at(-1).engine_session_id, 'thread-from-cli');
+
+  client.close();
+  await sidecar.stop();
+
+  // The native thread has lost this turn, but the sidecar stopped before appending the rewind marker.
+  const metaPath = path.join(dataDir, 'sessions', 's1', 'meta.json');
+  const recovery = { before_seq: edited.seq, edit_id: randomUUID(), turn_id: edited.codex_turn_id };
+  fs.writeFileSync(metaPath, JSON.stringify({ ...JSON.parse(fs.readFileSync(metaPath, 'utf8')), pending_codex_rewind: recovery }));
+  sidecar = await startSidecar({ dataDir, codexBinary: binary, engine: 'codex' });
+  const replay = await Client.connect(sidecar.sock);
+  t.after(() => replay.close());
+  await replay.hello();
+  await replay.subscribe();
+  assert.deepEqual(replay.events.find((event) => event.type === 'history_rewind'), marker);
+  assert.equal(replay.events.find((event) => event.edit_id === recovery.edit_id)?.before_seq, edited.seq);
+  assert.equal(JSON.parse(fs.readFileSync(metaPath, 'utf8')).pending_codex_rewind, null);
 });

@@ -40,7 +40,7 @@ export function connectCodex(binary, cwd, onEvent = () => {}, onExit = () => {})
       const { resolve, reject, method, timer } = requests.get(message.id);
       requests.delete(message.id);
       clearTimeout(timer);
-      if (message.error) reject(Object.assign(new Error(`Codex rejected ${method}. Check sign-in, workspace and thread availability.`), { rejected: true }));
+      if (message.error) reject(Object.assign(new Error(`Codex rejected ${method}. Check sign-in, workspace and thread availability.`), { rejected: true, code: message.error.code }));
       else resolve(message.result);
     } else if (message.method) {
       const respond = (result) => write({ id: message.id, result });
@@ -600,6 +600,36 @@ export function createCodexEngine(ctx) {
   }
 
   return {
+    async rewindBefore(target, prepare) {
+      await initialized;
+      if (active) throw new Error('Wait for the current Codex turn to finish.');
+      const thread = await readThread(rpc, ctx.cwd, threadId, true);
+      const candidates = thread.turns.filter((turn) => target.codex_turn_id
+        ? turn.id === target.codex_turn_id
+        : turn.items.some((item) => item.type === 'userMessage' && (target.codex_item_id
+          ? item.id === target.codex_item_id
+          : !target.files?.length && !target.images?.length
+            && item.content.filter((part) => part.type === 'text').map((part) => part.text).join('\n') === target.text)));
+      if (candidates.length !== 1) throw new Error('Could not identify this prompt in the Codex thread.');
+      const beforeTurnId = candidates[0].id;
+      prepare(beforeTurnId);
+      try {
+        await rpc.request('thread/revert', { threadId, beforeTurnId });
+      } catch (error) {
+        if (error.code !== -32601) {
+          if (thread.historyMode === 'legacy') throw new Error('This Codex version cannot rewind a thread saved in legacy history format.');
+          throw error;
+        }
+        const numTurns = thread.turns.length - thread.turns.indexOf(candidates[0]);
+        await rpc.request('thread/rollback', { threadId, numTurns });
+      }
+      previousTotal = undefined;
+    },
+    async hasTurn(turnId) {
+      await initialized;
+      const thread = await readThread(rpc, ctx.cwd, threadId, true);
+      return thread.turns.some(({ id }) => id === turnId);
+    },
     async listBackgroundTasks() {
       await initialized;
       const tasks = [];
@@ -694,7 +724,7 @@ export function createCodexEngine(ctx) {
         acceptPrompt = submission && (() => {
           if (accepted || !dispatched) return;
           accepted = true;
-          submission.accept();
+          submission.accept(turnId);
         });
         const completed = new Promise((resolve) => {
           active = () => {
@@ -753,13 +783,13 @@ export function createCodexEngine(ctx) {
           hasReasoningOverride ||= Boolean(effort);
           if (submission?.canStart && !submission.canStart()) throw new Error('The message queue is paused.');
           dispatched = true;
-          await rpc.request('turn/start', {
+          const { turn } = await rpc.request('turn/start', {
             threadId, input, model: turnModel, effort, summary: 'auto',
             clientUserMessageId: submission?.id, ...approval, sandboxPolicy,
           });
           if (!accepted && submission) {
             accepted = true;
-            submission.accept();
+            submission.accept(turn?.id);
           }
           await completed;
         } catch (error) {

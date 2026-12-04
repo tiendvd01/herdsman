@@ -1,5 +1,5 @@
 // Keep streaming after the tab is first shown, until its panel is removed.
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { motion } from 'motion/react';
 import { RotateCcw } from 'lucide-react';
 import { api, errMsg } from '@/lib/api';
@@ -9,6 +9,7 @@ import { useSessionStore } from '@/stores/useSessionStore';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { qk } from '@/lib/queries';
 import { Button } from '@/components/ui/button';
+import { Dialog, DialogContent, DialogFooter, DialogHeader } from '@/components/ui/dialog';
 import { toast } from '@/components/ui/toast';
 import { useLiveStatus } from '@/components/layout/WorkspaceView';
 import { ENGINE_LABEL } from '@/components/ui/engine-icon';
@@ -28,6 +29,8 @@ export function SessionView({ session, ws, visible = true }: { session: Session;
   const [opening, setOpening] = useState(true);
   const [resuming, setResuming] = useState(false);
   const [nonce, setNonce] = useState(0);
+  const [edited, setEdited] = useState<{ seq: number; text: string; id: string }>();
+  const [resending, setResending] = useState(false);
   const agentName = ENGINE_LABEL[session.engine] ?? 'Agent';
   const historyOnly = ws.deleted_at != null;
 
@@ -86,6 +89,26 @@ export function SessionView({ session, ws, visible = true }: { session: Session;
   const isEmpty = view?.loaded && view.items.length === 0 && !view.streaming;
   const working = !historyOnly && !view?.closed && !view?.error && (status === 'working' || status === 'blocked');
 
+  const canCompose = !historyOnly && !opening && !view?.error && (!view?.closed || needsResume);
+  const forkRef = useRef<(() => Promise<void>) | null>(null);
+  const forkConversation = useCallback(async () => { await forkRef.current?.(); }, []);
+  const canFork = canCompose && session.engine === 'claude' && !working && !view?.promptQueue?.entries.length;
+  const canEdit = session.engine !== 'echo' && canCompose && !view?.closed && status === 'idle' && !view?.syncError && !view?.promptQueue?.entries.length;
+  const editMessage = useCallback((text: string, seq: number) => setEdited({ text, seq, id: crypto.randomUUID() }), []);
+
+  async function resend() {
+    if (!edited?.text.trim() || resending || !canEdit) return;
+    setResending(true);
+    try {
+      await api.sessionEditPrompt(session.id, edited.seq, edited.text.trim(), edited.id);
+      setEdited(undefined);
+    } catch (error) {
+      toast(errMsg(error), 'error');
+    } finally {
+      setResending(false);
+    }
+  }
+
   return (
     <motion.div
       data-slot="chat"
@@ -99,7 +122,8 @@ export function SessionView({ session, ws, visible = true }: { session: Session;
       ) : isEmpty && !working ? (
         <EmptySession />
       ) : (
-        <MessageList key={session.id} sessionId={session.id} working={working} agentName={agentName} />
+        <MessageList key={session.id} sessionId={session.id} working={working} agentName={agentName}
+          onEditMessage={canEdit ? editMessage : undefined} onFork={canFork ? forkConversation : undefined} />
       )}
       {view?.syncError && !view.error ? (
         <div role="status" className={`${COLUMN} pb-2 text-sm text-muted-foreground`}>
@@ -130,11 +154,35 @@ export function SessionView({ session, ws, visible = true }: { session: Session;
       {visible && !historyOnly && view?.loaded && !view.closed && !view.error && !view.syncError && (
         <SessionTasks key={session.id} session={session} items={view.items} />
       )}
+      <Dialog open={!!edited} onOpenChange={(open) => { if (!open && !resending) setEdited(undefined); }}>
+        <DialogContent hideClose={resending}>
+          <DialogHeader title="Edit message" description="Sending again replaces this message and the conversation that follows it. File changes are kept." />
+          <form className="flex flex-col gap-4" onSubmit={(event) => {
+            event.preventDefault();
+            void resend();
+          }}>
+            <textarea
+              aria-label="Message"
+              className="min-h-24 resize-y rounded-md border border-input bg-background p-3 text-sm"
+              disabled={resending}
+              value={edited?.text ?? ''}
+              onChange={(event) => setEdited((current) => current && { ...current, text: event.target.value })}
+            />
+            <DialogFooter>
+              <Button type="button" variant="outline" disabled={resending} onClick={() => setEdited(undefined)}>Cancel</Button>
+              <Button type="submit" disabled={!canEdit || resending || !edited?.text.trim()}>
+                {resending ? 'Resending…' : 'Resend'}
+              </Button>
+            </DialogFooter>
+          </form>
+        </DialogContent>
+      </Dialog>
       {!historyOnly && <Composer
         session={session}
+        forkRef={forkRef}
         status={status}
         mode={view?.mode ?? session.permission_mode}
-        disabled={opening || !!view?.error || (!!view?.closed && !needsResume)}
+        disabled={!canCompose}
         onNeedResume={needsResume ? resume : undefined}
         agentName={agentName}
         firstPrompt={!!isEmpty}

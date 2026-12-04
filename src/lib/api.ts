@@ -275,6 +275,7 @@ export const api = {
     invoke<void>('session_set_permission_mode', { id, mode, confirmBypass }),
   sessionListModels: (id: string) => invoke<ModelList>('session_list_models', { id }),
   sessionSideQuestion: (id: string, question: string) => invoke<string>('session_side_question', { id, question }),
+  sessionEditPrompt: (id: string, beforeSeq: number, text: string, editId: string) => invoke<void>('session_edit_prompt', { id, beforeSeq, text, editId }),
   sessionFork: (id: string, requestId: string) => invoke<Session>('session_fork', { id, requestId }),
   sessionListCommands: (id: string) => invoke<{ commands: SlashCommandInfo[] }>('session_list_commands', { id }),
   accountUsage: (provider: UsageProvider) => invoke<AccountUsageSnapshot | null>('account_usage', { provider }),

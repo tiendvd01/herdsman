@@ -6,17 +6,18 @@ import { ActivityTrace, activityStatusLabel, stepStatus, type Disclosure } from 
 import { conversationRows, type ActivityRow, type ItemPosition } from './conversationRows';
 import { skipToken, useQuery } from '@tanstack/react-query';
 import { useVirtualizer } from '@tanstack/react-virtual';
-import { AlertCircle, ArrowUp, FileIcon, Info, Terminal, TriangleAlert } from 'lucide-react';
+import { AlertCircle, ArrowUp, Check, Copy, FileIcon, GitFork, Info, Pencil, Terminal, TriangleAlert } from 'lucide-react';
 import { useSessionStore, type Item, type SessionView } from '@/stores/useSessionStore';
 import { api, errMsg } from '@/lib/api';
 import { interfaceTransition, useReduceInterfaceMotion } from '@/lib/interfaceMotion';
 import { toast } from '@/components/ui/toast';
 import { Attachment, AttachmentContent, AttachmentDescription, AttachmentMedia, AttachmentTitle } from '@/components/ui/attachment';
 import { Bubble, BubbleContent } from '@/components/ui/bubble';
-import { Message, MessageContent } from '@/components/ui/message';
+import { Message, MessageContent, MessageFooter } from '@/components/ui/message';
 import { MessageScroller, MessageScrollerButton, MessageScrollerViewport, useMessageScroller } from './MessageScroller';
 import { Reasoning } from './Reasoning';
 import { Button } from '@/components/ui/button';
+import { Tooltip, TooltipProvider } from '@/components/ui/tooltip';
 import { useFileStore } from '@/stores/useFileStore';
 import { useUiStore } from '@/stores/useUiStore';
 import { isHcShell } from '@/lib/hcShell';
@@ -37,15 +38,29 @@ function attachmentCountLabel(attachments: ChatAttachment[]) {
 
 export type ConversationTranscript = Pick<SessionView, 'items' | 'streaming'>;
 
-export function MessageList({ sessionId, working, agentName, transcript }: {
+export function MessageList({ sessionId, working, agentName, transcript, onEditMessage, onFork }: {
   sessionId: string;
   working: boolean;
   agentName: string;
   transcript?: ConversationTranscript;
+  onEditMessage?: (text: string, seq: number) => void;
+  onFork?: () => Promise<void>;
 }) {
   const items = useSessionStore((s) => transcript ? transcript.items : s.sessions[sessionId]?.items);
   const { rows: conversation, userMessageIndices } = useMemo(() => conversationRows(items), [items]);
   const count = conversation.length;
+  const forkRow = useMemo(() => {
+    if (!onFork || transcript) return;
+    const lastUser = userMessageIndices[userMessageIndices.length - 1] ?? -1;
+    for (let index = count - 1; index > lastUser; index--) {
+      const row = conversation[index];
+      if (row.kind !== 'message') continue;
+      const item = items?.[row.index];
+      if (item?.kind === 'assistant' && item.blocks.slice(row.blockStart, row.blockEnd).some(
+        (block) => block.kind === 'text' && block.text.trim(),
+      )) return row.key;
+    }
+  }, [onFork, transcript, userMessageIndices, count, conversation, items]);
   const [disclosures, setDisclosures] = useState<Map<string, boolean>>(() => new Map());
   useEffect(() => setDisclosures(new Map()), [sessionId]);
   const setOpen = useCallback((key: string, open: boolean) => {
@@ -219,8 +234,8 @@ export function MessageList({ sessionId, working, agentName, transcript }: {
                       onSelect={selectImage} openFile={openFile} />
                   ) : entry ? (
                     <Row transcript={transcript} sessionId={sessionId} index={entry.index} blockStart={entry.blockStart} blockEnd={entry.blockEnd}
-                      startsReply={startsReply} onSelect={selectImage} openFile={openFile}
-                      rowKey={entry.key} open={disclosures.get(entry.key)} setOpen={setOpen} />
+                      startsReply={startsReply} onSelect={selectImage} openFile={openFile} onEditMessage={onEditMessage}
+                      rowKey={entry.key} onFork={entry.key === forkRow ? onFork : undefined} open={disclosures.get(entry.key)} setOpen={setOpen} />
                   ) : (
                     <Message>
                       <MessageContent>
@@ -246,11 +261,13 @@ export function MessageList({ sessionId, working, agentName, transcript }: {
   );
 }
 
-const Row = memo(function Row({ transcript, sessionId, index, blockStart, blockEnd, startsReply, onSelect, openFile, rowKey, open, setOpen }: ItemPosition & {
+const Row = memo(function Row({ transcript, sessionId, index, blockStart, blockEnd, startsReply, onSelect, openFile, rowKey, open, setOpen, onEditMessage, onFork }: ItemPosition & {
   transcript?: ConversationTranscript;
   sessionId: string;
   startsReply: boolean;
   rowKey: string;
+  onFork?: () => Promise<void>;
+  onEditMessage?: (text: string, seq: number) => void;
   open?: boolean;
   setOpen: (key: string, open: boolean) => void;
   onSelect: (image: ImageSelection) => void;
@@ -258,6 +275,10 @@ const Row = memo(function Row({ transcript, sessionId, index, blockStart, blockE
 }) {
   const item = useSessionStore((s) => (transcript ? transcript.items : s.sessions[sessionId]?.items)?.[index]);
   if (!item) return null;
+  const seq = item.kind === 'user' ? item.seq : undefined;
+  const text = item.kind === 'user' ? item.text : item.kind === 'assistant'
+    ? item.blocks.slice(blockStart, blockEnd).filter((block) => block.kind === 'text').map((block) => block.text).join('\n\n')
+    : '';
   return (
     <>
       {startsReply && item.kind === 'assistant' ? <div className="pt-2" /> : null}
@@ -265,11 +286,66 @@ const Row = memo(function Row({ transcript, sessionId, index, blockStart, blockE
         <MessageContent>
           <ItemView item={item} sessionId={sessionId} blockStart={blockStart} blockEnd={blockEnd} onSelect={onSelect} openFile={openFile}
             disclosure={{ open, onOpenChange: (next) => setOpen(rowKey, next) }} />
+          {text.trim() && <MessageActions text={text} onEdit={seq != null && !transcript && onEditMessage
+              ? () => onEditMessage(text, seq) : undefined} onFork={onFork} />}
         </MessageContent>
       </Message>
     </>
   );
 });
+
+function MessageActions({ text, onEdit, onFork }: { text: string; onEdit?: () => void; onFork?: () => Promise<void> }) {
+  const [copied, setCopied] = useState(false);
+  const [forking, setForking] = useState(false);
+
+  useEffect(() => {
+    if (!copied) return;
+    const timer = window.setTimeout(() => setCopied(false), 2000);
+    return () => window.clearTimeout(timer);
+  }, [copied]);
+
+  async function copy() {
+    try {
+      await navigator.clipboard.writeText(text);
+      setCopied(true);
+    } catch {
+      toast('Could not copy message. Try again.', 'error');
+    }
+  }
+
+  return (
+    <TooltipProvider delayDuration={300}>
+      <MessageFooter className="gap-1 px-0">
+        <Tooltip content={copied ? 'Copied' : 'Copy message'}>
+          <Button type="button" variant="ghost" size="icon-sm" aria-label={copied ? 'Copied' : 'Copy message'} onClick={copy}>
+            {copied ? <Check /> : <Copy />}
+          </Button>
+        </Tooltip>
+        {onFork && (
+          <Tooltip content="Fork conversation">
+            <Button type="button" variant="ghost" size="icon-sm" aria-label="Fork conversation" disabled={forking} onClick={async () => {
+              setForking(true);
+              try {
+                await onFork();
+              } finally {
+                setForking(false);
+              }
+            }}>
+              <GitFork />
+            </Button>
+          </Tooltip>
+        )}
+        {onEdit && (
+          <Tooltip content="Edit and resend">
+            <Button type="button" variant="ghost" size="icon-sm" aria-label="Edit message" onClick={onEdit}>
+              <Pencil />
+            </Button>
+          </Tooltip>
+        )}
+      </MessageFooter>
+    </TooltipProvider>
+  );
+}
 
 function ActivityGroup({ transcript, row, sessionId, startsReply, working, disclosures, setOpen, onSelect, openFile }: {
   transcript?: ConversationTranscript;

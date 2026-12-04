@@ -43,6 +43,7 @@
     "check_reasoning": { "model?": "string|null", "effort": "string|null" },
     "side_question": { "question": "string" },
     "fork_session": {},
+    "edit_prompt": { "id": "string", "before_seq": "integer", "text": "string", "reasoning_effort?": "string|null" },
     "list_background_tasks": {},
     "stop_task": { "target": "string", "background?": "boolean" },
     "read_subagent_output": { "target": "string", "rich?": "boolean" },
@@ -63,6 +64,7 @@
   },
   "events": {
     "history_checkpoint": {},
+    "history_rewind": { "before_seq": "integer", "edit_id": "string" },
     "session_started": { "engine": "string", "model": "string|null", "cwd": "string", "permission_mode": "$mode", "resumed": "boolean" },
     "engine_session": { "engine_session_id": "string", "model?": "string|null" },
     "user_message": { "text": "string", "images?": ["$attachment"], "files?": ["$attachment"], "source": "string", "submission_id?": "string" },

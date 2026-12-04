@@ -6,7 +6,7 @@ import type { AccountUsageSnapshot, ActivityKind, ActivityStatus, ActivityStep, 
 import { modelLabel } from '@/lib/model';
 
 export type Item =
-  | { kind: 'user'; key: string; text: string; images: ChatAttachment[]; source: string; ts: number }
+  | { kind: 'user'; key: string; seq?: number; text: string; images: ChatAttachment[]; source: string; ts: number }
   | { kind: 'assistant'; key: string; blocks: { kind: 'text' | 'thinking'; text: string }[]; ts: number }
   | { kind: 'activity'; key: string; activity: ActivityKind; sections: string[]; steps?: ActivityStep[]; complete?: boolean; ts: number }
   | { kind: 'activity_status'; key: string; activityId?: string; label: string; status: ActivityStatus; detail?: string; background?: boolean; agentId?: string; agentToolUseId?: string; taskToolUseId?: string; subagent?: boolean; codex?: boolean; prompt?: string; model?: string; durationMs?: number; ts: number }
@@ -170,8 +170,27 @@ export function applyEvent(v: SessionView, ev: AgentEvent) {
       v.ctxPct = null;
       v.items.push({ kind: 'notice', key, tone: 'info', text: `Switched model to ${modelLabel(ev.model)}`, ts: ev.ts });
       break;
+    case 'history_rewind': {
+      const cut = v.items.findIndex((item) => item.kind === 'user' && item.seq === ev.before_seq);
+      if (cut >= 0) {
+        v.items.splice(cut);
+        for (const [id, index] of Object.entries(v.toolIndex)) {
+          if (index >= cut) {
+            delete v.toolIndex[id];
+            if (v.subagents) delete v.subagents[id];
+          }
+        }
+        for (const [id, index] of Object.entries(v.activityIndex ?? {})) {
+          if (index >= cut) delete v.activityIndex![id];
+        }
+      }
+      v.streaming = null;
+      v.ctxPct = null;
+      v.contextTokens = null;
+      break;
+    }
     case 'user_message':
-      v.items.push({ kind: 'user', key, text: ev.text, images: ev.files?.length ? [...(ev.images ?? []), ...ev.files] : ev.images ?? [], source: ev.source, ts: ev.ts });
+      v.items.push({ kind: 'user', key, seq: ev.seq ?? undefined, text: ev.text, images: ev.files?.length ? [...(ev.images ?? []), ...ev.files] : ev.images ?? [], source: ev.source, ts: ev.ts });
       if (ev.submission_id) v.submissions[ev.submission_id] = { status: 'accepted' };
       break;
     case 'prompt_submission':
