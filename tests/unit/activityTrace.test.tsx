@@ -26,7 +26,7 @@ afterEach(() => {
   store.release(sessionId);
 });
 
-it('opens live activity, closes on a reply, and preserves user choices across updates', () => {
+it('keeps activity open through replies and preserves user choices across updates', () => {
   store.applyEvents(sessionId, [tool(1, 'echo one'), tool(2, 'echo two')]);
   render(<MessageList sessionId={sessionId} working agentName="Codex" />);
   const summary = screen.getByRole('button', { name: /Activity · 2 steps/ });
@@ -45,16 +45,17 @@ it('opens live activity, closes on a reply, and preserves user choices across up
     { type: 'delta', seq: 6, ts: 6, message_id: 'reply', text: 'Working on it.' },
   ]));
   expect(summary.textContent).toContain('Failed');
-  expect(summary.getAttribute('aria-expanded')).toBe('false');
-  fireEvent.click(summary);
+  expect(summary.getAttribute('aria-expanded')).toBe('true');
   expect(screen.getByRole('button', { name: /echo one/ }).getAttribute('aria-expanded')).toBe('true');
   expect(screen.getByText('failure detail')).toBeTruthy();
+  fireEvent.click(summary);
 
   act(() => store.applyEvents(sessionId, [
     { type: 'assistant_message', seq: 7, ts: 7, message_id: 'reply', blocks: [{ kind: 'text', text: 'Done.' }] },
     { type: 'turn_end', seq: 8, ts: 8, interrupted: false },
   ]));
-  expect(summary.getAttribute('aria-expanded')).toBe('true');
+  expect(summary.getAttribute('aria-expanded')).toBe('false');
+  fireEvent.click(summary);
   expect(within(screen.getByRole('list', { name: 'Activity steps' })).getByText('Status unknown')).toBeTruthy();
   fireEvent.click(summary);
   expect(screen.queryByRole('list', { name: 'Activity steps' })).toBeNull();
@@ -84,7 +85,7 @@ it('replays each step once and keeps resolved questions and reply text as group 
   expect(live.map((row) => row.kind === 'activity' ? row.steps.length : row.kind)).toEqual([1, 2, 'message', 8, 'message']);
   render(<MessageList sessionId={sessionId} working={false} agentName="Claude" />);
   expect(screen.getByText('Progress update')).toBeTruthy();
-  expect(screen.getAllByRole('button', { name: /Activity ·/ }).map((button) => button.getAttribute('aria-expanded'))).toEqual(['false', 'true', 'true']);
+  expect(screen.getAllByRole('button', { name: /Activity ·/ }).map((button) => button.getAttribute('aria-expanded'))).toEqual(['true', 'true', 'true']);
   const thinking = screen.getByText('Summary of earlier steps').closest('details');
   expect(thinking?.open).toBe(true);
   fireEvent.click(within(thinking!).getByText('Thinking'));
@@ -99,8 +100,6 @@ it('keeps known interruption distinct from missing results and updates late resu
     { type: 'turn_end', seq: 4, ts: 4, interrupted: true },
   ]);
   render(<MessageList sessionId={sessionId} working={false} agentName="Claude" />);
-  const summary = screen.getByRole('button', { name: /Activity · 2 steps.*Stopped/ });
-  fireEvent.click(summary);
   const steps = within(screen.getByRole('list', { name: 'Activity steps' }));
   expect(steps.getByText('Interrupted')).toBeTruthy();
   expect(steps.getByText('Status unknown')).toBeTruthy();
@@ -137,7 +136,6 @@ it('replays a subagent once, independent of the parent turn, while a Bash sleep 
   });
   rerender(<SubagentConversation />);
   expect(screen.getAllByRole('button', { name: /Reviewer Completed/ })).toHaveLength(1);
-  fireEvent.click(screen.getByRole('button', { name: /Activity · 1 step/ }));
   expect(screen.getByRole('button', { name: /sleep 300/ })).toBeTruthy();
 });
 

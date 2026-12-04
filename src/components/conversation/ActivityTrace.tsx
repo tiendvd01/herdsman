@@ -51,10 +51,9 @@ export function stepStatus(item: Item, active: boolean, ended: boolean): Activit
   }
 }
 
-export function ActivityTrace({ row, statuses, autoOpen, disclosure, children }: {
+export function ActivityTrace({ row, statuses, disclosure, children }: {
   row: ActivityRow;
   statuses: readonly ActivityStatus[];
-  autoOpen: boolean;
   disclosure: Disclosure;
   children: ReactNode;
 }) {
@@ -62,7 +61,7 @@ export function ActivityTrace({ row, statuses, autoOpen, disclosure, children }:
   const running = statuses.includes('running') && !row.closed;
   const failed = statuses.includes('failed') || row.end?.failed;
   const stopped = statuses.includes('stopped') || row.end?.interrupted;
-  const open = disclosure.open ?? autoOpen;
+  const open = disclosure.open ?? true;
   const Icon = failed ? CircleAlert : stopped ? CircleStop : Activity;
   const count = row.steps.length;
   const labels = [running && 'In progress', failed && 'Failed', stopped && 'Stopped'].filter(Boolean);

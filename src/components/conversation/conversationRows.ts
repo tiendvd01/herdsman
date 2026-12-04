@@ -6,8 +6,6 @@ export type ActivityRow = {
   kind: 'activity';
   key: string;
   steps: (ItemPosition & { key: string })[];
-  firstInTurn: boolean;
-  answered: boolean;
   closed: boolean;
   end?: Extract<Item, { kind: 'turn_end' }>;
 };
@@ -18,23 +16,17 @@ export function conversationRows(items: readonly Item[] = []) {
   const userMessageIndices: number[] = [];
   let group: ActivityRow | undefined;
   let turnGroups: ActivityRow[] = [];
-  let unanswered: ActivityRow[] = [];
 
   function step(key: string, position: ItemPosition) {
     if (!group) {
-      group = { kind: 'activity', key, steps: [], firstInTurn: turnGroups.length === 0, answered: false, closed: false };
+      group = { kind: 'activity', key, steps: [], closed: false };
       rows.push(group);
       turnGroups.push(group);
-      unanswered.push(group);
     }
     group.steps.push({ key, ...position });
   }
 
-  function message(key: string, position: ItemPosition, reply = false) {
-    if (reply) {
-      for (const activity of unanswered) activity.answered = true;
-      unanswered = [];
-    }
+  function message(key: string, position: ItemPosition) {
     group = undefined;
     rows.push({ kind: 'message', key, ...position });
   }
@@ -53,7 +45,7 @@ export function conversationRows(items: readonly Item[] = []) {
           }
           let end = start + 1;
           while (item.blocks[end]?.kind === 'text') end++;
-          message(`${key}:text:${start}`, { index, blockStart: start, blockEnd: end }, true);
+          message(`${key}:text:${start}`, { index, blockStart: start, blockEnd: end });
           start = end;
         }
         break;
@@ -74,7 +66,6 @@ export function conversationRows(items: readonly Item[] = []) {
       case 'user':
         for (const activity of turnGroups) activity.closed = true;
         turnGroups = [];
-        unanswered = [];
         userMessageIndices.push(rows.length);
         message(key, { index });
         break;
@@ -84,7 +75,6 @@ export function conversationRows(items: readonly Item[] = []) {
           activity.closed = true;
         }
         turnGroups = [];
-        unanswered = [];
         message(key, { index });
         break;
       case 'notice':
@@ -93,5 +83,5 @@ export function conversationRows(items: readonly Item[] = []) {
     }
   });
 
-  return { rows, userMessageIndices, unansweredActivityKeys: new Set(unanswered.map(({ key }) => key)) };
+  return { rows, userMessageIndices };
 }

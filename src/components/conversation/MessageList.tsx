@@ -42,9 +42,8 @@ export function MessageList({ sessionId, working, agentName, transcript }: {
   transcript?: ConversationTranscript;
 }) {
   const items = useSessionStore((s) => transcript ? transcript.items : s.sessions[sessionId]?.items);
-  const { rows: conversation, userMessageIndices, unansweredActivityKeys } = useMemo(() => conversationRows(items), [items]);
+  const { rows: conversation, userMessageIndices } = useMemo(() => conversationRows(items), [items]);
   const count = conversation.length;
-  const hasReply = useSessionStore((s) => !!(transcript ? transcript.streaming : s.sessions[sessionId]?.streaming)?.text);
   const [disclosures, setDisclosures] = useState<Map<string, boolean>>(() => new Map());
   useEffect(() => setDisclosures(new Map()), [sessionId]);
   const setOpen = useCallback((key: string, open: boolean) => {
@@ -196,7 +195,7 @@ export function MessageList({ sessionId, working, agentName, transcript }: {
                 <div className={COLUMN}>
                   {entry?.kind === 'activity' ? (
                     <ActivityGroup transcript={transcript} row={entry} sessionId={sessionId} startsReply={startsReply} working={working}
-                      replying={hasReply && unansweredActivityKeys.has(entry.key)} disclosures={disclosures} setOpen={setOpen}
+                      disclosures={disclosures} setOpen={setOpen}
                       onSelect={selectImage} openFile={openFile} />
                   ) : entry ? (
                     <Row transcript={transcript} sessionId={sessionId} index={entry.index} blockStart={entry.blockStart} blockEnd={entry.blockEnd}
@@ -251,13 +250,12 @@ const Row = memo(function Row({ transcript, sessionId, index, blockStart, blockE
   );
 });
 
-function ActivityGroup({ transcript, row, sessionId, startsReply, working, replying, disclosures, setOpen, onSelect, openFile }: {
+function ActivityGroup({ transcript, row, sessionId, startsReply, working, disclosures, setOpen, onSelect, openFile }: {
   transcript?: ConversationTranscript;
   row: ActivityRow;
   sessionId: string;
   startsReply: boolean;
   working: boolean;
-  replying: boolean;
   disclosures: ReadonlyMap<string, boolean>;
   setOpen: (key: string, open: boolean) => void;
   onSelect: (image: ImageSelection) => void;
@@ -266,14 +264,12 @@ function ActivityGroup({ transcript, row, sessionId, startsReply, working, reply
   const items = useSessionStore(useShallow((s) => row.steps.map(({ index }) => (transcript ? transcript.items : s.sessions[sessionId]?.items)?.[index])));
   const blocked = useSessionStore((s) => !transcript && s.sessions[sessionId]?.status === 'blocked');
   const statuses = items.map((item) => item ? stepStatus(item, working && !blocked, row.closed) : 'unknown');
-  const hasThinking = items.some((item) => item?.kind === 'assistant' || (item?.kind === 'activity' && item.activity === 'thinking'));
-  const autoOpen = hasThinking || (row.firstInTurn && working && !row.closed && !row.answered && !replying);
   const disclosure = (key: string): Disclosure => ({ open: disclosures.get(key), onOpenChange: (open) => setOpen(key, open) });
 
   return (
     <Message className={startsReply ? 'pt-2' : undefined}>
       <MessageContent>
-        <ActivityTrace row={row} statuses={statuses} autoOpen={autoOpen} disclosure={disclosure(row.key)}>
+        <ActivityTrace row={row} statuses={statuses} disclosure={disclosure(row.key)}>
           {row.steps.map(({ key, blockStart, blockEnd }, index) => {
             const item = items[index];
             return item && (
