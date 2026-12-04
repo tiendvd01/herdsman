@@ -128,12 +128,13 @@ it('replays shell output by tool use ID without associating it with identical co
     { seq: 10, type: 'tool_result', tool_use_id: 'legacy', is_error: false, content: 'legacy result' },
   ];
   for (const event of [...events, events[6]]) applyEvent(v, ev(event));
-  expect(v.items.map((item) => item.kind === 'tool' && item.shell)).toEqual([
+  const tools = v.items.filter((item) => item.kind === 'tool');
+  expect(tools.map((item) => item.shell)).toEqual([
     { output: 'later tail\n', truncated: true, status: 'interrupted' },
     { permission: 'denied' },
     undefined,
   ]);
-  expect(v.items[2]).toMatchObject({ result: { content: 'legacy result' } });
+  expect(tools[2]).toMatchObject({ result: { content: 'legacy result' } });
 });
 
 it('replays reasoning, plan and shell deltas in place and uses final data', () => {

@@ -1,0 +1,141 @@
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { MessageList } from '@/components/conversation/MessageList';
+import { conversationRows } from '@/components/conversation/conversationRows';
+import type { AgentEvent } from '@/lib/types';
+import { useSessionStore } from '@/stores/useSessionStore';
+
+const sessionId = 'activity-trace';
+const subagentQueryClient = new QueryClient();
+const store = useSessionStore.getState();
+const tool = (seq: number, command: string): AgentEvent => ({
+  type: 'tool_use', seq, ts: seq, tool_use_id: String(seq), tool: 'Bash', input: { command },
+});
+
+beforeEach(() => {
+  vi.spyOn(HTMLElement.prototype, 'offsetHeight', 'get').mockImplementation(function (this: HTMLElement) {
+    return this.hasAttribute('data-index') ? 120 : 900;
+  });
+  vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockReturnValue(900);
+});
+
+afterEach(() => {
+  vi.restoreAllMocks();
+  cleanup();
+  store.release(sessionId);
+});
+
+it('opens live activity, closes on a reply, and preserves user choices across updates', () => {
+  store.applyEvents(sessionId, [tool(1, 'echo one'), tool(2, 'echo two')]);
+  render(<MessageList sessionId={sessionId} working agentName="Codex" />);
+  const summary = screen.getByRole('button', { name: /Activity · 2 steps/ });
+  expect(summary.getAttribute('aria-expanded')).toBe('true');
+  const step = screen.getByRole('button', { name: /echo one/ });
+  fireEvent.click(step);
+  expect(step.getAttribute('aria-expanded')).toBe('true');
+
+  act(() => store.applyEvents(sessionId, [
+    { type: 'tool_result', seq: 3, ts: 3, tool_use_id: '1', content: 'failure detail', is_error: true },
+    { type: 'delta', seq: 4, ts: 4, message_id: 'reply', text: 'Working on it.' },
+  ]));
+  expect(summary.textContent).toContain('Failed');
+  expect(summary.getAttribute('aria-expanded')).toBe('false');
+  fireEvent.click(summary);
+  expect(screen.getByRole('button', { name: /echo one/ }).getAttribute('aria-expanded')).toBe('true');
+  expect(screen.getByText('failure detail')).toBeTruthy();
+
+  act(() => store.applyEvents(sessionId, [
+    { type: 'assistant_message', seq: 5, ts: 5, message_id: 'reply', blocks: [{ kind: 'text', text: 'Done.' }] },
+    { type: 'turn_end', seq: 6, ts: 6, interrupted: false },
+  ]));
+  expect(summary.getAttribute('aria-expanded')).toBe('true');
+  expect(within(screen.getByRole('list', { name: 'Activity steps' })).getByText('Status unknown')).toBeTruthy();
+  fireEvent.click(summary);
+  expect(screen.queryByRole('list', { name: 'Activity steps' })).toBeNull();
+});
+
+it('replays each step once and keeps resolved questions and reply text as group boundaries', () => {
+  const events: AgentEvent[] = [
+    tool(1, 'first'),
+    { type: 'permission_request', seq: 2, ts: 2, id: 'question', tool: 'UserQuestion', input: {}, cwd: '/' },
+    { type: 'permission_resolved', seq: 3, ts: 3, id: 'question', decision: 'allow', by: 'user' },
+    tool(4, 'second'),
+    { type: 'assistant_message', seq: 5, ts: 5, message_id: 'reply', blocks: [
+      { kind: 'thinking', text: 'Summary of earlier steps' },
+      { kind: 'text', text: 'Progress update' },
+      { kind: 'thinking', text: 'Summary of next steps' },
+    ] },
+    ...Array.from({ length: 7 }, (_, i) => tool(6 + i, `step ${i}`)),
+    { type: 'turn_end', seq: 13, ts: 13, interrupted: false },
+  ];
+  const project = () => conversationRows(useSessionStore.getState().sessions[sessionId].items).rows;
+  store.applyEvents(sessionId, events.slice(0, 6));
+  store.applyEvents(sessionId, events.slice(5));
+  const live = project();
+  store.release(sessionId);
+  store.applyEvents(sessionId, events);
+  expect(project()).toEqual(live);
+  expect(live.map((row) => row.kind === 'activity' ? row.steps.length : row.kind)).toEqual([1, 2, 'message', 8, 'message']);
+  render(<MessageList sessionId={sessionId} working={false} agentName="Claude" />);
+  expect(screen.getByText('Progress update')).toBeTruthy();
+  expect(screen.getAllByRole('button', { name: /Activity ·/ }).map((button) => button.getAttribute('aria-expanded'))).toEqual(['false', 'false', 'false']);
+});
+
+it('keeps known interruption distinct from missing results and updates late results in place', () => {
+  store.applyEvents(sessionId, [
+    tool(1, 'first command'),
+    { type: 'tool_result', seq: 2, ts: 2, tool_use_id: '1', content: '', status: 'Interrupted', is_error: false },
+    tool(3, 'second command'),
+    { type: 'turn_end', seq: 4, ts: 4, interrupted: true },
+  ]);
+  render(<MessageList sessionId={sessionId} working={false} agentName="Claude" />);
+  const summary = screen.getByRole('button', { name: /Activity · 2 steps.*Stopped/ });
+  fireEvent.click(summary);
+  const steps = within(screen.getByRole('list', { name: 'Activity steps' }));
+  expect(steps.getByText('Interrupted')).toBeTruthy();
+  expect(steps.getByText('Status unknown')).toBeTruthy();
+
+  act(() => store.applyEvents(sessionId, [
+    { type: 'tool_result', seq: 5, ts: 5, tool_use_id: '3', content: 'OK', is_error: false },
+  ]));
+  expect(steps.getAllByRole('listitem')).toHaveLength(2);
+  expect(steps.queryByText('Status unknown')).toBeNull();
+  expect(steps.getByText('Succeeded')).toBeTruthy();
+});
+
+it('replays a subagent once, independent of the parent turn, while a Bash sleep remains a tool', () => {
+  const events: AgentEvent[] = [
+    tool(1, 'sleep 300'),
+    { type: 'activity_status', seq: 2, ts: 1000, activity_id: 'claude-task:child', agent_id: 'child',
+      label: 'Reviewer', status: 'running', agent_prompt: 'Review the tests' },
+    { type: 'turn_end', seq: 3, ts: 2000, interrupted: false },
+  ];
+  store.applyEvents(sessionId, events);
+  const { rerender } = render(<SubagentConversation />);
+  const running = screen.getByRole('button', { name: /Reviewer In progress/ });
+  fireEvent.click(running);
+  expect(screen.getByText('Review the tests')).toBeTruthy();
+  const result: AgentEvent = { type: 'activity_status', seq: 4, ts: 3000, activity_id: 'claude-task:child',
+    status: 'completed', detail: 'Review complete' };
+  act(() => store.applyEvents(sessionId, [result]));
+  expect(screen.getByRole('button', { name: /Reviewer Completed/ })).toBe(running);
+  expect(screen.getByText('Review complete')).toBeTruthy();
+
+  act(() => {
+    store.release(sessionId);
+    store.applyEvents(sessionId, [...events, result]);
+  });
+  rerender(<SubagentConversation />);
+  expect(screen.getAllByRole('button', { name: /Reviewer Completed/ })).toHaveLength(1);
+  fireEvent.click(screen.getByRole('button', { name: /Activity · 1 step/ }));
+  expect(screen.getByRole('button', { name: /sleep 300/ })).toBeTruthy();
+});
+
+function SubagentConversation() {
+  return (
+    <QueryClientProvider client={subagentQueryClient}>
+      <MessageList sessionId={sessionId} working={false} agentName="Claude" />
+    </QueryClientProvider>
+  );
+}

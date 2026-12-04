@@ -54,6 +54,7 @@ it('moves hc output from the conversation to Agents and retains captured output 
       </TooltipProvider>
     </QueryClientProvider>,
   );
+  fireEvent.click(screen.getByRole('button', { name: /Activity · 3 steps/ }));
   fireEvent.click(screen.getByRole('button', { name: /hc read t7/ }));
   fireEvent.click(screen.getByRole('button', { name: /echo plain/ }));
   expect(screen.queryByText('captured hc output')).toBeNull();
@@ -70,4 +71,39 @@ it('moves hc output from the conversation to Agents and retains captured output 
   fireEvent.click(saved);
   expect(panel.getByLabelText('Terminal output').textContent).toBe('saved output');
   expect(panel.queryByText('<test failure>')).toBeNull();
+});
+
+it('shows native and verified hc subagents without a false empty state', async () => {
+  vi.spyOn(api, 'projectList').mockResolvedValue([]);
+  vi.spyOn(api, 'sessionHistory').mockResolvedValue([]);
+  vi.spyOn(api, 'agentTree').mockResolvedValue({
+    terminal: 't1', title: 'Parent', state: 'live', status: null, kind: null, progress: null, children: [],
+  });
+  const launch = vi.spyOn(api, 'hcSubagentLaunch').mockResolvedValue({
+    address: 't2', name: 'Terminal reviewer', state: 'finished', exit_code: 0,
+  });
+  vi.spyOn(api, 'terminalRead').mockResolvedValue('Terminal review complete');
+  useUiStore.setState({ rightOpen: true, rightTab: 'agents', workspaceId: 'workspace', sessionByWorkspace: { workspace: 'session' } });
+  useSessionStore.getState().applyEvents('session', [
+    { type: 'activity_status', seq: 1, ts: 1, activity_id: 'claude-task:child', agent_id: 'child',
+      label: 'Native reviewer', status: 'running' },
+    { type: 'tool_use', seq: 2, ts: 2, tool_use_id: 'launch', tool: 'Bash', input: { command: 'hc run --bg claude' } },
+  ]);
+  const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  render(
+    <QueryClientProvider client={queryClient}>
+      <TooltipProvider>
+        <MessageList sessionId="session" working agentName="Claude" />
+        <RightPanel />
+      </TooltipProvider>
+    </QueryClientProvider>,
+  );
+  const panel = within(screen.getByRole('tabpanel', { name: 'Agents' }));
+  expect(await panel.findByText('t1')).toBeTruthy();
+  expect(panel.getByRole('button', { name: /Native reviewer In progress/ })).toBeTruthy();
+  expect(panel.queryByText(/No subagents yet/)).toBeNull();
+  const terminal = await screen.findByRole('button', { name: 'Terminal reviewer Completed' });
+  fireEvent.click(terminal);
+  expect(await screen.findByText('Terminal review complete')).toBeTruthy();
+  expect(launch).toHaveBeenCalledWith('session', 'launch');
 });

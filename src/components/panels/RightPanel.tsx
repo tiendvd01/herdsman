@@ -19,12 +19,14 @@ import { RIGHT } from '@/lib/layout';
 import { useLayoutWidths } from '@/lib/useLayoutWidths';
 import { ResizeHandle } from '@/components/layout/ResizeHandle';
 import { Button } from '@/components/ui/button';
-import { StatusDot, STATUS_LABEL } from '@/components/ui/status-dot';
+import { StatusDot } from '@/components/ui/status-dot';
 import { filePanelHeader, fileRow, gitStatusMarker, gitStatusPresentation, selectedFileRow } from '@/components/files/fileRows';
 import { materialFileIcon } from '@/components/files/materialFileIcons';
 import { useFileStore } from '@/stores/useFileStore';
 import { useSessionStore } from '@/stores/useSessionStore';
 import { SubagentDetail } from './SubagentDetail';
+import { activityStatusLabel } from '@/components/conversation/ActivityTrace';
+import { hcSubagentStatus, SubagentTrace } from './SubagentTrace';
 import { HcOutputPanel } from './HcOutputPanel';
 
 const TABS: { id: RightTab; label: string; Icon: typeof Bot }[] = [
@@ -191,20 +193,8 @@ function AgentsPanel({ sessionId }: { sessionId?: string }) {
     <section aria-label="Agents" className="flex min-w-0 flex-col gap-3 p-4">
       <SectionHead title="Agents" desc="Main session and the sub-agents it delegates to" />
       {sessionId && subagents?.map((agent) => (
-        <div key={agent.key} className="flex min-w-0 flex-col gap-2">
-          <Button variant="outline" size="sm" className="w-full justify-between"
-            aria-expanded={selected === agent.key} onClick={() => toggle(agent.key)}>
-            <span className="min-w-0 truncate">{agent.label}</span>
-            <span className="shrink-0 capitalize text-muted-foreground">{agent.status}</span>
-          </Button>
-          {selected === agent.key && (
-            <>
-              {agent.detail && <p className="break-words text-xs text-muted-foreground">{agent.detail}</p>}
-              <SubagentDetail sessionId={sessionId} target={agent.agentId} toolUseId={agent.agentToolUseId} codex={session?.engine === 'codex'}
-                running={agent.status === 'running'} />
-            </>
-          )}
-        </div>
+        <SubagentTrace key={agent.key} sessionId={sessionId} agent={agent}
+          disclosure={{ open: selected === agent.key, onOpenChange: () => toggle(agent.key) }} />
       ))}
       {!sessionId ? (
         <Empty>Pick a session to see its agent tree.</Empty>
@@ -227,11 +217,10 @@ function AgentsPanel({ sessionId }: { sessionId?: string }) {
                 <AgentRow key={c.terminal} node={c} sessionId={sessionId} selected={selected} toggle={toggle} />
               ))}
             </div>
-          ) : (
-            <p className="text-xs text-muted-foreground">
-              No sub-agents yet. Agents delegated with <span className="font-mono">hc run --bg</span> show up here.
-            </p>
-          )}
+          ) : !subagents?.length && !error ? (
+            <Empty>No subagents yet.</Empty>
+          ) : null}
+          {error && <LoadError error={error} />}
         </>
       )}
       {sessionId && <HcOutputPanel key={sessionId} sessionId={sessionId} />}
@@ -240,7 +229,10 @@ function AgentsPanel({ sessionId }: { sessionId?: string }) {
 }
 
 function agentStatus(n: AgentNode): SessionStatus {
-  if (n.state !== 'live') return 'done';
+  if (n.state !== 'live') {
+    if (n.exit_code != null) return n.exit_code === 0 ? 'done' : 'error';
+    return 'idle';
+  }
   return (['working', 'blocked', 'error', 'done'].includes(n.status ?? '') ? n.status : 'idle') as SessionStatus;
 }
 
@@ -251,6 +243,7 @@ function AgentRow({ node, sessionId, selected, toggle }: {
   toggle: (id: string) => void;
 }) {
   const st = agentStatus(node);
+  const label = activityStatusLabel[hcSubagentStatus(node)];
   const pct = node.progress ?? (st === 'done' ? 100 : null);
   return (
     <div className="flex flex-col gap-1.5">
@@ -258,7 +251,7 @@ function AgentRow({ node, sessionId, selected, toggle }: {
         aria-expanded={selected === node.terminal} onClick={() => toggle(node.terminal)}>
         <StatusDot status={st} />
         <TruncatedText className="min-w-0 flex-1 truncate font-mono">{node.title}</TruncatedText>
-        <span className="shrink-0 text-xs text-muted-foreground">{node.progress != null && st !== 'done' ? `${node.progress}%` : STATUS_LABEL[st]}</span>
+        <span className="shrink-0 text-xs text-muted-foreground">{node.progress != null && st !== 'done' ? `${node.progress}%` : label}</span>
       </Button>
       {selected === node.terminal && (
         <SubagentDetail sessionId={sessionId} target={node.terminal} terminal running={node.state === 'live'} />

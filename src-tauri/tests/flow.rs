@@ -284,22 +284,33 @@ async fn hc_send_and_agent_tree() {
     assert_eq!(msg["source"], "hc_send");
     assert!(msg["text"].as_str().unwrap().contains("liet ke file"));
 
-    // agent con chạy dưới terminal của session
+    // Background programs and registered agents share the same parent metadata.
     let child = std::process::Command::new(&hc_bin)
         .args(["run", "--bg", "--json", "--parent", &term.address, "--", "/bin/sleep", "20"])
         .output()
         .unwrap();
     let child_addr = serde_json::from_slice::<Value>(&child.stdout).unwrap()["address"].as_str().unwrap().to_string();
-    let all = st.hc().unwrap().list(&[], true).await.unwrap();
-    let tree = herdsman_lib::commands::build_tree(&term.address, &all, 0).expect("có cây");
-    assert!(tree.children.iter().any(|c| c.terminal == child_addr), "agent con nằm dưới session");
+    let agent = std::process::Command::new(&hc_bin)
+        .args(["run", "--bg", "--json", "--parent", &term.address, "--", "/bin/sh", "-c",
+            r#"printf '\033]7501;state=working\007'; sleep 20"#])
+        .output().unwrap();
+    let agent_addr = serde_json::from_slice::<Value>(&agent.stdout).unwrap()["address"].as_str().unwrap().to_string();
+    tokio::time::timeout(Duration::from_secs(5), async {
+        loop {
+            let all = st.hc().unwrap().list(&[], true).await.unwrap();
+            let tree = herdsman_lib::commands::build_tree(&term.address, &all, 0).expect("session tree");
+            assert!(!tree.children.iter().any(|c| c.terminal == child_addr));
+            if tree.children.iter().any(|c| c.terminal == agent_addr) { break }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    }).await.expect("OSC agent appears beneath its parent");
 
     let hcc = st.hc().unwrap().clone();
-    for t in [&child_addr, &term.address] {
+    for t in [&agent_addr, &child_addr, &term.address] {
         let _ = hcc.kill(t).await;
     }
     tokio::time::sleep(Duration::from_millis(500)).await;
-    for t in [&child_addr, &term.address] {
+    for t in [&agent_addr, &child_addr, &term.address] {
         let _ = hcc.rm(t).await;
     }
 }

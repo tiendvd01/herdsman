@@ -355,6 +355,7 @@ pub fn run() {
             commands::history::codex_open,
             commands::agent_output::terminal_read,
             hc_output::hc_output_target,
+            hc_output::hc_subagent_launch,
             hc_output::hc_output_read,
             commands::agent_output::agent_tree,
             commands::agent_output::subagent_send,

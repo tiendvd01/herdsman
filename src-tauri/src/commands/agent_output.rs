@@ -20,6 +20,8 @@ pub struct AgentNode {
     pub status: Option<String>,
     pub kind: Option<String>,
     pub progress: Option<u8>,
+    pub exit_code: Option<i32>,
+    pub reason: Option<String>,
     pub children: Vec<AgentNode>,
 }
 
@@ -28,7 +30,11 @@ pub fn build_tree(addr: &str, all: &[Terminal], depth: u8) -> Option<AgentNode> 
     let children = if depth > 6 {
         vec![]
     } else {
-        all.iter().filter(|c| c.parent.as_deref() == Some(addr)).filter_map(|c| build_tree(&c.address, all, depth + 1)).collect()
+        all.iter()
+            .filter(|c| c.parent.as_deref() == Some(addr))
+            .filter_map(|c| build_tree(&c.address, all, depth + 1).map(|node| (c, node)))
+            .flat_map(|(c, node)| if c.is_agent() { vec![node] } else { node.children })
+            .collect()
     };
     let title = t
         .name
@@ -42,6 +48,8 @@ pub fn build_tree(addr: &str, all: &[Terminal], depth: u8) -> Option<AgentNode> 
         status: t.status.as_ref().map(|s| s.state.clone()),
         kind: t.status.as_ref().and_then(|s| s.kind.clone()),
         progress: t.status.as_ref().and_then(|s| s.progress),
+        exit_code: t.exit_code,
+        reason: t.reason.clone(),
         children,
     })
 }

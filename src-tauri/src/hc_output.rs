@@ -204,8 +204,17 @@ fn match_terminal(inv: &Invocation, term: &Terminal) -> bool {
 }
 
 async fn resolve(st: &AppState, session_id: &str, tool_id: &str) -> AppResult<Terminal> {
+    resolve_invocation(st, session_id, tool_id, false).await
+}
+
+async fn resolve_invocation(
+    st: &AppState,
+    session_id: &str,
+    tool_id: &str,
+    agent_launch: bool,
+) -> AppResult<Terminal> {
     let session = store::session_get(&st.db.lock(), session_id)?;
-    if session.engine != "claude" {
+    if session.engine != "claude" && !(agent_launch && session.engine == "codex") {
         return Err(unavailable());
     }
     let file = tokio::fs::File::open(st.session_dir(session_id).join("events.ndjson")).await?;
@@ -230,7 +239,9 @@ async fn resolve(st: &AppState, session_id: &str, tool_id: &str) -> AppResult<Te
             break;
         }
     }
-    if invocation.denied {
+    if invocation.denied
+        || (agent_launch && !matches!(invocation.target, Some(Target::Run { background: true, .. })))
+    {
         return Err(unavailable());
     }
     let hc = st.hc()?;
@@ -291,6 +302,19 @@ pub(crate) async fn hc_output_target(
     resolve(&st, &session_id, &tool_id)
         .await
         .map(|term| output_target(&term))
+}
+
+#[tauri::command]
+pub(crate) async fn hc_subagent_launch(
+    st: St<'_>,
+    session_id: String,
+    tool_id: String,
+) -> AppResult<Option<Terminal>> {
+    match resolve_invocation(&st, &session_id, &tool_id, true).await {
+        Ok(term) => Ok(term.is_agent().then_some(term)),
+        Err(error) if error.code == "hc_output_unavailable" || error.code == "hc_not_found" => Ok(None),
+        Err(error) => Err(error),
+    }
 }
 
 #[derive(Serialize)]

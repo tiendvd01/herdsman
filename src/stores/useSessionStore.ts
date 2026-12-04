@@ -8,8 +8,8 @@ import { modelLabel } from '@/lib/model';
 export type Item =
   | { kind: 'user'; key: string; text: string; images: ChatAttachment[]; source: string; ts: number }
   | { kind: 'assistant'; key: string; blocks: { kind: 'text' | 'thinking'; text: string }[]; ts: number }
-  | { kind: 'activity'; key: string; activity: ActivityKind; sections: string[]; steps?: ActivityStep[]; ts: number }
-  | { kind: 'activity_status'; key: string; label: string; status: ActivityStatus; detail?: string; background?: boolean; agentId?: string; agentToolUseId?: string; ts: number }
+  | { kind: 'activity'; key: string; activity: ActivityKind; sections: string[]; steps?: ActivityStep[]; complete?: boolean; ts: number }
+  | { kind: 'activity_status'; key: string; label: string; status: ActivityStatus; detail?: string; background?: boolean; agentId?: string; agentToolUseId?: string; subagent?: boolean; codex?: boolean; prompt?: string; model?: string; durationMs?: number; ts: number }
   | {
       kind: 'tool';
       key: string;
@@ -23,6 +23,7 @@ export type Item =
       steps: number;
       ts: number;
     }
+  | { kind: 'permission_boundary'; key: string; ts: number }
   | { kind: 'turn_end'; key: string; interrupted: boolean; failed?: boolean; durationMs?: number; ts: number }
   | { kind: 'notice'; key: string; tone: NonNullable<Extract<AgentEvent, { type: 'session_notice' }>['tone']>; text: string; ts: number };
 
@@ -130,7 +131,7 @@ export function applyEvent(v: SessionView, ev: AgentEvent) {
             item.shell.status = 'unknown';
             item.shell.unavailable = true;
           }
-          if (item.kind === 'activity_status' && (item.status === 'running' || item.status === 'pending')) {
+          if (item.kind === 'activity_status' && (item.status === 'running' || item.status === 'pending' || item.status === 'blocked')) {
             item.status = 'unknown';
           }
         }
@@ -198,6 +199,7 @@ export function applyEvent(v: SessionView, ev: AgentEvent) {
       if (sections || ev.activity === 'checklist') item.sections = [...(ev.sections ?? [])];
       if (ev.section != null && ev.delta) item.sections[ev.section] = (item.sections[ev.section] ?? '') + ev.delta;
       if (ev.steps) item.steps = ev.steps;
+      if (ev.complete !== undefined) item.complete = ev.complete;
       break;
     }
     case 'activity_status': {
@@ -210,6 +212,14 @@ export function applyEvent(v: SessionView, ev: AgentEvent) {
       const item = v.items[index[id]];
       if (item.kind !== 'activity_status') break;
       if (ev.agent_id) item.agentId = ev.agent_id;
+      if (ev.subagent || ev.agent_id) item.subagent = true;
+      if (ev.activity_id.startsWith('codex-agent:')) item.codex = true;
+      if (ev.agent_prompt) item.prompt = ev.agent_prompt;
+      if (ev.agent_model) item.model = ev.agent_model;
+      if (ev.duration_ms != null) item.durationMs = ev.duration_ms;
+      else if (item.durationMs == null && ['completed', 'failed', 'stopped'].includes(ev.status ?? '') && ev.ts > item.ts) {
+        item.durationMs = ev.ts - item.ts;
+      }
       if (ev.agent_tool_use_id) item.agentToolUseId = ev.agent_tool_use_id;
       if (ev.label) item.label = ev.label;
       if (ev.status) item.status = ev.status;
@@ -267,6 +277,7 @@ export function applyEvent(v: SessionView, ev: AgentEvent) {
       break;
     }
     case 'permission_request': {
+      v.items.push({ kind: 'permission_boundary', key: `${key}#${ev.id}`, ts: ev.ts });
       v.pending.push({ id: ev.id, tool: ev.tool, input: ev.input, cwd: ev.cwd, ts: ev.ts, tool_use_id: ev.tool_use_id });
       const it = ev.tool_use_id ? v.items[v.toolIndex[ev.tool_use_id]] : undefined;
       if (it?.kind === 'tool' && it.shell) it.shell.permission = 'waiting';

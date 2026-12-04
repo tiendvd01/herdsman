@@ -9,6 +9,9 @@ import type { Item } from '@/stores/useSessionStore';
 import { cn } from '@/lib/utils';
 import { Diff, DiffStat, diffStats } from './Diff';
 import { toolDiff } from './lineDiff';
+import { Badge } from '@/components/ui/badge';
+import { WebLink } from './WebLink';
+import type { Disclosure } from './ActivityTrace';
 import { ToolResultContent } from './ToolResultContent';
 
 type ToolItem = Extract<Item, { kind: 'tool' }>;
@@ -68,13 +71,42 @@ const SHELL_LABELS = {
   unknown: 'Status unknown',
 };
 
-export function ToolCard({ item, disconnected = false, action, openFile, sessionId, hideOutput = false }: {
+function searchSources(result: ToolItem['result']) {
+  const values = result?.parts?.flatMap((part) => {
+    if (part.kind !== 'json' || !part.value || typeof part.value !== 'object') return [];
+    const value = part.value;
+    if (Array.isArray(value)) return value;
+    if ('results' in value && Array.isArray(value.results)) return value.results;
+    if ('sources' in value && Array.isArray(value.sources)) return value.sources;
+    return [];
+  }) ?? [];
+  const linkList = result?.content.match(/^Links: (\[.*\])$/m)?.[1];
+  if (linkList) {
+    try {
+      const links: unknown = JSON.parse(linkList);
+      if (Array.isArray(links)) values.push(...links);
+    } catch {
+      // The original tool output remains available below.
+    }
+  }
+  const urls = new Map<string, URL>();
+  for (const value of values) {
+    if (!value || typeof value !== 'object' || typeof value.url !== 'string') continue;
+    const url = URL.canParse(value.url) ? new URL(value.url) : null;
+    if (url && (url.protocol === 'https:' || url.protocol === 'http:')) urls.set(url.href, url);
+  }
+  return [...urls.values()];
+}
+
+export function ToolCard({ item, disconnected = false, action, openFile, sessionId, hideOutput = false, disclosure, status }: {
   item: ToolItem;
   disconnected?: boolean;
   action?: ReactNode;
   openFile?: OpenFile;
   sessionId?: string;
   hideOutput?: boolean;
+  disclosure?: Disclosure;
+  status?: string;
 }) {
   const pathLabel = usePathLabel();
   const diff = useMemo(() => toolDiff(item.tool, item.input), [item.tool, item.input]);
@@ -93,9 +125,10 @@ export function ToolCard({ item, disconnected = false, action, openFile, session
     : item.result ? (item.result.status ?? (item.result.is_error ? 'Failed' : 'Succeeded'))
     : disconnected ? 'Status unknown' : 'Pending';
   const pending = shell ? shellStatus === 'running' && !permission : !item.result && !disconnected;
-  const open = expanded ?? (pending && !!diff && item.tool !== 'Turn diff');
+  const open = disclosure ? disclosure.open ?? false : expanded ?? (pending && !!diff && item.tool !== 'Turn diff');
   const error = shellStatus ? shellStatus === 'failed' : item.result?.is_error;
   const result = item.result;
+  const sources = useMemo(() => item.tool === 'WebSearch' ? searchSources(result) : [], [item.tool, result]);
   const typedResult = !!(result?.parts?.length || result?.content_ref);
   const finalOutput = shell && !shell.background && shellStatus !== 'running'
     ? (item.result?.content || (item.previewOutput ? shell.output : undefined)) : undefined;
@@ -108,6 +141,8 @@ export function ToolCard({ item, disconnected = false, action, openFile, session
     : shellStatus === 'unknown' ? 'No output recorded.' : 'Waiting for output…';
   const summary = toolSummary(item.tool, item.input, pathLabel);
   const command = item.tool === 'Bash' ? summary : '';
+  const hasDetails = !disclosure || !!(Object.keys(item.input).length || result || shell);
+  const Trigger = hasDetails ? 'button' : 'span';
   const agentName = (item.tool === 'Task' || item.tool === 'Agent') && typeof item.input.subagent_type === 'string' ? item.input.subagent_type : null;
   const path = item.input.file_path ?? diff?.file;
   const openPath = openFile && (item.tool === 'Read' || item.tool === 'Write' || item.tool === 'Edit' || item.tool === 'MultiEdit') && !diff?.targets?.length &&
@@ -117,7 +152,10 @@ export function ToolCard({ item, disconnected = false, action, openFile, session
   const output = item.result?.content ?? '';
   const preview = !open && !hideOutput && item.previewOutput
     ? ((finalOutput ?? shell?.output)?.split('\n', 3).join('\n').trimEnd() ?? '') : '';
-  const resultText = output.length > 8000 ? output.slice(0, 8000) + (item.tool === 'Bash' ? '\n… (output truncated)' : '\n…') : output || '(no output)';
+  const showFullShellOutput = !!disclosure && item.tool === 'Bash';
+  const resultText = output.length > 8000 && !showFullShellOutput
+    ? output.slice(0, 8000) + (item.tool === 'Bash' ? '\n… (output truncated)' : '\n…')
+    : output || '(no output)';
   const linkedOutput = (text: string) => sessionId && openFile
     ? <ToolOutputLinks text={text} tool={item.tool} sessionId={sessionId} open={openFile} />
     : text;
@@ -144,11 +182,11 @@ export function ToolCard({ item, disconnected = false, action, openFile, session
             </button>
           </div>
         ) : null}
-        <button
-          type="button"
+        <Trigger
+          type={hasDetails ? 'button' : undefined}
           className={cn('flex h-10 min-w-0 items-center gap-2 px-3 text-left', openPath ? 'shrink-0' : 'flex-1')}
-          onClick={() => setExpanded(!open)}
-          aria-expanded={open}
+          onClick={hasDetails ? () => (disclosure?.onOpenChange ?? setExpanded)(!open) : undefined}
+          aria-expanded={hasDetails ? open : undefined}
           aria-label={openPath ? `${open ? 'Collapse' : 'Expand'} ${item.tool} details` : undefined}
         >
           <TraceLine className="w-full" status={error ? 'error' : pending ? 'running' : undefined}>
@@ -168,10 +206,10 @@ export function ToolCard({ item, disconnected = false, action, openFile, session
               className={cn('size-1.5 shrink-0 rounded-full', pending ? 'bg-st-working hs-pulse' : error ? 'bg-st-error' : shell && label !== 'Succeeded' ? 'bg-muted-foreground' : 'bg-st-done')}
               aria-hidden="true"
             />
-            <span className="shrink-0 text-xs text-muted-foreground">{label}</span>
-            <ChevronDown className={cn('size-3.5 shrink-0 text-muted-foreground transition-transform duration-150', open && 'rotate-180')} />
+            <span className="shrink-0 text-xs text-muted-foreground">{status ?? label}</span>
+            {hasDetails && <ChevronDown aria-hidden="true" className={cn('size-3.5 shrink-0 text-muted-foreground transition-transform duration-150', open && 'rotate-180')} />}
           </TraceLine>
-        </button>
+        </Trigger>
         {action}
       </div>
       {preview ? (
@@ -180,6 +218,13 @@ export function ToolCard({ item, disconnected = false, action, openFile, session
       {item.progress && (!item.result || open) ? <p className="break-words px-3 pb-2 text-xs text-muted-foreground">{item.progress}</p> : null}
       {open ? (
         <div className="border-t border-border">
+          {sources.length > 0 && (
+            <ul aria-label="Search sources" className="flex flex-wrap gap-2 px-3 py-2">
+              {sources.map((url) => (
+                <li key={url.href}><WebLink href={url.href}><Badge variant="muted">{url.hostname}</Badge></WebLink></li>
+              ))}
+            </ul>
+          )}
           {diff ? (
             <>
               {sessionId && openFile && diff.targets?.length ? (

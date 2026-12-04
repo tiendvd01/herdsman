@@ -1,9 +1,0 @@
-- [x] Chưa có kéo thả file vào ô input chat
-- [ ] AskUserQuestion đang show hết tất cả câu hỏi, cần phải chia câu hỏi thành từng page
-- [ ] Chạy subagent không chuyển qua xem được subagent đang chạy như thế nào
-- [ ] Không dừng được đoạn hội thoại nếu có sub agent đang chạy
-- [ ] Link này không clickable được ~/Documents/SoraTech/SoraVaults/168-yahagi-panwall/issue 1479/evidence/solution-comment-draft.md ( hình như do issue 1479 có space ở giữa)
-- [ ] File đang được mở ở tab, khi file bị thay đổi ở chỗ khác, mở file lên thấy file bị cũ.
-- [ ] ![Link này click cũng mở lên trình duyệt](image.png) Link này click không mở lên trình duyệt
-- [ ] Không có những lệnh như btw, fork, v.v. ở claude
-- [ ] Could not open file: The file is outside this workspace. khi mở file ngoài projects từ rich converstation

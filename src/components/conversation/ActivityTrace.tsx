@@ -1,0 +1,85 @@
+import { useId, type ReactNode } from 'react';
+import { Activity, ChevronDown, CircleAlert, CircleStop } from 'lucide-react';
+import { Trace, TraceIcon, TraceLine, TraceTitle } from '@/components/ui/trace';
+import type { ActivityStatus } from '@/lib/types';
+import type { Item } from '@/stores/useSessionStore';
+import { cn } from '@/lib/utils';
+import type { ActivityRow } from './conversationRows';
+
+export type Disclosure = { open?: boolean; onOpenChange: (open: boolean) => void };
+
+export const activityStatusLabel: Record<ActivityStatus, string> = {
+  idle: 'Idle',
+  pending: 'Pending',
+  blocked: 'Waiting for input',
+  running: 'In progress',
+  completed: 'Completed',
+  failed: 'Failed',
+  stopped: 'Stopped',
+  unknown: 'Status unknown',
+};
+
+export function stepStatus(item: Item, active: boolean, ended: boolean): ActivityStatus {
+  const unresolved = ended || !active ? 'unknown' : 'running';
+  switch (item.kind) {
+    case 'tool':
+      if (item.shell?.permission === 'denied' || item.shell?.permission === 'cancelled') return 'stopped';
+      switch (item.shell?.status) {
+        case 'success': return 'completed';
+        case 'failed': return 'failed';
+        case 'declined':
+        case 'interrupted': return 'stopped';
+      }
+      if (item.result) {
+        const { status, is_error } = item.result;
+        if (status === 'Denied' || status === 'Interrupted') return 'stopped';
+        if (status === 'Status unknown') return 'unknown';
+        return is_error ? 'failed' : 'completed';
+      }
+      if (item.shell?.permission === 'waiting') return ended ? 'unknown' : 'pending';
+      if (item.shell?.status === 'unknown') return 'unknown';
+      return unresolved;
+    case 'activity_status':
+      return ended && (item.status === 'running' || item.status === 'pending') ? 'unknown' : item.status;
+    case 'activity':
+      if (item.complete || (item.steps?.length && item.steps.every((step) => step.status === 'completed'))) return 'completed';
+      return unresolved;
+    case 'assistant':
+      return 'completed';
+    default:
+      return 'unknown';
+  }
+}
+
+export function ActivityTrace({ row, statuses, replying, disclosure, children }: {
+  row: ActivityRow;
+  statuses: readonly ActivityStatus[];
+  replying: boolean;
+  disclosure: Disclosure;
+  children: ReactNode;
+}) {
+  const id = useId();
+  const running = statuses.includes('running') && !row.closed;
+  const failed = statuses.includes('failed') || row.end?.failed;
+  const stopped = statuses.includes('stopped') || row.end?.interrupted;
+  const open = disclosure.open ?? (running && !row.answered && !replying);
+  const Icon = failed ? CircleAlert : stopped ? CircleStop : Activity;
+  const count = row.steps.length;
+  const labels = [running && 'In progress', failed && 'Failed', stopped && 'Stopped'].filter(Boolean);
+  return (
+    <Trace>
+      <button type="button" className="cursor-pointer py-1.5" aria-expanded={open} aria-controls={id}
+        onClick={() => disclosure.onOpenChange(!open)}>
+        <TraceLine status={failed ? 'error' : running ? 'running' : undefined}>
+          <TraceIcon><Icon /></TraceIcon>
+          <TraceTitle>Activity · {count} {count === 1 ? 'step' : 'steps'}</TraceTitle>
+          {labels.length > 0 && <span>· {labels.join(' · ')}</span>}
+          <TraceIcon><ChevronDown className={cn(open && 'rotate-180')} /></TraceIcon>
+        </TraceLine>
+      </button>
+      <div id={id} hidden={!open}>
+        {open && <ol aria-label="Activity steps" className="ml-2 flex flex-col gap-2 border-l border-border pl-3">{children}</ol>}
+      </div>
+    </Trace>
+  );
+}

@@ -203,19 +203,63 @@ export function createCodexEngine(ctx) {
   let stopped = false;
   const activity = createCodexActivity(ctx.emit, ctx.recordedCodexActivity);
   const approvals = new Map();
-  const subagents = new Map();
+  const subagents = new Map([...(ctx.recordedCodexSubagents ?? [])].map(([id, event]) => [id, {
+    status: ['running', 'pending', 'blocked'].includes(event.status) ? 'unknown' : event.status, label: event.label,
+  }]));
+  const childTurnStatus = { inProgress: 'running', completed: 'completed', failed: 'failed', interrupted: 'stopped' };
 
-  function updateSubagent(id, status, label) {
+  function updateSubagent(id, fields) {
     if (typeof id !== 'string' || !id || id === threadId) return;
     const previous = subagents.get(id);
-    const name = label || previous?.label || `Subagent ${id.slice(0, 8)}`;
-    if (previous?.status === status && previous.label === name) return;
-    subagents.set(id, { status, label: name });
-    ctx.emit('activity_status', { activity_id: `codex-agent:${id}`, agent_id: id, label: name, status });
+    const patch = Object.fromEntries(Object.entries(fields).filter(([, value]) => value != null && value !== ''));
+    if (!previous) {
+      patch.label ??= `Subagent ${id.slice(0, 8)}`;
+      patch.status ??= 'running';
+    }
+    if (Object.entries(patch).every(([key, value]) => previous?.[key] === value)) return;
+    subagents.set(id, { ...previous, ...patch });
+    ctx.emit('activity_status', { activity_id: `codex-agent:${id}`, agent_id: id, ...patch });
+  }
+
+  function recordSubagentItem(item, completed) {
+    if (item?.type === 'subAgentActivity') {
+      const id = item.agentThreadId;
+      const status = { started: subagents.has(id) ? undefined : 'running', interrupted: 'stopped', completed: 'completed' }[item.kind];
+      updateSubagent(id, { status, label: subagents.get(id)?.label ?? item.agentPath, agent_model: item.model });
+    }
+    if (item?.type !== 'collabAgentToolCall' && item?.type !== 'collabToolCall') return;
+    const spawning = item.tool === 'spawnAgent';
+    const ids = item.receiverThreadIds ?? [];
+    if (spawning && completed && !ids.length && ['failed', 'interrupted'].includes(item.status)) {
+      ctx.emit('activity_status', {
+        activity_id: `codex-agent:${item.id}`, subagent: true, label: 'Subagent launch',
+        status: item.status === 'failed' ? 'failed' : 'stopped',
+        agent_prompt: item.prompt, agent_model: item.model, detail: item.error?.message,
+      });
+    }
+    for (const id of ids) {
+      if (!spawning && !subagents.has(id)) continue;
+      const state = item.agentsStates?.[id];
+      const status = { pendingInit: 'pending', running: 'running', completed: 'completed', errored: 'failed', interrupted: 'stopped', shutdown: 'stopped', notFound: 'unknown' }[state?.status];
+      const alreadyFinished = ['completed', 'failed', 'stopped'].includes(subagents.get(id)?.status);
+      updateSubagent(id, {
+        status: spawning && alreadyFinished && ['pending', 'running'].includes(status) ? undefined : status,
+        detail: typeof state?.message === 'string' ? state.message.slice(-16000) : undefined,
+        ...(spawning && { agent_prompt: item.prompt, agent_model: item.model, agent_tool_use_id: item.id }),
+      });
+    }
+  }
+
+  function recordChildTurn(id, turn) {
+    updateSubagent(id, {
+      status: childTurnStatus[turn?.status],
+      duration_ms: turn?.durationMs,
+      detail: turn?.error?.message ?? turn?.items?.findLast((item) => item.type === 'agentMessage')?.text?.slice(-16000),
+    });
   }
 
   async function readSubagent(id) {
-    if (!subagents.has(id)) throw new Error('This Codex subagent is unavailable in the current connection.');
+    if (!subagents.has(id)) throw new Error('This Codex subagent is unavailable in the current session.');
     const { thread } = await rpc.request('thread/read', { threadId: id, includeTurns: true });
     return thread.turns ?? [];
   }
@@ -323,28 +367,28 @@ export function createCodexEngine(ctx) {
       }
       return;
     }
+    if (method === 'thread/started' && threadId && params.thread?.parentThreadId === threadId) {
+      const child = params.thread;
+      updateSubagent(child.id, { label: child.agentNickname || child.agentRole, agent_model: child.model, agent_prompt: child.preview });
+      return;
+    }
     if (params?.threadId !== threadId) {
-      if (subagents.has(params?.threadId) && method === 'turn/completed') {
-        const status = { completed: 'completed', failed: 'failed', interrupted: 'stopped' }[params.turn.status];
-        if (status) updateSubagent(params.threadId, status);
+      const id = params?.threadId;
+      if (!subagents.has(id)) return;
+      if (method === 'turn/started') updateSubagent(id, { status: 'running' });
+      if (method === 'turn/completed') recordChildTurn(id, params.turn);
+      if (method === 'item/completed' && params.item?.type === 'agentMessage' && params.item.phase === 'final_answer') {
+        updateSubagent(id, { detail: params.item.text?.slice(-16000) });
+      }
+      if (method === 'thread/status/changed') {
+        const state = params.status;
+        if (state?.type === 'systemError') updateSubagent(id, { status: 'failed' });
+        if (state?.type === 'active') updateSubagent(id, { status: state.activeFlags?.length ? 'blocked' : 'running' });
       }
       return;
     }
-    const agentItem = params.item;
     if (method === 'item/started' || method === 'item/completed') {
-      if (agentItem?.type === 'subAgentActivity') {
-        const status = { started: 'running', interacted: 'running', interrupted: 'stopped', completed: 'completed' }[agentItem.kind];
-        if (status) updateSubagent(agentItem.agentThreadId, status, agentItem.agentPath);
-      }
-      if (agentItem?.type === 'collabAgentToolCall' || agentItem?.type === 'collabToolCall') {
-        for (const id of agentItem.receiverThreadIds ?? []) {
-          const state = agentItem.agentsStates?.[id]?.status;
-          const status = { pendingInit: 'pending', running: 'running', completed: 'completed', errored: 'failed', interrupted: 'stopped', shutdown: 'stopped', notFound: 'unknown' }[state];
-          if (status || (agentItem.tool === 'spawnAgent' && !subagents.has(id))) {
-            updateSubagent(id, status ?? 'running');
-          }
-        }
-      }
+      recordSubagentItem(params.item, method === 'item/completed');
     }
     if (method === 'serverRequest/resolved') approvals.get(params.requestId)?.abort();
     if (method === 'thread/tokenUsage/updated') {
@@ -428,6 +472,7 @@ export function createCodexEngine(ctx) {
         if (recordedTurns.has(turn.id)) continue;
         for (const item of turn.items) {
           recordMessage(item);
+          recordSubagentItem(item, true);
           activity.complete(item);
         }
         ctx.emit('codex_history_turn', { codex_turn_id: turn.id });
@@ -456,6 +501,18 @@ export function createCodexEngine(ctx) {
     model = result.model;
     ctx.onEngineSession(threadId, model);
     if (!ctx.codexHistoryImported) ctx.emit('codex_history_imported');
+    for (const [id, child] of subagents) {
+      if (['running', 'pending', 'blocked', 'unknown'].includes(child.status)) {
+        void rpc.request('thread/read', { threadId: id, includeTurns: true }).then(({ thread }) => {
+          if (subagents.get(id) !== child) return;
+          const state = thread.status;
+          if (state?.type === 'active' && state.activeFlags?.length) updateSubagent(id, { status: 'blocked' });
+          else if (state?.type === 'active') updateSubagent(id, { status: 'running' });
+          else if (state?.type === 'systemError') updateSubagent(id, { status: 'failed' });
+          else recordChildTurn(id, thread.turns?.at(-1));
+        }).catch(() => {});
+      }
+    }
   });
   initialized.catch((error) => { if (!stopped) fail(error); });
 
@@ -528,7 +585,10 @@ export function createCodexEngine(ctx) {
       return turns.flatMap(({ items = [] }) => items.flatMap((item) => {
         if (item.type === 'agentMessage' || item.type === 'plan') return [item.text];
         if (item.type === 'userMessage') return item.content.filter(({ type }) => type === 'text').map(({ text }) => text);
-        if (item.type === 'commandExecution') return [item.command, item.aggregatedOutput?.slice(-16000)];
+        if (item.type === 'commandExecution') return [`Tool: ${item.command}`, item.aggregatedOutput?.slice(-16000)];
+        if (item.type === 'mcpToolCall' || item.type === 'dynamicToolCall') return [`Tool: ${item.tool}`];
+        if (item.type === 'fileChange') return item.changes.map(({ path }) => `Edited ${path}`);
+        if (item.type === 'webSearch') return [`Search: ${item.query}`];
         return [];
       })).filter(Boolean).join('\n\n').slice(-64000);
     },

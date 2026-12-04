@@ -295,6 +295,10 @@ export const api = {
     invoke<{ workspace: Workspace; session: Session }>('claude_open', { claudeSessionId, workspaceId }),
   sessionRehome: (id: string) => invoke<{ workspace: Workspace; session: Session }>('session_rehome', { id }),
 
+  hcSubagentLaunch: (sessionId: string, toolId: string) =>
+    invoke<{ address: string; name?: string; title?: string; state: string; status?: { state: string }; reason?: string; exit_code?: number } | null>(
+      'hc_subagent_launch', { sessionId, toolId },
+    ),
   hcOutputTarget: (sessionId: string, toolId: string) => invoke<string>('hc_output_target', { sessionId, toolId }),
   hcOutputRead: (sessionId: string, toolId: string, target: string) =>
     invoke<{ terminal: { address: string; name?: string; state: string; exit_code?: number }; text: string; complete: boolean }>('hc_output_read', { sessionId, toolId, target }),

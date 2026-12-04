@@ -1,20 +1,32 @@
 import { useEffect, useRef, useState } from 'react';
 import { useMutation, useQuery } from '@tanstack/react-query';
+import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { api, errMsg } from '@/lib/api';
 import { useSessionStore } from '@/stores/useSessionStore';
 
-export function SubagentDetail({ sessionId, target, toolUseId, terminal, codex, running }: {
+export function SubagentDetail({ sessionId, target, toolUseId, terminal, codex, running, prompt, model, detail }: {
   sessionId: string;
   target?: string;
   toolUseId?: string;
   terminal?: boolean;
   codex?: boolean;
   running: boolean;
+  prompt?: string;
+  model?: string;
+  detail?: string;
 }) {
   const [draft, setDraft] = useState('');
   const child = useSessionStore((s) => toolUseId ? s.sessions[sessionId]?.subagents?.[toolUseId] : undefined);
+  const toolInput = useSessionStore((s) => {
+    const session = s.sessions[sessionId];
+    const index = toolUseId ? session?.toolIndex[toolUseId] : undefined;
+    const item = index == null ? undefined : session?.items[index];
+    return item?.kind === 'tool' ? item.input : undefined;
+  });
+  const task = prompt ?? (typeof toolInput?.prompt === 'string' ? toolInput.prompt : undefined);
+  const modelName = model ?? (typeof toolInput?.model === 'string' ? toolInput.model : undefined);
   const disconnected = useSessionStore((s) => !!(s.sessions[sessionId]?.closed || s.sessions[sessionId]?.error));
   const remoteOutput = terminal || codex;
   const output = useQuery({
@@ -45,7 +57,10 @@ export function SubagentDetail({ sessionId, target, toolUseId, terminal, codex, 
   }, [text]);
   return (
     <div className="flex min-w-0 flex-col gap-2 rounded-md border border-border p-2">
-      <div
+      {modelName && <Badge className="self-start" variant="muted">{modelName}</Badge>}
+      {task && <p className="whitespace-pre-wrap break-words text-xs">{task}</p>}
+      {detail && !text?.includes(detail) && <p className="whitespace-pre-wrap break-words text-xs">{detail}</p>}
+      {(text || !detail || output.error || output.isFetching) && <div
         ref={log}
         tabIndex={0}
         aria-label="Subagent output"
@@ -55,8 +70,8 @@ export function SubagentDetail({ sessionId, target, toolUseId, terminal, codex, 
           follow.current = el.scrollHeight - el.scrollTop - el.clientHeight < 24;
         }}
       >
-        {text || (output.error ? errMsg(output.error) : output.isFetching ? 'Loading output…' : 'No output yet.')}
-      </div>
+        {text || (output.error ? errMsg(output.error) : output.isFetching ? 'Loading output…' : codex && disconnected ? 'Live output unavailable.' : 'No output yet.')}
+      </div>}
       {running && target && (terminal || !disconnected) && (
         <form className="flex min-w-0 gap-2" onSubmit={(event) => {
           event.preventDefault();

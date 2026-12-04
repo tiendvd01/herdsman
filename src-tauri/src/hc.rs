@@ -30,6 +30,8 @@ pub struct Terminal {
     #[serde(default)]
     pub exit_code: Option<i32>,
     #[serde(default)]
+    pub reported: bool,
+    #[serde(default)]
     pub labels: HashMap<String, String>,
     #[serde(default)]
     pub parent: Option<String>,
@@ -44,6 +46,13 @@ pub struct Terminal {
 }
 
 impl Terminal {
+    pub fn is_agent(&self) -> bool {
+        self.reported || self.status.is_some() || self.argv.first()
+            .and_then(|arg| Path::new(arg).file_name())
+            .and_then(|name| name.to_str())
+            .is_some_and(|name| matches!(name, "codex" | "claude" | "pi"))
+    }
+
     pub fn label(&self, k: &str) -> Option<&str> {
         self.labels.get(k).map(|s| s.as_str())
     }

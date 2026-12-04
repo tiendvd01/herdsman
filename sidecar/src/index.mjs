@@ -293,6 +293,7 @@ const ctx = {
   },
 };
 const recordedCodexItems = [];
+const recordedCodexSubagents = new Map();
 const recordedCodexActivity = [];
 const recordedCodexTurns = [];
 let codexHistoryImported = false;
@@ -302,6 +303,13 @@ let recordedClaudeTodos;
 if (args.engine === 'codex' || (args.engine === 'claude' && resumeId)) {
   for (const event of log.readFrom()) {
     if (args.engine === 'codex') {
+      if (event.type === 'activity_status' && event.agent_id && event.activity_id === `codex-agent:${event.agent_id}`) {
+        const previous = recordedCodexSubagents.get(event.agent_id);
+        recordedCodexSubagents.set(event.agent_id, {
+          status: event.status ?? previous?.status,
+          label: event.label ?? previous?.label,
+        });
+      }
       if (event.codex_item_id) recordedCodexItems.push(event.codex_item_id);
       if (event.message_id) recordedCodexItems.push(event.message_id);
       if (event.type === 'tool_result' && event.tool_use_id) recordedCodexActivity.push(event.tool_use_id);
@@ -322,6 +330,7 @@ const engine = args.engine === 'codex'
       ...ctx,
       codexBinary: args['codex-binary'] || 'codex',
       recordedCodexItems,
+      recordedCodexSubagents,
       recordedCodexActivity,
       recordedCodexTurns,
       codexHistoryImported,

@@ -55,6 +55,8 @@ Khi chạy script tạo feature trực tiếp, truyền `--module <module>` vào
 - [101 · Hàng chờ tin nhắn trong hội thoại](conversation/101-queue-chat-messages/spec.md)
 - [105 · Trả lời câu hỏi của Claude và Codex](conversation/105-answer-agent-questions/spec.md)
 - [107 · Áp dụng AI Elements cho hội thoại](conversation/107-adopt-ai-elements/spec.md)
+- [118 · Tóm tắt hoạt động agent trong hội thoại](conversation/118-agent-activity-trace/spec.md)
+- [119 · Hiển thị lượt chạy subagent](conversation/119-display-subagent-runs/spec.md)
 
 ## Lịch sử, tìm session và Command Palette
 

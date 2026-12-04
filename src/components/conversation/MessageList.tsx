@@ -1,5 +1,8 @@
 // Long conversations use a virtual list; each row subscribes on its own so deltas only re-render the live part.
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useShallow } from 'zustand/react/shallow';
+import { ActivityTrace, activityStatusLabel, stepStatus, type Disclosure } from './ActivityTrace';
+import { conversationRows, type ActivityRow, type ItemPosition } from './conversationRows';
 import { skipToken, useQuery } from '@tanstack/react-query';
 import { useVirtualizer } from '@tanstack/react-virtual';
 import { AlertCircle, ArrowUp, FileIcon, Info, Terminal, TriangleAlert } from 'lucide-react';
@@ -22,17 +25,9 @@ import { Markdown } from './Markdown';
 import { splitWebLinks, WebLink } from './WebLink';
 import { FileLink, fileParts, fileReference, type OpenFile } from './fileLinks';
 import { ToolCard } from './ToolCard';
+import { hcSubagentStatus, SubagentTrace } from '@/components/panels/SubagentTrace';
 
 export const COLUMN = 'mx-auto w-full max-w-[768px] px-6';
-const activityStatusLabel = {
-  pending: 'Pending',
-  running: 'In progress',
-  completed: 'Completed',
-  failed: 'Failed',
-  stopped: 'Stopped',
-  unknown: 'Status unknown',
-};
-
 function attachmentCountLabel(attachments: ChatAttachment[]) {
   const name = attachments.some(({ kind }) => kind === 'file') ? 'attachment' : 'image';
   return `${attachments.length} ${name}${attachments.length === 1 ? '' : 's'}`;
@@ -40,14 +35,14 @@ function attachmentCountLabel(attachments: ChatAttachment[]) {
 
 export function MessageList({ sessionId, working, agentName }: { sessionId: string; working: boolean; agentName: string }) {
   const items = useSessionStore((s) => s.sessions[sessionId]?.items);
-  const count = items?.length ?? 0;
-  const userMessageIndices = useMemo(() => {
-    const indices: number[] = [];
-    items?.forEach((item, index) => {
-      if (item.kind === 'user') indices.push(index);
-    });
-    return indices;
-  }, [items]);
+  const { rows: conversation, userMessageIndices, unansweredActivityKeys } = useMemo(() => conversationRows(items), [items]);
+  const count = conversation.length;
+  const hasReply = useSessionStore((s) => !!s.sessions[sessionId]?.streaming?.text);
+  const [disclosures, setDisclosures] = useState<Map<string, boolean>>(() => new Map());
+  useEffect(() => setDisclosures(new Map()), [sessionId]);
+  const setOpen = useCallback((key: string, open: boolean) => {
+    setDisclosures((previous) => new Map(previous).set(key, open));
+  }, []);
   const hasStream = useSessionStore((s) => !!s.sessions[sessionId]?.streaming);
   const parentRef = useRef<HTMLDivElement>(null);
   const { stick, awayFromLatest, updateScroll, followLatest } = useMessageScroller(parentRef);
@@ -80,6 +75,7 @@ export function MessageList({ sessionId, working, agentName }: { sessionId: stri
 
   const v = useVirtualizer({
     count: total,
+    getItemKey: (index) => conversation[index]?.key ?? `${sessionId}:stream`,
     getScrollElement: () => parentRef.current,
     estimateSize: () => 120,
     overscan: 6,
@@ -138,7 +134,8 @@ export function MessageList({ sessionId, working, agentName }: { sessionId: stri
     showPreview(null);
   }
   useLayoutEffect(updatePreview);
-  const pinnedMessage = hiddenMessageIndex === null ? null : items?.[hiddenMessageIndex];
+  const pinnedRow = hiddenMessageIndex === null ? undefined : conversation[hiddenMessageIndex];
+  const pinnedMessage = pinnedRow?.kind === 'message' ? items?.[pinnedRow.index] : undefined;
 
   return (
     <MessageScroller>
@@ -175,26 +172,38 @@ export function MessageList({ sessionId, working, agentName }: { sessionId: stri
         }}
       >
         <div ref={innerRef} style={{ height: v.getTotalSize(), position: 'relative' }}>
-          {rows.map((row) => (
-            <div
-              key={row.key}
-              data-index={row.index}
-              ref={v.measureElement}
-              style={{ position: 'absolute', top: 0, left: 0, width: '100%', transform: `translateY(${row.start}px)` }}
-            >
-              <div className={COLUMN}>
-                {row.index < count ? (
-                  <Row sessionId={sessionId} index={row.index} onSelect={selectImage} openFile={openFile} />
-                ) : (
-                  <Message>
-                    <MessageContent>
-                      <StreamRow sessionId={sessionId} show={hasStream || working} working={working} agentName={agentName} openFile={openFile} />
-                    </MessageContent>
-                  </Message>
-                )}
+          {rows.map((row) => {
+            const entry = conversation[row.index];
+            const previous = conversation[row.index - 1];
+            const previousKind = previous?.kind === 'message' ? items?.[previous.index]?.kind : previous?.kind;
+            const startsReply = previousKind === undefined || previousKind === 'user';
+            return (
+              <div
+                key={row.key}
+                data-index={row.index}
+                ref={v.measureElement}
+                style={{ position: 'absolute', top: 0, left: 0, width: '100%', transform: `translateY(${row.start}px)` }}
+              >
+                <div className={COLUMN}>
+                  {entry?.kind === 'activity' ? (
+                    <ActivityGroup row={entry} sessionId={sessionId} startsReply={startsReply} working={working}
+                      replying={hasReply && unansweredActivityKeys.has(entry.key)} disclosures={disclosures} setOpen={setOpen}
+                      onSelect={selectImage} openFile={openFile} />
+                  ) : entry ? (
+                    <Row sessionId={sessionId} index={entry.index} blockStart={entry.blockStart} blockEnd={entry.blockEnd}
+                      startsReply={startsReply} onSelect={selectImage} openFile={openFile}
+                      rowKey={entry.key} open={disclosures.get(entry.key)} setOpen={setOpen} />
+                  ) : (
+                    <Message>
+                      <MessageContent>
+                        <StreamRow sessionId={sessionId} show={hasStream || working} working={working} agentName={agentName} openFile={openFile} />
+                      </MessageContent>
+                    </Message>
+                  )}
+                </div>
               </div>
-            </div>
-          ))}
+            );
+          })}
         </div>
         <ImagePreview image={selection} onClose={closeImage} />
       </MessageScrollerViewport>
@@ -208,31 +217,97 @@ export function MessageList({ sessionId, working, agentName }: { sessionId: stri
   );
 }
 
-const Row = memo(function Row({ sessionId, index, onSelect, openFile }: {
+const Row = memo(function Row({ sessionId, index, blockStart, blockEnd, startsReply, onSelect, openFile, rowKey, open, setOpen }: ItemPosition & {
   sessionId: string;
-  index: number;
+  startsReply: boolean;
+  rowKey: string;
+  open?: boolean;
+  setOpen: (key: string, open: boolean) => void;
   onSelect: (image: ImageSelection) => void;
   openFile: OpenFile;
 }) {
   const item = useSessionStore((s) => s.sessions[sessionId]?.items[index]);
-  const prevKind = useSessionStore((s) => (index > 0 ? s.sessions[sessionId]?.items[index - 1]?.kind : undefined));
   if (!item) return null;
-  // A reply opens with the first assistant/tool item after a user message; give it extra room.
-  const startsReply = (item.kind === 'assistant' || item.kind === 'activity' || item.kind === 'tool') && (prevKind === undefined || prevKind === 'user');
   return (
     <>
-      {startsReply ? <div className="pt-2" /> : null}
+      {startsReply && item.kind === 'assistant' ? <div className="pt-2" /> : null}
       <Message align={item.kind === 'user' ? 'end' : 'start'}>
         <MessageContent>
-          <ItemView item={item} sessionId={sessionId} onSelect={onSelect} openFile={openFile} />
+          <ItemView item={item} sessionId={sessionId} blockStart={blockStart} blockEnd={blockEnd} onSelect={onSelect} openFile={openFile}
+            disclosure={{ open, onOpenChange: (next) => setOpen(rowKey, next) }} />
         </MessageContent>
       </Message>
     </>
   );
 });
 
-function SessionToolCard({ item, sessionId, openFile }: {
+function ActivityGroup({ row, sessionId, startsReply, working, replying, disclosures, setOpen, onSelect, openFile }: {
+  row: ActivityRow;
+  sessionId: string;
+  startsReply: boolean;
+  working: boolean;
+  replying: boolean;
+  disclosures: ReadonlyMap<string, boolean>;
+  setOpen: (key: string, open: boolean) => void;
+  onSelect: (image: ImageSelection) => void;
+  openFile: OpenFile;
+}) {
+  const items = useSessionStore(useShallow((s) => row.steps.map(({ index }) => s.sessions[sessionId]?.items[index])));
+  const blocked = useSessionStore((s) => s.sessions[sessionId]?.status === 'blocked');
+  const statuses = items.map((item) => item ? stepStatus(item, working && !blocked, row.closed) : 'unknown');
+  const disclosure = (key: string): Disclosure => ({ open: disclosures.get(key), onOpenChange: (open) => setOpen(key, open) });
+
+  return (
+    <Message className={startsReply ? 'pt-2' : undefined}>
+      <MessageContent>
+        <ActivityTrace row={row} statuses={statuses} replying={replying} disclosure={disclosure(row.key)}>
+          {row.steps.map(({ key, blockStart, blockEnd }, index) => {
+            const item = items[index];
+            return item && (
+              <li key={key} className="min-w-0">
+                <ActivityStepView item={item} blockStart={blockStart} blockEnd={blockEnd} status={statuses[index]}
+                  stepKey={`step:${key}`} open={disclosures.get(`step:${key}`)} setOpen={setOpen}
+                  sessionId={sessionId} onSelect={onSelect} openFile={openFile} />
+              </li>
+            );
+          })}
+        </ActivityTrace>
+      </MessageContent>
+    </Message>
+  );
+}
+
+const ActivityStepView = memo(function ActivityStepView({ stepKey, open, setOpen, ...props }: Parameters<typeof ItemView>[0] & {
+  stepKey: string;
+  open?: boolean;
+  setOpen: (key: string, open: boolean) => void;
+}) {
+  return <ItemView {...props} disclosure={{ open, onOpenChange: (next) => setOpen(stepKey, next) }} />;
+});
+
+function HcLaunchTrace({ sessionId, item }: {
+  sessionId: string;
   item: Extract<Item, { kind: 'tool' }>;
+}) {
+  const { data: terminal } = useQuery({
+    queryKey: ['hc-subagent-launch', sessionId, item.tool_use_id, !!item.result],
+    queryFn: () => api.hcSubagentLaunch(sessionId, item.tool_use_id),
+    retry: false,
+    refetchInterval: (query) => query.state.data?.state === 'finished' || query.state.error ? false : 5000,
+  });
+  if (!terminal) return null;
+  const status = hcSubagentStatus({ ...terminal, status: terminal.status?.state });
+  return (
+    <SubagentTrace sessionId={sessionId} terminal
+      agent={{ kind: 'activity_status', key: item.key, ts: item.ts, label: terminal.name || terminal.title || terminal.address,
+        agentId: terminal.address, status }} />
+  );
+}
+
+function SessionToolCard({ item, sessionId, openFile, disclosure, status }: {
+  item: Extract<Item, { kind: 'tool' }>;
+  disclosure?: Disclosure;
+  status?: string;
   sessionId: string;
   openFile: OpenFile;
 }) {
@@ -251,10 +326,23 @@ function SessionToolCard({ item, sessionId, openFile }: {
       View in Agents
     </Button>
   ) : null;
-  return <ToolCard item={item} sessionId={sessionId} disconnected={disconnected} action={action} openFile={openFile} hideOutput={hcShell} />;
+  const command = item.input.command;
+  const hcLaunch = item.tool === 'Bash' && !item.result?.is_error && typeof command === 'string' &&
+    /^\s*["']?(?:[^\s"']*\/)?hc["']?\s+run\s+/.test(command) && /(?:^|\s)--bg(?:\s|$)/.test(command);
+  return (
+    <>
+      <ToolCard item={item} sessionId={sessionId} disconnected={disconnected} action={action} openFile={openFile}
+        hideOutput={hcShell} disclosure={disclosure} status={status} />
+      {hcLaunch && <HcLaunchTrace sessionId={sessionId} item={item} />}
+    </>
+  );
 }
 
-function ItemView({ item, sessionId, onSelect, openFile }: {
+function ItemView({ item, sessionId, onSelect, openFile, blockStart, blockEnd, disclosure, status }: {
+  blockStart?: number;
+  blockEnd?: number;
+  disclosure?: Disclosure;
+  status?: keyof typeof activityStatusLabel;
   item: Item;
   sessionId: string;
   onSelect: (image: ImageSelection) => void;
@@ -294,9 +382,9 @@ function ItemView({ item, sessionId, onSelect, openFile }: {
     case 'assistant':
       return (
         <div className="flex flex-col gap-4 pt-2">
-          {item.blocks.map((b, i) =>
+          {item.blocks.slice(blockStart, blockEnd).map((b, i) =>
             b.kind === 'thinking' ? (
-              <Reasoning key={i} title="Thinking">
+              <Reasoning key={i} title="Thinking" disclosure={disclosure} status={status && activityStatusLabel[status]}>
                 <p className="whitespace-pre-wrap text-xs text-muted-foreground">{b.text}</p>
               </Reasoning>
             ) : (
@@ -310,49 +398,55 @@ function ItemView({ item, sessionId, onSelect, openFile }: {
       if (item.activity === 'checklist') {
         if (!text && !item.steps?.length) return null;
         return (
-          <section aria-label="Plan progress" className="mt-2 rounded-lg border border-border bg-surface p-3 text-sm">
-            <div className="font-medium">Plan progress</div>
-            {text && <div className="mt-2"><Markdown sessionId={sessionId} text={text} openFile={openFile} /></div>}
-            <ul className="mt-2 flex flex-col gap-1">
-              {item.steps?.map(({ step, status }, index) => (
-                <li key={index} className="flex flex-wrap items-baseline justify-between gap-x-3">
-                  <span>{step}</span>
-                  <span className="text-xs text-muted-foreground">
-                    {status === 'completed' ? 'Done' : status === 'inProgress' ? 'In progress' : 'Pending'}
-                  </span>
-                </li>
-              ))}
-            </ul>
-          </section>
+          <Reasoning title="Plan progress" disclosure={disclosure} status={status && activityStatusLabel[status]}>
+            <section aria-label="Plan progress" className="rounded-lg border border-border bg-surface p-3 text-sm">
+              {text && <div className="mt-2"><Markdown sessionId={sessionId} text={text} openFile={openFile} /></div>}
+              <ul className="mt-2 flex flex-col gap-1">
+                {item.steps?.map(({ step, status }, index) => (
+                  <li key={index} className="flex flex-wrap items-baseline justify-between gap-x-3">
+                    <span>{step}</span>
+                    <span className="text-xs text-muted-foreground">
+                      {status === 'completed' ? 'Done' : status === 'inProgress' ? 'In progress' : 'Pending'}
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            </section>
+          </Reasoning>
         );
       }
       const thinking = item.activity === 'thinking';
       return (
         <div className="pt-2">
-          <Reasoning title={thinking ? 'Thinking' : 'Proposed plan'}>
+          <Reasoning title={thinking ? 'Thinking' : 'Proposed plan'} disclosure={disclosure} status={status && activityStatusLabel[status]}>
             <Markdown sessionId={sessionId} text={text} openFile={openFile} />
           </Reasoning>
         </div>
       );
     }
     case 'activity_status': {
-      const status = (
-        <span className={item.status === 'failed' ? 'text-destructive' : 'text-muted-foreground'}>
-          {item.background && 'Background · '}{activityStatusLabel[item.status]}
+      if (item.subagent || item.agentId) return <SubagentTrace sessionId={sessionId} agent={item} disclosure={disclosure} />;
+      const statusView = (
+        <span className={(status ?? item.status) === 'failed' ? 'text-destructive' : 'text-muted-foreground'}>
+          {item.background && 'Background · '}{activityStatusLabel[status ?? item.status]}
         </span>
       );
       return (
         <div className="pt-2 text-xs">
           {item.detail ? (
-            <details className="rounded-lg border border-border bg-surface">
-              <summary className="cursor-pointer break-words rounded-lg px-3 py-2 focus-visible:outline-ring">
-                <span className="font-medium">{item.label}</span>{' · '}{status}
+            <details className="rounded-lg border border-border bg-surface" open={disclosure?.open}>
+              <summary className="cursor-pointer break-words rounded-lg px-3 py-2 focus-visible:outline-ring"
+                onClick={disclosure && ((event) => {
+                  event.preventDefault();
+                  disclosure.onOpenChange(!disclosure.open);
+                })}>
+                <span className="font-medium">{item.label}</span>{' · '}{statusView}
               </summary>
               <p className="whitespace-pre-wrap break-words px-3 pb-2 text-muted-foreground">{item.detail}</p>
             </details>
           ) : (
             <p className="break-words rounded-lg border border-border bg-surface px-3 py-2">
-              <span className="font-medium">{item.label}</span>{' · '}{status}
+              <span className="font-medium">{item.label}</span>{' · '}{statusView}
             </p>
           )}
         </div>
@@ -361,9 +455,12 @@ function ItemView({ item, sessionId, onSelect, openFile }: {
     case 'tool':
       return (
         <div className="pt-2">
-          <SessionToolCard item={item} sessionId={sessionId} openFile={openFile} />
+          <SessionToolCard item={item} sessionId={sessionId} openFile={openFile} disclosure={disclosure}
+            status={status === 'unknown' || status === 'running' ? activityStatusLabel[status] : undefined} />
         </div>
       );
+    case 'permission_boundary':
+      return null;
     case 'turn_end': {
       const seconds = item.durationMs == null ? null : Math.round(item.durationMs / 1000);
       const finished = new Date(item.ts);
