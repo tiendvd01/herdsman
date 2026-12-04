@@ -380,13 +380,11 @@ function WorkspacePane({ project, ws, visible }: { project: Project; ws?: Worksp
 
 
   const [closing, setClosing] = useState<Session | null>(null);
-  const lastTab = !!closing && order.length === 1 && order[0] === sessionKey(closing.id);
-  const running = !!closing && ['working', 'blocked'].includes(statusOf(closing));
 
   function requestClose(s: Session, trigger: HTMLButtonElement) {
     closeTrigger.current = trigger;
     const st = statusOf(s);
-    if (order.length === 1 || st === 'working' || st === 'blocked') {
+    if (st === 'working' || st === 'blocked') {
       setClosing(s);
     } else {
       void closeTab(s);
@@ -420,14 +418,7 @@ function WorkspacePane({ project, ws, visible }: { project: Project; ws?: Worksp
         const neighbor = nextTab(sessionKey(s.id), currentOrder.current);
         const target = stillSelected ? neighbor : undefined;
         if (target) selectNeighbor(target);
-        if (!neighbor && ui.screen === 'projects') {
-          ui.selectWorkspace(ws.project_id, null);
-          requestAnimationFrame(() => {
-            const state = useUiStore.getState();
-            if (state.screen === 'projects' && state.projectId === project.id && state.workspaceId === null)
-              document.querySelector<HTMLButtonElement>('main [data-right-panel-toggle]')?.focus();
-          });
-        } else if (hadDialog) closedFocus.current = target ?? '';
+        if (hadDialog) closedFocus.current = target ?? '';
         else {
           closeTrigger.current = null;
           focusAfterClose(target ?? '');
@@ -630,14 +621,10 @@ function WorkspacePane({ project, ws, visible }: { project: Project; ws?: Worksp
         onOpenChange={(o) => !o && !closePending && setClosing(null)}
         busy={closePending}
         onCloseAutoFocus={restoreCloseFocus}
-        destructive={running}
-        title={lastTab ? 'Close the last session?' : running ? 'Close a session that is still running?' : 'Close session?'}
-        description={running
-          ? `Closing the tab stops the agent. You can resume it later from history.${lastTab ? ' The workspace view will also close.' : ''}`
-          : lastTab
-            ? 'The workspace view will also close. You can reopen it from the project.'
-            : 'The session will remain available in history.'}
-        confirmLabel={running ? 'Stop and close' : 'Close session'}
+        destructive
+        title="Close a session that is still running?"
+        description="Closing the tab stops the agent. You can resume it later from history."
+        confirmLabel="Stop and close"
         onConfirm={() => { if (closing) void closeTab(closing); }}
       />
       <header className="flex h-11 shrink-0 items-center gap-1 border-b border-border bg-surface px-4">

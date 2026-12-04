@@ -68,26 +68,26 @@ describe('closing the last workspace session', () => {
     expect(useUiStore.getState().workspaceId).toBe('w1');
   });
 
-  it('returns to the project after one confirmation and clears the closed tab', async () => {
+  it('closes the final idle session immediately and keeps the workspace open', async () => {
     renderWorkspace();
     expect(screen.queryByRole('button', { name: 'Create new workspace' })).toBeNull();
     requestClose();
-    fireEvent.click(screen.getByRole('button', { name: 'Close session' }));
     await waitFor(() => expect(screen.queryByRole('tab')).toBeNull());
     expect(api.sessionClose).toHaveBeenCalledWith('s1');
-    expect(useUiStore.getState().workspaceId).toBeNull();
+    expect(useUiStore.getState().workspaceId).toBe('w1');
     expect(useUiStore.getState().projectId).toBe('p1');
     expect(useUiStore.getState().sessionByWorkspace.w1).toBeUndefined();
-    fireEvent.click(screen.getByRole('button', { name: 'Create new workspace' }));
-    expect(useUiStore.getState().newWorkspaceFor).toBe('p1');
+    expect(screen.queryByRole('alertdialog')).toBeNull();
+    expect(screen.getByRole('button', { name: 'Create new session' })).toBeTruthy();
   });
 
-  it('warns about stopping a running agent and closes the workspace from the keyboard shortcut', async () => {
+  it('warns about stopping a running agent when closing via the keyboard shortcut', async () => {
     renderWorkspace('working');
     act(() => runTabShortcut('close-tab'));
     expect(screen.getByText(/stops the agent/)).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: 'Stop and close' }));
-    await waitFor(() => expect(useUiStore.getState().workspaceId).toBeNull());
+    await waitFor(() => expect(screen.queryByRole('tab')).toBeNull());
+    expect(useUiStore.getState().workspaceId).toBe('w1');
     expect(api.sessionClose).toHaveBeenCalledWith('s1');
     expect(useUiStore.getState().sessionByWorkspace.w1).toBeUndefined();
   });
@@ -105,7 +105,6 @@ describe('closing the last workspace session', () => {
     vi.mocked(api.sessionClose).mockReturnValueOnce(new Promise<void>((resolve) => { finishClose = resolve; }));
     renderWorkspace();
     requestClose();
-    fireEvent.click(screen.getByRole('button', { name: 'Close session' }));
     await waitFor(() => expect(api.sessionClose).toHaveBeenCalledWith('s1'));
     act(() => useFileStore.setState({ tabs: [{ id: 'file', projectId: 'p1', path: 'README.md', name: 'README.md' }] }));
     finishClose();
@@ -119,7 +118,6 @@ describe('closing the last workspace session', () => {
     vi.mocked(api.sessionClose).mockReturnValueOnce(new Promise<void>((resolve) => { finishClose = resolve; }));
     renderWorkspace();
     requestClose();
-    fireEvent.click(screen.getByRole('button', { name: 'Close session' }));
     await waitFor(() => expect(api.sessionClose).toHaveBeenCalledWith('s1'));
     act(() => useUiStore.getState().selectWorkspace('p1', 'w2'));
     await act(async () => finishClose());
@@ -131,11 +129,8 @@ describe('closing the last workspace session', () => {
     const { sessions } = renderWorkspace();
     vi.mocked(api.sessionHistory).mockResolvedValue(sessions);
     requestClose();
-    fireEvent.click(screen.getByRole('button', { name: 'Close session' }));
     await waitFor(() => expect(toast).toHaveBeenCalledWith('Error: Close failed', 'error'));
     expect(useUiStore.getState().workspaceId).toBe('w1');
-    expect(screen.getByRole('button', { name: 'Close session' })).toBeTruthy();
-    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
     expect(screen.getByRole('tab', { name: /Final task/ })).toBeTruthy();
   });
 });
@@ -259,7 +254,6 @@ describe('session tab indicators', () => {
     vi.mocked(api.sessionClose).mockReturnValueOnce(new Promise<void>((resolve) => { finishClose = resolve; }));
     renderWorkspace('done');
     requestClose();
-    fireEvent.click(screen.getByRole('button', { name: 'Close session' }));
     await waitFor(() => expect(api.sessionClose).toHaveBeenCalledWith('s1'));
     expect(within(screen.getByText('Final task').closest('button')!).getByLabelText('Done')).toBeTruthy();
     finishClose();
