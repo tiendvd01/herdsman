@@ -208,11 +208,15 @@ fn prompt_for_full_disk_access(app: &tauri::App) {
     let Ok(home) = app.path().home_dir() else {
         return;
     };
-    // macOS exposes no public authorization query. Probe protected directories without reading files.
-    let access_denied = ["Library/Safari", "Library/Mail"].iter().any(|path| {
-        std::fs::read_dir(home.join(path))
-            .is_err_and(|error| error.kind() == std::io::ErrorKind::PermissionDenied)
-    });
+    // One readable protected directory is enough. Another may have its own
+    // filesystem restrictions even with Full Disk Access enabled.
+    let mut access_denied = false;
+    for path in ["Library/Safari", "Library/Mail"] {
+        match std::fs::read_dir(home.join(path)).and_then(|mut entries| entries.next().transpose()) {
+            Ok(_) => return,
+            Err(error) => access_denied |= error.kind() == std::io::ErrorKind::PermissionDenied,
+        }
+    }
     if !access_denied {
         return;
     }
