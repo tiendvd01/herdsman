@@ -84,6 +84,7 @@ it('offers Claude effort for the default model before the first message', async 
   openMenu('Default');
   fireEvent.click(await screen.findByRole('menuitemradio', { name: /High/ }));
   await waitFor(() => expect(api.sessionSetReasoningEffort).toHaveBeenCalledWith(session.id, 'high', null, null));
+  await waitFor(() => expect(api.sessionListModels).toHaveBeenCalledTimes(2));
 });
 
 it('preserves an effort during a catalog failure and clears it after confirmed incompatibility', async () => {

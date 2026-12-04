@@ -185,6 +185,31 @@ test('Claude falls back to the last main-loop response when context usage is una
   assert.deepEqual(s.events.find((event) => event.type === 'usage_snapshot')?.context_tokens, { used: 375, max: 1000 });
 });
 
+test('Claude reads the context window after applying the selected model and effort', { timeout: 3000 }, async (t) => {
+  let effort;
+  const s = fixture(t, undefined, () => [result()], {
+    async supportedModels() { return []; },
+    async applyFlagSettings({ effortLevel }) { effort = effortLevel; },
+    async getContextUsage() {
+      const rawMaxTokens = s.changes.at(-1) === 'sonnet' ? 200_000 : effort === 'low' ? 400_000 : 1_000_000;
+      return { totalTokens: 100_000, rawMaxTokens };
+    },
+  });
+  await s.engine.listModels();
+  await s.engine.setModel('opus');
+  assert.equal(await s.engine.getContextWindow('low'), 400_000);
+  assert.equal(s.events.some((event) => event.type === 'usage_snapshot'), false);
+
+  s.engine.prompt('measure usage');
+  await s.waitForTurns(1);
+  await Promise.resolve();
+  assert.equal(await s.engine.getContextWindow(null), 1_000_000);
+  assert.deepEqual(s.events.filter((event) => event.type === 'usage_snapshot').at(-1)?.context_tokens,
+    { used: 100_000, max: 1_000_000 });
+  await s.engine.setModel('sonnet');
+  assert.equal(await s.engine.getContextWindow(null), 200_000);
+});
+
 test('Claude probes account limits without submitting or persisting a conversation', async () => {
   let closedPrompt;
   const snapshot = await probeClaudeUsage('/tmp', ({ prompt, options }) => {

@@ -757,9 +757,22 @@ async function onCommand(cmd) {
       }
       const def = all.find((m) => m.value === 'default');
       const models = all.filter((m) => m.value !== 'default');
-      const contextWindow = await engine.getContextWindow?.();
+      const model = currentModel;
+      let contextWindow;
+      if (engine.getContextWindow && cmd.reasoning_effort !== undefined && !shouldQueuePrompt() && !dispatchingPrompt) {
+        // Keep prompt dispatch from racing the effort override used for this context reading.
+        preparingClaude = true;
+        try {
+          contextWindow = await engine.getContextWindow(cmd.reasoning_effort);
+        } finally {
+          preparingClaude = false;
+          queueMicrotask(drainQueue);
+        }
+      } else {
+        contextWindow = await engine.getContextWindow?.();
+      }
       return {
-        type: 'models', models, current: currentModel, default_model: def?.resolved_model ?? null,
+        type: 'models', models, current: model, default_model: def?.resolved_model ?? null,
         ...(contextWindow > 0 ? { context_window: contextWindow } : {}),
       };
     }

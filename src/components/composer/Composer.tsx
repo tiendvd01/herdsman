@@ -571,7 +571,7 @@ export function Composer({
             onReset={() => setComposerHeight(COMPOSER.def)}
           />
         ) : null}
-        <UsageIndicators sessionId={session.id} contextWindow={contextWindow}
+        <UsageIndicators sessionId={session.id} contextWindow={contextWindow} estimateBeforeUsage={session.engine === 'claude'}
           onCompact={session.engine === 'claude' || session.engine === 'codex' ? () => void send(true) : undefined}
           compactDisabled={disabled || working || sending} />
         {images.length ? (

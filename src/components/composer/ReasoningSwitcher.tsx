@@ -9,7 +9,7 @@ import { useSessionStore } from '@/stores/useSessionStore';
 import { Button } from '@/components/ui/button';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuGroup, DropdownMenuItem, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
 import { toast } from '@/components/ui/toast';
-import { useModelList } from './ModelSwitcher';
+import { modelsKey, useModelList } from './ModelSwitcher';
 
 const effortLabel = (value: string | null) => value ? value[0].toUpperCase() + value.slice(1) : 'Default';
 
@@ -31,6 +31,7 @@ export function ReasoningSwitcher({ session, disabled }: { session: Session; dis
       qc.setQueryData<Session[]>(qk.sessions(session.workspace_id), (sessions) =>
         sessions?.map((entry) => entry.id === session.id ? { ...entry, reasoning_effort: effort } : entry));
       void qc.invalidateQueries({ queryKey: qk.sessions(session.workspace_id) });
+      if (session.engine === 'claude') void qc.invalidateQueries({ queryKey: modelsKey(session.id) });
       if (automatic) toast('Reasoning level reset to Default because the current model does not support the previous level.');
     },
     onError: (error) => toast(errMsg(error), 'error'),

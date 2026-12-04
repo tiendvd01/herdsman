@@ -358,7 +358,12 @@ pub async fn session_set_permission_mode(st: St<'_>, id: String, mode: String, c
 /// danh sách model engine hỗ trợ. Agent chạy từ bản app cũ không biết `list_models`.
 #[tauri::command]
 pub async fn session_list_models(st: St<'_>, id: String) -> AppResult<Value> {
-    match agent::command(&st, &id, json!({"cmd": "list_models"})).await {
+    let session = store::session_get(&st.db.lock(), &id)?;
+    let mut command = json!({"cmd": "list_models"});
+    if session.engine == "claude" {
+        command["reasoning_effort"] = json!(session.reasoning_effort);
+    }
+    match agent::command(&st, &id, command).await {
         Ok(v) => Ok(json!({
             "models": v.get("models").cloned().unwrap_or_else(|| json!([])),
             "current": v.get("current").cloned().unwrap_or(Value::Null),

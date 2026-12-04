@@ -104,6 +104,7 @@ export function createClaudeEngine(ctx, runQuery = query) {
   let q = null;
   let running = false;
   let appliedEffort = null;
+  let hasContext = !!ctx.resumeId;
   let resumeId = ctx.resumeId;
   let mode = ctx.mode;
   let model = ctx.model;
@@ -212,8 +213,9 @@ export function createClaudeEngine(ctx, runQuery = query) {
     });
   }
 
-  async function emitContextUsage(stream, usage, max) {
+  async function readContextUsage(stream, { usage, max, publish }) {
     const usageModel = model;
+    const effort = appliedEffort;
     let used;
     let percentage;
     try {
@@ -222,19 +224,21 @@ export function createClaudeEngine(ctx, runQuery = query) {
       max = c?.rawMaxTokens ?? c?.maxTokens ?? max;
       percentage = c?.percentage;
     } catch {}
-    if (stream !== q || model !== usageModel) return;
+    if (stream !== q || model !== usageModel || effort !== appliedEffort) return;
     if (!Number.isFinite(used) && Number.isFinite(usage?.input_tokens)) {
       used = usage.input_tokens + (usage.cache_read_input_tokens ?? 0) +
         (usage.cache_creation_input_tokens ?? 0) + (usage.output_tokens ?? 0);
       percentage = undefined;
     }
-    if (Number.isFinite(used)) {
+    if (publish && Number.isFinite(used)) {
+      hasContext = true;
       ctx.emit('usage_snapshot', {
         context_pct: percentage ?? (max > 0 ? used / max * 100 : null),
         context_tokens: { used, max: max > 0 ? max : null },
         limits: null,
       });
     }
+    if (max > 0) return max;
   }
 
   async function pump(stream, shells, tasks) {
@@ -409,7 +413,7 @@ export function createClaudeEngine(ctx, runQuery = query) {
           const completed = !interrupted && !isError;
           interrupted = false;
           const window = msg.modelUsage?.[lastTurnModel ?? model]?.contextWindow;
-          void emitContextUsage(stream, contextUsage, window);
+          void readContextUsage(stream, { usage: contextUsage, max: window, publish: true });
           ctx.onTurnState(isError && msg.subtype !== 'success' ? 'error' : 'idle', completed ? 'turn_complete' : undefined);
           break;
         }
@@ -486,12 +490,14 @@ export function createClaudeEngine(ctx, runQuery = query) {
         throw Object.assign(new Error('Choose a reasoning level supported by the current model.'), { code: 'invalid_reasoning_effort' });
       }
     },
-    async getContextWindow() {
+    async getContextWindow(effort) {
+      const previousEffort = appliedEffort;
       try {
-        const context = await q?.getContextUsage({ detail: 'summary' });
-        const max = context?.rawMaxTokens ?? context?.maxTokens;
-        if (max > 0) return max;
-      } catch {}
+        if (effort !== undefined) await this.setReasoningEffort(effort);
+      } catch {
+        return undefined;
+      }
+      return readContextUsage(q, { publish: hasContext && previousEffort !== appliedEffort });
     },
     /** Danh sách model của Claude Code. Chưa có query thì khởi động query rỗng (chưa gửi tin nào, không tốn token). */
     async listModels() {

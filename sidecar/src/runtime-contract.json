@@ -38,7 +38,7 @@
     "permission_response": { "id": "string", "decision": ["allow", "deny"], "updated_input?": "object" },
     "set_permission_mode": { "mode": "string" },
     "set_model": { "model": "string" },
-    "list_models": {},
+    "list_models": { "reasoning_effort?": "string|null" },
     "list_commands": {},
     "check_reasoning": { "model": "string|null", "effort": "string|null" },
     "side_question": { "question": "string" },

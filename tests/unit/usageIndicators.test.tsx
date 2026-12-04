@@ -27,6 +27,15 @@ const showAccount = (children?: ReactNode) => {
 beforeEach(() => useSessionStore.setState({ sessions: {}, limits: {} }));
 
 describe('UsageIndicators', () => {
+  it('marks the pre-turn Claude window as estimated until usage arrives', () => {
+    show({ contextWindow: 1_000_000, estimateBeforeUsage: true });
+    expect(screen.getByText('0 / ~1M')).toBeTruthy();
+    act(() => useSessionStore.getState().applyEvents('s1', [{
+      ...snap(1, 25, null), context_tokens: { used: 100_000, max: 400_000 },
+    }]));
+    expect(screen.getByText('100K / 400K')).toBeTruthy();
+  });
+
   it('shows 0% context usage for a new session', async () => {
     show({ contextWindow: 200_000 });
     expect(screen.getByRole('status', { name: /^Context used 0%/ })).toBeTruthy();
