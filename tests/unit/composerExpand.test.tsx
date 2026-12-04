@@ -18,13 +18,14 @@ vi.mock('@/lib/api', () => ({
 }));
 vi.mock('@/components/conversation/MessageList', () => ({ COLUMN: '' }));
 vi.mock('@/components/composer/ModeSwitcher', () => ({ ModeSwitcher: () => null }));
-vi.mock('@/components/composer/ModelSwitcher', () => ({ ModelSwitcher: () => null, useModelList: () => ({}) }));
+vi.mock('@/components/composer/ModelSwitcher', () => ({ ModelSwitcher: () => null, useModelList: vi.fn(() => ({})) }));
 vi.mock('@/components/composer/ReasoningSwitcher', () => ({ ReasoningSwitcher: () => null }));
 
 import { api } from '@/lib/api';
 import { useSessionStore } from '@/stores/useSessionStore';
 import { useUiStore } from '@/stores/useUiStore';
 import { Composer } from '@/components/composer/Composer';
+import { useModelList } from '@/components/composer/ModelSwitcher';
 
 beforeAll(() => {
   globalThis.ResizeObserver ??= class {
@@ -342,6 +343,29 @@ describe('/clear', () => {
     expect(api.sessionPrompt).not.toHaveBeenCalled();
     expect(api.sessionInterrupt).not.toHaveBeenCalled();
     expect(resume).not.toHaveBeenCalled();
+  });
+
+  it('shows the new session context window before its first message', async () => {
+    const next = { ...session, id: 'cleared' };
+    vi.mocked(api.sessionCreate).mockResolvedValue(next);
+    const modelList = vi.mocked(useModelList);
+    modelList.mockImplementation((id) => ({
+      data: id === next.id ? { models: [], current: null, default_model: null, context_window: 400_000 } : undefined,
+    }) as ReturnType<typeof useModelList>);
+    try {
+      const client = new QueryClient();
+      const panel = (current: Session) => <QueryClientProvider client={client}>
+        <TooltipProvider><Composer session={current} status="idle" mode="ask" /></TooltipProvider>
+      </QueryClientProvider>;
+      const { rerender } = render(panel(session));
+      fireEvent.change(box(), { target: { value: '/clear' } });
+      fireEvent.keyDown(box(), { key: 'Enter' });
+      await waitFor(() => expect(useUiStore.getState().sessionByWorkspace.w1).toBe(next.id));
+      rerender(panel(next));
+      expect(screen.getByRole('status', { name: 'Context used 0%, 0 of approximately 400K tokens' })).toBeTruthy();
+    } finally {
+      modelList.mockImplementation(() => ({}) as ReturnType<typeof useModelList>);
+    }
   });
 
   it.each(['/clear', '/clear   '])('uses default naming for %j', async (command) => {

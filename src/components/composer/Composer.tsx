@@ -190,8 +190,11 @@ export function Composer({
   const modelList = useModelList(session.id).data;
   const reportedModel = useSessionStore((s) => s.sessions[session.id]?.model);
   const model = (reportedModel === undefined ? session.model : reportedModel) ?? modelList?.current ?? modelList?.default_model;
-  const contextWindow = findModel(model, modelList?.models)?.context_window ??
-    (modelList && model === (modelList.current ?? modelList.default_model) ? modelList.context_window ?? undefined : undefined);
+  const modelOption = findModel(model, modelList?.models);
+  const listedModel = modelList?.current ?? modelList?.default_model ?? null;
+  const currentWindow = model === listedModel || (modelOption && modelOption === findModel(listedModel, modelList?.models))
+    ? modelList?.context_window : undefined;
+  const contextWindow = currentWindow ?? modelOption?.context_window;
   const qc = useQueryClient();
   const [text, setText] = useState(() => drafts.get(session.id)?.text ?? '');
   const [images, setImages] = useState<DraftAttachment[]>(() => drafts.get(session.id)?.images ?? []);

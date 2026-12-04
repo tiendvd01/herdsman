@@ -1,6 +1,6 @@
 // Questionnaire composition adapted from shadcn/ui (MIT) for React 18.
 import { useId, useLayoutEffect, useRef, useState } from 'react';
-import { MessageCircleQuestion } from 'lucide-react';
+import { ChevronDown, MessageCircleQuestion } from 'lucide-react';
 import { COLUMN } from '@/components/conversation/MessageList';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -25,6 +25,7 @@ export function QuestionCard({ sessionId, requestId, questions, agentName }: {
 }) {
   const formId = useId();
   const [drafts, setDrafts] = useState<Map<string, Draft>>(() => new Map());
+  const [collapsed, setCollapsed] = useState(false);
   const [busy, setBusy] = useState(false);
   const submitting = useRef(false);
   const [step, setStep] = useState(0);
@@ -79,64 +80,73 @@ export function QuestionCard({ sessionId, requestId, questions, agentName }: {
         className="flex flex-col gap-4 rounded-xl border border-border bg-surface p-4"
         onSubmit={(event) => {
           event.preventDefault();
-          if (!current || busy) return;
+          if (collapsed || !current || busy) return;
           if (last) void respond('allow');
           else if (answers[current.id]?.length) goTo(index + 1);
         }}
       >
-        <h2 id={formId} className="flex items-center gap-2 text-sm font-medium">
-          <MessageCircleQuestion aria-hidden="true" className="size-4 shrink-0 text-primary" />
-          {agentName} is asking for your input
-        </h2>
-        {current && (
-          <p data-slot="questionnaire-progress" className="text-xs text-muted-foreground">
-            Question {index + 1} of {questions.length}
-          </p>
-        )}
-        {current && (
-          <fieldset key={id} data-slot="questionnaire-item" disabled={busy} className="flex min-w-0 flex-col gap-2">
-            <legend ref={legendRef} tabIndex={-1} className="mb-2 break-words text-sm font-medium">{question}</legend>
-            {options.map(({ label, description }, optionIndex) => (
-              <label key={optionIndex} className="flex cursor-pointer items-start gap-2 rounded-md border border-border px-3 py-2 has-[:checked]:bg-accent">
-                <input
-                  type={multiSelect ? 'checkbox' : 'radio'}
-                  name={`${formId}-${index}`}
-                  checked={selected.includes(label)}
-                  className="mt-1 shrink-0 accent-primary focus-visible:ring-2 focus-visible:ring-ring"
-                  onChange={(event) => {
-                    const next = multiSelect
-                      ? event.target.checked ? [...selected, label] : selected.filter((value) => value !== label)
-                      : [label];
-                    setDraft(id, { selected: next, text: '' });
-                  }}
-                />
-                <span className="min-w-0 break-words text-sm">
-                  {label}{' '}
-                  {description && <span className="block text-xs text-muted-foreground">{description}</span>}
-                </span>
-              </label>
-            ))}
-            <label className="flex flex-col gap-1 text-sm">
-              {options.length ? 'Custom answer' : 'Your answer'}
-              <Input
-                type={isSecret ? 'password' : 'text'}
-                autoComplete="off"
-                value={text}
-                onChange={(event) => setDraft(id, { selected: [], text: event.target.value })}
-              />
-            </label>
-          </fieldset>
-        )}
-        <div data-slot="questionnaire-actions" className="flex flex-wrap gap-2">
-          {index > 0 && (
-            <Button type="button" variant="outline" disabled={busy} onClick={() => goTo(index - 1)}>Back</Button>
+        <div className="flex items-center justify-between gap-2">
+          <h2 id={formId} className="flex items-center gap-2 text-sm font-medium">
+            <MessageCircleQuestion aria-hidden="true" className="size-4 shrink-0 text-primary" />
+            {agentName} is asking for your input
+          </h2>
+          <Button type="button" variant="ghost" size="icon-sm" aria-expanded={!collapsed}
+            aria-controls={`${formId}-body`} aria-label={collapsed ? 'Expand questions' : 'Collapse questions'}
+            onClick={() => setCollapsed(!collapsed)}>
+            <ChevronDown className={collapsed ? '-rotate-90' : undefined} />
+          </Button>
+        </div>
+        <div id={`${formId}-body`} hidden={collapsed} className={collapsed ? undefined : 'flex flex-col gap-4'}>
+          {current && (
+            <p data-slot="questionnaire-progress" className="text-xs text-muted-foreground">
+              Question {index + 1} of {questions.length}
+            </p>
           )}
-          {last ? (
-            <Button type="submit" disabled={!complete || busy}>Send answers</Button>
-          ) : current ? (
-            <Button type="submit" disabled={!answers[current.id]?.length || busy}>Next</Button>
-          ) : null}
-          <Button type="button" variant="ghost" disabled={busy} onClick={() => respond('deny')}>Skip</Button>
+          {current && (
+            <fieldset key={id} data-slot="questionnaire-item" disabled={busy} className="flex min-w-0 flex-col gap-2">
+              <legend ref={legendRef} tabIndex={-1} className="mb-2 break-words text-sm font-medium">{question}</legend>
+              {options.map(({ label, description }, optionIndex) => (
+                <label key={optionIndex} className="flex cursor-pointer items-start gap-2 rounded-md border border-border px-3 py-2 has-[:checked]:bg-accent">
+                  <input
+                    type={multiSelect ? 'checkbox' : 'radio'}
+                    name={`${formId}-${index}`}
+                    checked={selected.includes(label)}
+                    className="mt-1 shrink-0 accent-primary focus-visible:ring-2 focus-visible:ring-ring"
+                    onChange={(event) => {
+                      const next = multiSelect
+                        ? event.target.checked ? [...selected, label] : selected.filter((value) => value !== label)
+                        : [label];
+                      setDraft(id, { selected: next, text: '' });
+                    }}
+                  />
+                  <span className="min-w-0 break-words text-sm">
+                    {label}{' '}
+                    {description && <span className="block text-xs text-muted-foreground">{description}</span>}
+                  </span>
+                </label>
+              ))}
+              <label className="flex flex-col gap-1 text-sm">
+                {options.length ? 'Custom answer' : 'Your answer'}
+                <Input
+                  type={isSecret ? 'password' : 'text'}
+                  autoComplete="off"
+                  value={text}
+                  onChange={(event) => setDraft(id, { selected: [], text: event.target.value })}
+                />
+              </label>
+            </fieldset>
+          )}
+          <div data-slot="questionnaire-actions" className="flex flex-wrap gap-2">
+            {index > 0 && (
+              <Button type="button" variant="outline" disabled={busy} onClick={() => goTo(index - 1)}>Back</Button>
+            )}
+            {last ? (
+              <Button type="submit" disabled={!complete || busy}>Send answers</Button>
+            ) : current ? (
+              <Button type="submit" disabled={!answers[current.id]?.length || busy}>Next</Button>
+            ) : null}
+            <Button type="button" variant="ghost" disabled={busy} onClick={() => respond('deny')}>Skip</Button>
+          </div>
         </div>
       </form>
     </div>

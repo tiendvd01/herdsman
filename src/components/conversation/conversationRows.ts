@@ -6,6 +6,7 @@ export type ActivityRow = {
   kind: 'activity';
   key: string;
   steps: (ItemPosition & { key: string })[];
+  firstInTurn: boolean;
   answered: boolean;
   closed: boolean;
   end?: Extract<Item, { kind: 'turn_end' }>;
@@ -21,7 +22,7 @@ export function conversationRows(items: readonly Item[] = []) {
 
   function step(key: string, position: ItemPosition) {
     if (!group) {
-      group = { kind: 'activity', key, steps: [], answered: false, closed: false };
+      group = { kind: 'activity', key, steps: [], firstInTurn: turnGroups.length === 0, answered: false, closed: false };
       rows.push(group);
       turnGroups.push(group);
       unanswered.push(group);

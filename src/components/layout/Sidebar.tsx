@@ -190,6 +190,13 @@ function ProjectNode({ project, reorder, switcher, pulls }: {
     <div className="flex flex-col">
       <div {...(switcher ? {} : reorder.row(project.id))} className={cn('group flex items-center rounded-lg hover:bg-sidebar-accent hover:text-sidebar-accent-foreground',
         selectedProject && (selectedWs ? 'bg-muted' : 'bg-sidebar-accent font-medium text-sidebar-accent-foreground ring-1 ring-inset ring-sidebar-primary/25'), reorder.indicator)}>
+        {!switcher && (
+          <Button type="button" variant="ghost" size="icon-sm" className="shrink-0"
+            aria-label={`${collapsed ? 'Expand' : 'Collapse'} ${project.name}`} aria-expanded={!collapsed}
+            onClick={() => toggle(project.id)}>
+            <ChevronRight className={cn('text-muted-foreground transition-transform duration-150 motion-reduce:transition-none', !collapsed && 'rotate-90')} />
+          </Button>
+        )}
         {switcher ?? <button
           {...reorder.item(project.id)}
           type="button"
@@ -199,13 +206,9 @@ function ProjectNode({ project, reorder, switcher, pulls }: {
             if (!selectedProject) {
               useUiStore.getState().selectWorkspace(project.id, null);
               if (collapsed) toggle(project.id);
-            } else {
-              toggle(project.id);
             }
           }}
-          aria-expanded={!collapsed}
         >
-          <ChevronRight className={cn('size-3.5 shrink-0 text-muted-foreground transition-transform duration-150 motion-reduce:transition-none', !collapsed && 'rotate-90')} />
           <TruncatedText className={cn('min-w-0 flex-1 truncate text-sm font-medium', selectedProject && 'font-semibold')}>{project.name}</TruncatedText>
           {project.missing ? (
             <Tooltip content="The project folder no longer exists">

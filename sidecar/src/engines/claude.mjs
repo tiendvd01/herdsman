@@ -105,6 +105,8 @@ export function createClaudeEngine(ctx, runQuery = query) {
   let running = false;
   let appliedEffort = null;
   let hasContext = !!ctx.resumeId;
+  let contextWindow;
+  let contextRevision = 0;
   let resumeId = ctx.resumeId;
   let mode = ctx.mode;
   let model = ctx.model;
@@ -140,6 +142,7 @@ export function createClaudeEngine(ctx, runQuery = query) {
       fallbackChange = undefined;
     }
     model = undefined;
+    contextWindow = undefined;
     lastTurnModel = null;
     ctx.onModelFallback(first.requested);
     if (interrupted) return false;
@@ -151,6 +154,7 @@ export function createClaudeEngine(ctx, runQuery = query) {
   function start() {
     input = new InputQueue();
     appliedEffort = null;
+    contextWindow = undefined;
     const options = {
       cwd: ctx.cwd,
       pathToClaudeCodeExecutable: resolveClaudeCodeExecutable(),
@@ -213,32 +217,38 @@ export function createClaudeEngine(ctx, runQuery = query) {
     });
   }
 
+  function usedTokens(usage) {
+    if (!Number.isFinite(usage?.input_tokens)) return;
+    return usage.input_tokens + (usage.cache_read_input_tokens ?? 0) +
+      (usage.cache_creation_input_tokens ?? 0) + (usage.output_tokens ?? 0);
+  }
+
+  function publishContext(used, max) {
+    hasContext = true;
+    ctx.emit('usage_snapshot', {
+      context_pct: max > 0 ? used / max * 100 : null,
+      context_tokens: { used, max: max > 0 ? max : null },
+      limits: null,
+    });
+  }
+
   async function readContextUsage(stream, { usage, max, publish }) {
     const usageModel = model;
     const effort = appliedEffort;
-    let used;
-    let percentage;
+    const revision = contextRevision;
+    let estimated;
     try {
       const c = await stream.getContextUsage({ detail: 'summary' });
-      used = c?.totalTokens;
+      estimated = c?.totalTokens;
       max = c?.rawMaxTokens ?? c?.maxTokens ?? max;
-      percentage = c?.percentage;
     } catch {}
-    if (stream !== q || model !== usageModel || effort !== appliedEffort) return;
-    if (!Number.isFinite(used) && Number.isFinite(usage?.input_tokens)) {
-      used = usage.input_tokens + (usage.cache_read_input_tokens ?? 0) +
-        (usage.cache_creation_input_tokens ?? 0) + (usage.output_tokens ?? 0);
-      percentage = undefined;
-    }
+    if (stream !== q || model !== usageModel || effort !== appliedEffort || (publish && revision !== contextRevision)) return;
+    contextWindow = max > 0 ? max : contextWindow;
+    const used = usedTokens(usage) ?? estimated;
     if (publish && Number.isFinite(used)) {
-      hasContext = true;
-      ctx.emit('usage_snapshot', {
-        context_pct: percentage ?? (max > 0 ? used / max * 100 : null),
-        context_tokens: { used, max: max > 0 ? max : null },
-        limits: null,
-      });
+      publishContext(used, contextWindow);
     }
-    if (max > 0) return max;
+    return contextWindow;
   }
 
   async function pump(stream, shells, tasks) {
@@ -246,8 +256,16 @@ export function createClaudeEngine(ctx, runQuery = query) {
     let mainMessageId = null;
     let assistantError;
     let lastAssistantUsage;
+    let lastContextUsed;
     let outputTokens = 0;
     const messageOutputTokens = new Map();
+    function updateContext(usage) {
+      const used = usedTokens(usage);
+      if (used == null || used === lastContextUsed) return;
+      contextRevision++;
+      lastContextUsed = used;
+      publishContext(used, contextWindow);
+    }
     function updateOutputTokens(id, tokens) {
       if (!id || !Number.isFinite(tokens) || tokens < 0) return;
       const previous = messageOutputTokens.get(id);
@@ -290,6 +308,11 @@ export function createClaudeEngine(ctx, runQuery = query) {
             await shells.finish(msg);
             tasks.update(msg);
           } else {
+            if (msg.subtype === 'compact_boundary') {
+              contextRevision++;
+              lastAssistantUsage = undefined;
+              lastContextUsed = undefined;
+            }
             activity.system(msg);
           }
           break;
@@ -302,6 +325,7 @@ export function createClaudeEngine(ctx, runQuery = query) {
           if (!parent) {
             if (ev?.type === 'message_start') {
               mainMessageId = ev.message?.id ?? null;
+              updateContext(ev.message?.usage);
               updateOutputTokens(mainMessageId, ev.message?.usage?.output_tokens);
             }
             if (ev?.type === 'message_delta') updateOutputTokens(mainMessageId, ev.usage?.output_tokens);
@@ -331,6 +355,7 @@ export function createClaudeEngine(ctx, runQuery = query) {
             if (msg.error) assistantError = msg.error;
             else {
               lastAssistantUsage = msg.message?.usage ?? lastAssistantUsage;
+              updateContext(msg.message?.usage);
               updateOutputTokens(msg.message?.id, msg.message?.usage?.output_tokens);
             }
           }
@@ -381,8 +406,9 @@ export function createClaudeEngine(ctx, runQuery = query) {
           if (queuedPromptId && msg.user_message_uuids?.length && !msg.user_message_uuids.includes(queuedPromptId)) break;
           lastResultId = msg.uuid;
           activity.endTurn();
-          const contextUsage = lastAssistantUsage ?? msg.usage;
+          const contextUsage = lastAssistantUsage;
           lastAssistantUsage = undefined;
+          lastContextUsed = undefined;
           outputTokens = 0;
           messageOutputTokens.clear();
           mainMessageId = null;
@@ -411,6 +437,7 @@ export function createClaudeEngine(ctx, runQuery = query) {
             model: lastTurnModel ?? model ?? undefined,
           });
           const completed = !interrupted && !isError;
+          contextRevision++;
           interrupted = false;
           const window = msg.modelUsage?.[lastTurnModel ?? model]?.contextWindow;
           void readContextUsage(stream, { usage: contextUsage, max: window, publish: true });
@@ -474,6 +501,7 @@ export function createClaudeEngine(ctx, runQuery = query) {
         throw err;
       }
       model = m;
+      contextWindow = undefined;
       if (initial && !initial.prompt) finishInitialTurn();
     },
     async setReasoningEffort(effort) {
@@ -481,6 +509,7 @@ export function createClaudeEngine(ctx, runQuery = query) {
       if (!running) start();
       await q.applyFlagSettings({ effortLevel: effort });
       appliedEffort = effort;
+      contextWindow = undefined;
     },
     async checkReasoning(effort, selectedModel) {
       const list = await this.listModels();

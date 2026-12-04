@@ -51,7 +51,7 @@ describe('UsageIndicators', () => {
     expect(indicator.getAttribute('data-level')).toBe('normal');
     expect(screen.getByText('42%')).toBeTruthy();
     act(() => useSessionStore.getState().applyEvents('s1', [{
-      ...snap(2, 80, null), context_tokens: { used: 800_000, max: 1_000_000 },
+      ...snap(2, 89, null), context_tokens: { used: 800_000, max: 1_000_000 },
     }]));
     expect(screen.getByText('800K / 1M')).toBeTruthy();
     expect(indicator.querySelector<HTMLElement>('[style]')?.style.width).toBe('80%');

@@ -324,7 +324,11 @@ export function applyEvent(v: SessionView, ev: AgentEvent) {
       if (v.turnStartedAt != null) v.turnOutputTokens = ev.output_tokens;
       break;
     case 'usage_snapshot':
-      if (ev.context_pct !== undefined) v.ctxPct = ev.context_pct;
+      if (ev.context_tokens?.max && ev.context_tokens.max > 0) {
+        v.ctxPct = ev.context_tokens.used / ev.context_tokens.max * 100;
+      } else if (ev.context_pct !== undefined) {
+        v.ctxPct = ev.context_pct;
+      }
       if (ev.context_tokens !== undefined) v.contextTokens = ev.context_tokens;
       break;
     case 'turn_end': {

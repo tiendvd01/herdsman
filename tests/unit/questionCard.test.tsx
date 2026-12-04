@@ -22,6 +22,10 @@ it('collects one choice, multiple choices and free text before sending, and pres
   fireEvent.click(screen.getByRole('button', { name: 'Next' }));
   fireEvent.click(screen.getByRole('checkbox', { name: 'Docs' }));
   fireEvent.click(screen.getByRole('checkbox', { name: 'Tests' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Collapse questions' }));
+  expect(screen.queryByRole('checkbox', { name: 'Docs' })).toBeNull();
+  fireEvent.click(screen.getByRole('button', { name: 'Expand questions' }));
+  expect(screen.getByRole<HTMLInputElement>('checkbox', { name: 'Docs' }).checked).toBe(true);
   fireEvent.click(screen.getByRole('button', { name: 'Back' }));
   expect(screen.getByRole<HTMLInputElement>('radio', { name: 'Small One file' }).checked).toBe(true);
   fireEvent.click(screen.getByRole('button', { name: 'Next' }));

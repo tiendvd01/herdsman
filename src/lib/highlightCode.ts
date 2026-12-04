@@ -8,6 +8,10 @@ export const codeHighlightStyle = HighlightStyle.define([
   { tag: [tags.string, tags.regexp], class: 'syntax-string' },
   { tag: tags.comment, class: 'syntax-comment' },
   { tag: tags.heading, class: 'syntax-heading' },
+  { tag: tags.emphasis, class: 'italic' },
+  { tag: tags.strong, class: 'font-bold' },
+  { tag: tags.processingInstruction, class: 'text-muted-foreground' },
+  { tag: tags.monospace, class: 'syntax-string' },
   { tag: tags.link, class: 'syntax-link' },
 ]);
 
@@ -23,7 +27,12 @@ export async function languageForFile(path: string) {
     }
     case 'json': return (await import('@codemirror/lang-json')).json();
     case 'md':
-    case 'markdown': return (await import('@codemirror/lang-markdown')).markdown();
+    case 'markdown': {
+      const [{ markdown, markdownLanguage }, { languages }] = await Promise.all([
+        import('@codemirror/lang-markdown'), import('@codemirror/language-data'),
+      ]);
+      return markdown({ base: markdownLanguage, codeLanguages: languages });
+    }
     case 'rs': return (await import('@codemirror/lang-rust')).rust();
     default: {
       const { languages } = await import('@codemirror/language-data');

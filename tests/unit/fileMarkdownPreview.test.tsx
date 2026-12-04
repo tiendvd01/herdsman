@@ -1,6 +1,6 @@
 import { EditorView } from '@codemirror/view';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { FileEditor } from '@/components/files/FileEditor';
 import { TooltipProvider } from '@/components/ui/tooltip';
@@ -24,7 +24,11 @@ function openTab(tab = file) {
   );
 }
 
-afterEach(() => vi.restoreAllMocks());
+afterEach(() => {
+  cleanup();
+  vi.restoreAllMocks();
+  useFileStore.setState({ previews: {} });
+});
 
 describe('Markdown file preview', () => {
   it('renders the draft and keeps the original editor mounted when switching modes', () => {
@@ -39,6 +43,19 @@ describe('Markdown file preview', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Source' }));
     expect(screen.getByLabelText('File contents')).toBe(editor);
     expect(screen.queryByRole('heading', { name: 'Draft heading' })).toBeNull();
+  });
+
+  it('highlights Markdown source and retains preview when the editor remounts', async () => {
+    const { container, unmount } = openTab();
+    await waitFor(() => {
+      const heading = [...container.querySelectorAll('.syntax-heading')].find((token) => token.textContent?.includes('Draft heading'));
+      expect(heading).toBeTruthy();
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Preview' }));
+    unmount();
+
+    openTab();
+    expect(screen.getByRole('heading', { name: 'Draft heading' })).toBeTruthy();
   });
 
   it('keeps controls unavailable for non-Markdown files and failed loads', () => {

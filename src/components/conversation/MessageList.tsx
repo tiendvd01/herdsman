@@ -260,7 +260,7 @@ function ActivityGroup({ row, sessionId, startsReply, working, replying, disclos
   return (
     <Message className={startsReply ? 'pt-2' : undefined}>
       <MessageContent>
-        <ActivityTrace row={row} statuses={statuses} replying={replying} disclosure={disclosure(row.key)}>
+        <ActivityTrace row={row} statuses={statuses} autoOpen={row.firstInTurn && working && !row.closed && !row.answered && !replying} disclosure={disclosure(row.key)}>
           {row.steps.map(({ key, blockStart, blockEnd }, index) => {
             const item = items[index];
             return item && (

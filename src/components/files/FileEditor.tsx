@@ -21,7 +21,7 @@ import { editorHover } from './editorHover';
 
 export function FileEditor({ file, workspaceId }: { file: FileTab; workspaceId?: string }) {
   const pathLabel = usePathLabel();
-  const [preview, setPreview] = useState(false);
+  const preview = useFileStore((state) => state.previews[file.id]);
   const [downloading, setDownloading] = useState(false);
   const [hoverStatus, setHoverStatus] = useState<string | null>(null);
   const host = useRef<HTMLDivElement>(null);
@@ -40,7 +40,7 @@ export function FileEditor({ file, workspaceId }: { file: FileTab; workspaceId?:
   const writable = !!file.document?.writable;
   const hoverWorkspaceId = file.path.startsWith('/') ? workspaceId : file.workspaceId;
   const canPreview = ready && /\.(md|markdown)$/i.test(file.path);
-  const showingPreview = canPreview && preview;
+  const showingPreview = canPreview && !!preview;
   const text = file.draft ?? file.document?.text ?? '';
 
   const diskText = file.document?.text ?? '';
@@ -66,7 +66,7 @@ export function FileEditor({ file, workspaceId }: { file: FileTab; workspaceId?:
 
   useEffect(() => {
     if (!host.current || !ready) return;
-    const initial = useFileStore.getState().tabs.find((item) => item.id === file.id)?.draft ?? '';
+    const initial = useFileStore.getState().tabs.find((item) => item.id === file.id)?.draft ?? text;
     const hover = /\.(?:[cm]?[jt]s|[jt]sx)$/i.test(file.path)
       ? editorHover(file.projectId, hoverWorkspaceId, file.path, initial, setHoverStatus)
       : undefined;
@@ -124,7 +124,6 @@ export function FileEditor({ file, workspaceId }: { file: FileTab; workspaceId?:
   useEffect(() => {
     const view = editor.current;
     if (!view || !file.position) return;
-    setPreview(false);
     const line = view.state.doc.line(Math.min(file.position.line, view.state.doc.lines));
     const anchor = Math.min(line.to, line.from + (file.position.column ?? 1) - 1);
     view.dispatch({ selection: { anchor }, effects: EditorView.scrollIntoView(anchor, { y: 'center' }) });
@@ -140,7 +139,7 @@ export function FileEditor({ file, workspaceId }: { file: FileTab; workspaceId?:
         </Badge>}
         {ready && !writable ? <Badge variant="outline">Read-only</Badge> : null}
         {canPreview ? (
-          <Button size="xs" variant="outline" onClick={() => setPreview(!preview)}>
+          <Button size="xs" variant="outline" onClick={() => useFileStore.getState().setPreview(file.id, !preview)}>
             {showingPreview ? 'Source' : 'Preview'}
           </Button>
         ) : null}

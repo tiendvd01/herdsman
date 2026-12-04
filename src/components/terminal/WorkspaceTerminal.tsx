@@ -53,6 +53,7 @@ export default function WorkspaceTerminal({ workspaceId, address, live }: {
     try {
       terminal.loadAddon(fit);
       terminal.open(element);
+      terminal.textarea?.setAttribute('spellcheck', 'false');
     } catch (error) {
       terminal.dispose();
       throw error;

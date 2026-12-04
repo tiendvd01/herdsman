@@ -119,7 +119,7 @@ readline.createInterface({ input: process.stdin }).on('line', (line) => {
       } else result({ turnId: 'child-turn' });
       break;
     case 'model/list': {
-      const model = (name, efforts) => ({ model: name, displayName: name, contextWindow: name === 'test-model' ? 1000 : undefined, supportedReasoningEfforts: efforts.map((effort) => ({
+      const model = (name, efforts) => ({ model: name, displayName: name, isDefault: name === 'test-model', contextWindow: name === 'test-model' ? 1000 : undefined, supportedReasoningEfforts: efforts.map((effort) => ({
         reasoningEffort: effort, description: effort + ' reasoning',
       })) });
       result(msg.params.cursor ? { data: [model('limited-model', [])] }
@@ -793,6 +793,7 @@ test('Codex applies the selected effort, resets to workspace defaults, and rejec
     return client.waitFor((e) => e.req === id);
   }
   const models = await command('list_models');
+  assert.equal(models.default_model, 'test-model');
   assert.deepEqual(models.models.map((row) => row.context_window), [1000, 2000]);
   assert.deepEqual(models.models.map((row) => row.reasoning_efforts.map((option) => option.value)), [['medium', 'high'], []]);
   assert.equal((await command('check_reasoning', { effort: 'high', model: 'test-model' })).type, 'ack');

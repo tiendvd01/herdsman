@@ -541,6 +541,7 @@ export function createCodexEngine(ctx) {
     if (knownSkillNames.has(name)) throw new Error(`Skill "${name}" is no longer available in this workspace. Its definition may have been moved or become unreadable.`);
   }
 
+  let defaultModel;
   async function listModels(includeHidden = false) {
     let cachedModels = [];
     try {
@@ -555,6 +556,7 @@ export function createCodexEngine(ctx) {
     do {
       const page = await connection.request('model/list', { cursor, ...(includeHidden ? { includeHidden: true } : {}) });
       models.push(...page.data.map((row) => {
+        if (!includeHidden && row.isDefault) defaultModel = row.model;
         const contextWindow = row.contextWindow ?? cachedModels.find((entry) => entry.slug === row.model)?.context_window;
         return {
           value: row.model,
@@ -728,6 +730,7 @@ export function createCodexEngine(ctx) {
     },
     async setModel(next) { model = next; },
     listModels,
+    get defaultModel() { return defaultModel; },
     checkReasoning,
     shutdown() { stopped = true; rpc.close(); },
   };

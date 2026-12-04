@@ -37,7 +37,12 @@ it('opens live activity, closes on a reply, and preserves user choices across up
 
   act(() => store.applyEvents(sessionId, [
     { type: 'tool_result', seq: 3, ts: 3, tool_use_id: '1', content: 'failure detail', is_error: true },
-    { type: 'delta', seq: 4, ts: 4, message_id: 'reply', text: 'Working on it.' },
+    { type: 'tool_result', seq: 4, ts: 4, tool_use_id: '2', content: 'done', is_error: false },
+  ]));
+  expect(summary.getAttribute('aria-expanded')).toBe('true');
+  act(() => store.applyEvents(sessionId, [
+    tool(5, 'echo three'),
+    { type: 'delta', seq: 6, ts: 6, message_id: 'reply', text: 'Working on it.' },
   ]));
   expect(summary.textContent).toContain('Failed');
   expect(summary.getAttribute('aria-expanded')).toBe('false');
@@ -46,8 +51,8 @@ it('opens live activity, closes on a reply, and preserves user choices across up
   expect(screen.getByText('failure detail')).toBeTruthy();
 
   act(() => store.applyEvents(sessionId, [
-    { type: 'assistant_message', seq: 5, ts: 5, message_id: 'reply', blocks: [{ kind: 'text', text: 'Done.' }] },
-    { type: 'turn_end', seq: 6, ts: 6, interrupted: false },
+    { type: 'assistant_message', seq: 7, ts: 7, message_id: 'reply', blocks: [{ kind: 'text', text: 'Done.' }] },
+    { type: 'turn_end', seq: 8, ts: 8, interrupted: false },
   ]));
   expect(summary.getAttribute('aria-expanded')).toBe('true');
   expect(within(screen.getByRole('list', { name: 'Activity steps' })).getByText('Status unknown')).toBeTruthy();

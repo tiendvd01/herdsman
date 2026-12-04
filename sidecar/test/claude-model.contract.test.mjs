@@ -158,7 +158,7 @@ test('Claude reports context tokens against the window used for its percentage',
   const s = fixture(t, undefined, () => [result()], {
     async getContextUsage() {
       resolveUsage();
-      return { percentage: 80, totalTokens: 800, rawMaxTokens: 1000, maxTokens: 2000 };
+      return { percentage: 89, totalTokens: 800, rawMaxTokens: 1000, maxTokens: 2000 };
     },
   });
   s.engine.prompt('measure usage');
@@ -182,7 +182,32 @@ test('Claude falls back to the last main-loop response when context usage is una
   s.engine.prompt('measure usage');
   await s.waitForTurns(1);
   await Promise.resolve();
-  assert.deepEqual(s.events.find((event) => event.type === 'usage_snapshot')?.context_tokens, { used: 375, max: 1000 });
+  assert.deepEqual(s.events.filter((event) => event.type === 'usage_snapshot').map((event) => event.context_tokens),
+    [{ used: 375, max: null }, { used: 375, max: 1000 }]);
+});
+
+test('Claude publishes fresh usage for each main-loop request before turn end', async (t) => {
+  const usage = (input_tokens, cache_read_input_tokens = 0) => ({
+    type: 'stream_event', event: { type: 'message_start', message: { usage: { input_tokens, cache_read_input_tokens } } },
+  });
+  const s = fixture(t, undefined, () => [
+    usage(20, 100), { ...usage(900), parent_tool_use_id: 'subagent' }, usage(30, 200),
+    { type: 'assistant', message: { content: [], usage: { input_tokens: 30, cache_read_input_tokens: 200, output_tokens: 5 } } },
+    result(),
+  ], {
+    async supportedModels() { return []; },
+    async getContextUsage() { return { totalTokens: 890, rawMaxTokens: 1000 }; },
+  });
+  await s.engine.listModels();
+  assert.equal(await s.engine.getContextWindow(), 1000);
+  s.engine.prompt('measure each request');
+  await s.waitForTurns(1);
+  await Promise.resolve();
+  const turnEnd = s.events.findIndex((event) => event.type === 'turn_end');
+  assert.deepEqual(s.events.slice(0, turnEnd).filter((event) => event.type === 'usage_snapshot')
+    .map((event) => event.context_tokens), [120, 230, 235].map((used) => ({ used, max: 1000 })));
+  assert.deepEqual(s.events.filter((event) => event.type === 'usage_snapshot').at(-1)?.context_tokens,
+    { used: 235, max: 1000 });
 });
 
 test('Claude reads the context window after applying the selected model and effort', { timeout: 3000 }, async (t) => {
