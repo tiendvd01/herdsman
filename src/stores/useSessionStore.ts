@@ -7,7 +7,7 @@ import { modelLabel } from '@/lib/model';
 
 export type Item =
   | { kind: 'user'; key: string; seq?: number; text: string; images: ChatAttachment[]; source: string; ts: number }
-  | { kind: 'assistant'; key: string; blocks: { kind: 'text' | 'thinking'; text: string }[]; ts: number }
+  | { kind: 'assistant'; key: string; seq?: number; blocks: { kind: 'text' | 'thinking'; text: string }[]; ts: number }
   | { kind: 'activity'; key: string; activity: ActivityKind; sections: string[]; steps?: ActivityStep[]; complete?: boolean; ts: number }
   | { kind: 'activity_status'; key: string; activityId?: string; label: string; status: ActivityStatus; detail?: string; background?: boolean; agentId?: string; agentToolUseId?: string; taskToolUseId?: string; subagent?: boolean; codex?: boolean; prompt?: string; model?: string; durationMs?: number; ts: number }
   | {
@@ -204,8 +204,10 @@ export function applyEvent(v: SessionView, ev: AgentEvent) {
       if (v.streaming && (v.streaming.message_id === ev.message_id || ev.message_id == null)) v.streaming = null;
       // Nhiều assistant_message cùng message_id (SDK tách theo block): gộp vào item trước nếu liền kề.
       const last = v.items[v.items.length - 1];
-      if (last?.kind === 'assistant' && ev.message_id && last.key.endsWith(`#${ev.message_id}`)) last.blocks.push(...ev.blocks);
-      else v.items.push({ kind: 'assistant', key: `${key}#${ev.message_id ?? ''}`, blocks: ev.blocks, ts: ev.ts });
+      if (last?.kind === 'assistant' && ev.message_id && last.key.endsWith(`#${ev.message_id}`)) {
+        last.blocks.push(...ev.blocks);
+        last.seq = ev.seq ?? last.seq;
+      } else v.items.push({ kind: 'assistant', key: `${key}#${ev.message_id ?? ''}`, seq: ev.seq ?? undefined, blocks: ev.blocks, ts: ev.ts });
       break;
     }
     case 'activity_text': {

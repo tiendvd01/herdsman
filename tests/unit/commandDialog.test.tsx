@@ -77,6 +77,34 @@ function openPalette(showSidebar = false) {
 }
 
 describe('CommandDialog', () => {
+  it('routes Find to the selected tab or the focused floating terminal', () => {
+    render(<QueryClientProvider client={new QueryClient()}>
+      <div data-workspace-tabs=""><button role="tab" aria-selected="true" aria-controls="find-test-panel">Chat</button></div>
+      <div id="find-test-panel">
+        <div hidden><div data-find-in-view="" data-testid="hidden-find" /></div>
+        <div data-find-in-view="" data-testid="chat-find" />
+      </div>
+      <section id="floating-terminal-panel">
+        <button>Terminal 1</button>
+        <div data-find-in-view="" data-testid="terminal-find" />
+      </section>
+      <CommandDialog />
+    </QueryClientProvider>);
+    const chat = vi.fn();
+    const hidden = vi.fn();
+    const terminal = vi.fn();
+    screen.getByTestId('chat-find').addEventListener('find-in-view', chat);
+    screen.getByTestId('hidden-find').addEventListener('find-in-view', hidden);
+    screen.getByTestId('terminal-find').addEventListener('find-in-view', terminal);
+
+    const shortcut = { code: 'KeyF', metaKey: IS_MAC, ctrlKey: !IS_MAC };
+    fireEvent.keyDown(screen.getByRole('tab', { name: 'Chat' }), shortcut);
+    fireEvent.keyDown(screen.getByRole('button', { name: 'Terminal 1' }), shortcut);
+    expect(chat).toHaveBeenCalledTimes(1);
+    expect(terminal).toHaveBeenCalledTimes(1);
+    expect(hidden).not.toHaveBeenCalled();
+  });
+
   it('opens the selected workspace in Zed and follows selection changes', () => {
     render(<QueryClientProvider client={new QueryClient()}><CommandDialog /></QueryClientProvider>);
     const pressShortcut = () => fireEvent.keyDown(window, { code: 'KeyG', metaKey: IS_MAC, ctrlKey: !IS_MAC });

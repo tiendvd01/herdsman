@@ -104,6 +104,31 @@ export async function claudeHasPrompt(cwd, sessionId, id) {
   return messages.some((message) => message.type === 'user' && message.uuid === id);
 }
 
+function findPromptIndex(messages, target, history) {
+  const uuid = target.transcript_uuid ?? target.submission_id;
+  let index = uuid ? messages.findIndex((message) => message.type === 'user' && message.uuid === uuid) : -1;
+  if (index === -1) {
+    const prompts = messages.flatMap(({ type, message }, i) => {
+      if (type !== 'user') return [];
+      const content = message?.content;
+      const text = typeof content === 'string' ? content
+        : Array.isArray(content) && !content.some((part) => part.type === 'tool_result')
+          ? content.filter((part) => part.type === 'text').map((part) => part.text).join('') : '';
+      return text.trim() ? [{ index: i, text }] : [];
+    });
+    const targetPosition = history.findIndex((prompt) => prompt.seq === target.seq);
+    const suffix = prompts.slice(-history.length);
+    if (targetPosition >= 0 && suffix.length === history.length && history.every((prompt, i) =>
+      (prompt.engineText ?? prompt.text).trim() === suffix[i].text.trim()
+    )) index = suffix[targetPosition].index;
+    else if (!target.submission_id && !target.images?.length && !target.files?.length) {
+      const candidates = prompts.filter((prompt) => prompt.text === target.text);
+      if (candidates.length === 1) index = candidates[0].index;
+    }
+  }
+  return index;
+}
+
 export function createClaudeEngine(ctx, runQuery = query) {
   const activity = createClaudeActivity(ctx.emit, ctx.recordedClaudeTodos);
   let input = null;
@@ -390,13 +415,13 @@ export function createClaudeEngine(ctx, runQuery = query) {
             else if (b.type === 'thinking' && b.thinking) {
               if (msg.parent_tool_use_id) blocks.push({ kind: 'thinking', text: b.thinking });
               else {
-                if (blocks.length) ctx.emit('assistant_message', { message_id: msg.message?.id ?? null, blocks: blocks.splice(0), parent_tool_use_id: null });
+                if (blocks.length) ctx.emit('assistant_message', { message_id: msg.message?.id ?? null, ...(msg.uuid && { transcript_uuid: msg.uuid }), blocks: blocks.splice(0), parent_tool_use_id: null });
                 activity.thinking(b);
               }
             }
           }
           if (blocks.length) {
-            ctx.emit('assistant_message', { message_id: msg.message?.id ?? null, blocks, parent_tool_use_id: msg.parent_tool_use_id ?? null });
+            ctx.emit('assistant_message', { message_id: msg.message?.id ?? null, ...(msg.uuid && { transcript_uuid: msg.uuid }), blocks, parent_tool_use_id: msg.parent_tool_use_id ?? null });
           }
           for (const b of msg.message?.content ?? []) {
             if (b.type === 'tool_use') {
@@ -583,26 +608,7 @@ export function createClaudeEngine(ctx, runQuery = query) {
     async rewindBefore(target, _prepare, history = [target]) {
       if (!resumeId) throw new Error('Claude has no saved conversation to rewind.');
       const messages = await getSessionMessages(resumeId, { dir: ctx.cwd, includeSystemMessages: true });
-      let index = messages.findIndex((message) => message.type === 'user' && message.uuid === target.submission_id);
-      if (index === -1) {
-        const prompts = messages.flatMap(({ type, message }, i) => {
-          if (type !== 'user') return [];
-          const content = message?.content;
-          const text = typeof content === 'string' ? content
-            : Array.isArray(content) && !content.some((part) => part.type === 'tool_result')
-              ? content.filter((part) => part.type === 'text').map((part) => part.text).join('') : '';
-          return text.trim() ? [{ index: i, text }] : [];
-        });
-        const targetPosition = history.findIndex((prompt) => prompt.seq === target.seq);
-        const suffix = prompts.slice(-history.length);
-        if (targetPosition >= 0 && suffix.length === history.length && history.every((prompt, i) =>
-          (prompt.engineText ?? prompt.text).trim() === suffix[i].text.trim()
-        )) index = suffix[targetPosition].index;
-        else if (!target.submission_id && !target.images?.length && !target.files?.length) {
-          const candidates = prompts.filter((prompt) => prompt.text === target.text);
-          if (candidates.length === 1) index = candidates[0].index;
-        }
-      }
+      const index = findPromptIndex(messages, target, history);
       if (index < 0) throw new Error('Could not identify this prompt in the Claude transcript.');
       if (q) {
         input.close();
@@ -633,11 +639,20 @@ export function createClaudeEngine(ctx, runQuery = query) {
       freshSessionId = undefined;
       hasContext = true;
     },
-    async forkConversation() {
-      if (!resumeId || !(await getSessionMessages(resumeId, { dir: ctx.cwd, limit: 1 })).length) {
-        throw new Error('Send a message to Claude before forking this session.');
-      }
-      return forkSession(resumeId, { dir: ctx.cwd });
+    async forkConversation(target, history) {
+      const dir = ctx.cwd;
+      const messages = resumeId && await getSessionMessages(resumeId, target ? { dir } : { dir, limit: 1 });
+      if (!messages?.length) throw new Error('Send a message to Claude before forking this session.');
+      if (!target) return forkSession(resumeId, { dir });
+
+      const message = target.type === 'user_message'
+        ? messages[findPromptIndex(messages, target, history)]
+        : messages.find((entry) => entry.type === 'assistant' && target.transcript_uuid && entry.uuid === target.transcript_uuid)
+          ?? messages.findLast((entry) => entry.type === 'assistant' && target.message_id
+            && entry.message?.id === target.message_id
+            && entry.message?.content?.some?.((part) => part.type === 'text' && part.text));
+      if (!message?.uuid) throw new Error('Could not identify this message in the Claude transcript.');
+      return forkSession(resumeId, { dir, upToMessageId: message.uuid });
     },
     /** Slash command của Claude Code: built-in + skill + custom command (user/project/plugin). */
     async listCommands() {

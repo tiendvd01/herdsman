@@ -538,7 +538,7 @@ test('Claude resends with the previous transcript entry as the resume anchor', a
   await fs.mkdir(directory, { recursive: true });
   const record = (uuid, parentUuid, type, text) => ({
     uuid, parentUuid, type, sessionId, timestamp: new Date().toISOString(),
-    cwd: root, message: { role: type, content: [{ type: 'text', text }] },
+    cwd: root, message: { id: 'msg_' + uuid, role: type, content: [{ type: 'text', text }] },
   });
   await fs.writeFile(join(directory, sessionId + '.jsonl'), [
     record(first, null, 'user', 'Keep this'),
@@ -572,6 +572,44 @@ test('Claude resends with the previous transcript entry as the resume anchor', a
     };
   });
   t.after(() => engine.shutdown());
+  await t.test('forks at an earlier reply or prompt and excludes later transcript entries', async (t) => {
+    const { getSessionMessages } = await import('@anthropic-ai/claude-agent-sdk');
+    const sessionDir = join(root, 'sessions', 's1');
+    await fs.mkdir(sessionDir, { recursive: true });
+    await fs.writeFile(join(sessionDir, 'meta.json'), JSON.stringify({ engine: 'claude', engine_session_id: sessionId }));
+    await fs.writeFile(join(sessionDir, 'events.ndjson'), [
+      { type: 'user_message', source: 'app', text: 'Keep this' },
+      { type: 'assistant_message', message_id: 'msg_' + answer, blocks: [{ kind: 'text', text: 'Earlier answer' }] },
+      { type: 'user_message', source: 'app', text: 'Replace this' },
+      { type: 'user_message', source: 'app', text: 'Replace this' },
+    ].map((event, index) => JSON.stringify({ ...event, seq: index + 1, ts: index + 1 })).join('\n') + '\n');
+
+    const sidecar = await startSidecar({ engine: 'claude', cwd: root, dataDir: root });
+    t.after(() => sidecar.stop());
+    const client = await Client.connect(sidecar.sock);
+    t.after(() => client.close());
+    await client.hello();
+    const cases = [
+      [{ cmd: 'fork_session_at', through_seq: 2 }, ['Keep this', 'Earlier answer']],
+      [{ cmd: 'fork_session_at', through_seq: 3 }, ['Keep this', 'Earlier answer', 'Replace this']],
+      [{ cmd: 'fork_session' }, ['Keep this', 'Earlier answer', 'Replace this', 'Replace this']],
+    ];
+    for (const [index, [command, expected]] of cases.entries()) {
+      const req = index + 1;
+      client.send({ ...command, req });
+      const fork = await client.waitFor((event) => event.req === req);
+      assert.equal(fork.type, 'forked', JSON.stringify(fork));
+      const transcript = await getSessionMessages(fork.engine_session_id, { dir: root });
+      assert.deepEqual(transcript.map(({ message }) => message.content[0].text), expected);
+      const raw = await fs.readFile(join(directory, fork.engine_session_id + '.jsonl'), 'utf8');
+      assert.deepEqual(raw.trim().split('\n').map(JSON.parse)
+        .filter(({ type }) => type === 'user' || type === 'assistant')
+        .map(({ message }) => message.content[0].text), expected);
+    }
+    client.send({ cmd: 'fork_session_at', through_seq: 999, req: 4 });
+    assert.equal((await client.waitFor((event) => event.req === 4)).type, 'error');
+    assert.equal((await getSessionMessages(sessionId, { dir: root })).length, 4);
+  });
   const oldPrompt = { seq: 3, text: 'Replace this' };
   await engine.rewindBefore(oldPrompt, undefined, [
     { seq: 1, text: 'Keep this' }, oldPrompt, { seq: 5, text: 'Replace this' },

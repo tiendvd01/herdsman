@@ -504,8 +504,8 @@ it('keeps distinct non-image attachments and sends their bytes after a failed su
 });
 
 
-it('runs the footer fork without submitting or replacing the composer draft', async () => {
-  const forkRef = { current: null as (() => Promise<void>) | null };
+it('forks through the selected message without submitting or replacing the composer draft', async () => {
+  const forkRef = { current: null as ((throughSeq: number) => Promise<void>) | null };
   const fork = { ...session, id: 'new-fork' };
   vi.mocked(api.sessionFork).mockResolvedValueOnce(fork);
   render(
@@ -517,8 +517,8 @@ it('runs the footer fork without submitting or replacing the composer draft', as
   );
 
   fireEvent.change(box(), { target: { value: 'Keep this draft' } });
-  await act(async () => { await forkRef.current?.(); });
-  expect(api.sessionFork).toHaveBeenCalledWith(session.id, expect.any(String));
+  await act(async () => { await forkRef.current?.(12); });
+  expect(api.sessionFork).toHaveBeenCalledWith(session.id, expect.any(String), 12);
   expect(useUiStore.getState().sessionByWorkspace[session.workspace_id]).toBe(fork.id);
   expect(api.sessionPromptQueue).not.toHaveBeenCalled();
   expect(box().value).toBe('Keep this draft');

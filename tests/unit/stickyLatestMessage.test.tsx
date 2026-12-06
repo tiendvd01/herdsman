@@ -2,6 +2,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-libra
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { MessageList } from '@/components/conversation/MessageList';
+import { openFindInView } from '@/lib/findInView';
 import type { AgentEvent } from '@/lib/types';
 import { useSessionStore } from '@/stores/useSessionStore';
 
@@ -49,6 +50,7 @@ beforeEach(() => {
 afterEach(() => {
   cleanup();
   vi.restoreAllMocks();
+  vi.unstubAllGlobals();
   Reflect.deleteProperty(HTMLDivElement.prototype, 'scrollTo');
   useSessionStore.getState().release('codex');
   useSessionStore.getState().release('claude');
@@ -151,4 +153,41 @@ it('keeps the original prompt in view after jumping to it near the bottom', () =
   fireEvent.scroll(viewport);
   act(() => applyEvents('codex', [{ type: 'delta', seq: 7, ts: 7, message_id: 'live', text: 'More' }]));
   expect(viewport.scrollTop).toBe(240);
+});
+
+it('highlights each matching phrase separately and navigates beyond the virtualized viewport', () => {
+  const highlights = new Map<string, Set<Range>>();
+  vi.stubGlobal('CSS', { ...globalThis.CSS, highlights });
+  vi.stubGlobal('Highlight', Set);
+  const activeMatch = () => [...(highlights.get('conversation-find') ?? [])][0];
+  useSessionStore.getState().applyEvents('codex', [
+    userMessage(1, 'Review the Needle beside another needle'), ...replies(2, 17), userMessage(19, 'Another needle'),
+  ]);
+  render(<MessageList sessionId="codex" working={false} agentName="Codex" />);
+  const viewport = screen.getByRole('region', { name: 'Conversation' });
+  scroll(viewport, 1800);
+  expect(screen.queryByText('Review the Needle beside another needle', { selector: 'div' })).toBeNull();
+
+  act(() => { openFindInView(viewport); });
+  const input = screen.getByRole('searchbox', { name: 'Find in conversation' });
+  expect(document.activeElement).toBe(input);
+  fireEvent.change(input, { target: { value: 'NEEDLE' } });
+  expect(screen.getByText('1 of 3 matches')).toBeTruthy();
+  expect(viewport.scrollTop).toBe(0);
+  fireEvent.scroll(viewport);
+  expect(activeMatch().toString()).toBe('Needle');
+
+  fireEvent.keyDown(input, { key: 'Enter' });
+  expect(screen.getByText('2 of 3 matches')).toBeTruthy();
+  expect(viewport.scrollTop).toBe(0);
+  expect(activeMatch().toString()).toBe('needle');
+  fireEvent.keyDown(input, { key: 'Enter' });
+  expect(screen.getByText('3 of 3 matches')).toBeTruthy();
+  expect(viewport.scrollTop).toBeGreaterThan(0);
+  fireEvent.keyDown(input, { key: 'Enter', shiftKey: true });
+  expect(viewport.scrollTop).toBe(0);
+  fireEvent.keyDown(input, { key: 'Escape' });
+  expect(screen.queryByRole('searchbox')).toBeNull();
+  expect(activeMatch()).toBeUndefined();
+  expect(document.activeElement).toBe(viewport);
 });

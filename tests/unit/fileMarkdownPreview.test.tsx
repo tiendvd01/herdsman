@@ -1,9 +1,10 @@
 import { EditorView } from '@codemirror/view';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { FileEditor } from '@/components/files/FileEditor';
 import { TooltipProvider } from '@/components/ui/tooltip';
+import { openFindInView } from '@/lib/findInView';
 import { api } from '@/lib/api';
 import { useFileStore, type FileTab } from '@/stores/useFileStore';
 
@@ -143,4 +144,20 @@ it('refreshes the mounted editor when the window regains focus', async () => {
     unmount();
     useFileStore.setState({ tabs });
   }
+});
+
+it('finds text in the current file draft after leaving Markdown preview', () => {
+  openTab();
+  const editor = EditorView.findFromDOM(screen.getByLabelText('File contents'))!;
+  fireEvent.click(screen.getByRole('button', { name: 'Preview' }));
+  const preview = screen.getByRole('region', { name: 'Markdown preview' });
+
+  act(() => { openFindInView(preview); });
+  const input = screen.getByRole('textbox', { name: 'Find' });
+  expect(document.activeElement).toBe(input);
+  fireEvent.change(input, { target: { value: 'Draft heading' } });
+  fireEvent.click(screen.getByRole('button', { name: 'next' }));
+  const { from, to } = editor.state.selection.main;
+  expect(editor.state.sliceDoc(from, to)).toBe('Draft heading');
+  expect(screen.queryByRole('region', { name: 'Markdown preview' })).toBeNull();
 });

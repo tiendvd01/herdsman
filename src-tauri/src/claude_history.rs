@@ -251,6 +251,9 @@ pub fn import_messages(path: &Path, mut out: impl Write) -> std::io::Result<()> 
             _ => continue,
         };
         seq += 1;
+        if let Some(uuid) = entry["uuid"].as_str() {
+            event["transcript_uuid"] = json!(uuid);
+        }
         event["seq"] = json!(seq);
         event["ts"] = json!(entry["timestamp"].as_str()
             .and_then(|ts| chrono::DateTime::parse_from_rfc3339(ts).ok())

@@ -630,7 +630,7 @@ function WorkspacePane({ project, ws, visible }: { project: Project; ws?: Worksp
       <header className="flex h-11 shrink-0 items-center gap-1 border-b border-border bg-surface px-4">
         <SidebarToggle />
         <LayoutGroup>
-          <motion.div layoutScroll ref={rowRef} data-workspace-tabs data-reorder-scroll onKeyDown={navigateTabs} className="flex min-w-0 items-center gap-1 overflow-x-auto overflow-y-hidden py-0.5 [&::-webkit-scrollbar-track]:rounded-full [&::-webkit-scrollbar-track]:bg-muted" role="tablist" aria-label={ws ? "Workspace tabs" : "Project tabs"}>
+          <motion.div layoutScroll ref={rowRef} data-workspace-tabs data-reorder-scroll onKeyDown={navigateTabs} className="flex min-w-0 items-center gap-1 overflow-x-auto overflow-y-hidden py-0.5 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden" role="tablist" aria-label={ws ? "Workspace tabs" : "Project tabs"}>
             {order.map((key) => tabNodes.get(key))}
           </motion.div>
         </LayoutGroup>

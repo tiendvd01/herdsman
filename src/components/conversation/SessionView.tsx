@@ -94,8 +94,8 @@ export function SessionView({ session, ws, visible = true }: { session: Session;
   const working = !historyOnly && !view?.closed && !view?.error && (status === 'working' || status === 'blocked');
 
   const canCompose = !historyOnly && !opening && !view?.error && (!view?.closed || needsResume);
-  const forkRef = useRef<(() => Promise<void>) | null>(null);
-  const forkConversation = useCallback(async () => { await forkRef.current?.(); }, []);
+  const forkRef = useRef<((throughSeq: number) => Promise<void>) | null>(null);
+  const forkConversation = useCallback(async (throughSeq: number) => { await forkRef.current?.(throughSeq); }, []);
   const canFork = canCompose && session.engine === 'claude' && !working && !view?.promptQueue?.entries.length;
   const canEdit = session.engine !== 'echo' && canCompose && (needsResume || (!view?.closed && status === 'idle')) && !view?.syncError && !view?.promptQueue?.entries.length;
   const editMessage = useCallback((text: string, seq: number) => setEdited({ text, seq, id: crypto.randomUUID() }), []);

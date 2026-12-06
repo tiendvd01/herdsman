@@ -25,9 +25,11 @@ export function useMessageScroller(viewport: RefObject<HTMLDivElement>) {
   return { stick, awayFromLatest, updateScroll, followLatest };
 }
 
-export function MessageScroller(props: ComponentPropsWithoutRef<'div'>) {
-  return <div data-slot="message-scroller" className="relative flex min-h-0 flex-1 flex-col" {...props} />;
-}
+export const MessageScroller = forwardRef<HTMLDivElement, ComponentPropsWithoutRef<'div'>>(
+  function MessageScroller(props, ref) {
+    return <div ref={ref} data-slot="message-scroller" className="relative flex min-h-0 flex-1 flex-col" {...props} />;
+  },
+);
 
 export const MessageScrollerViewport = forwardRef<HTMLDivElement, ComponentPropsWithoutRef<'div'>>(
   function MessageScrollerViewport(props, ref) {

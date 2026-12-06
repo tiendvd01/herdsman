@@ -58,7 +58,7 @@ function validBinding(binding: string) {
 }
 
 function reserved(binding: string) {
-  return [key('KeyA'), key('KeyC'), key('KeyV'), key('KeyX'), key('KeyZ'), key('Shift+KeyZ'), key('KeyY')].includes(binding)
+  return [key('KeyA'), key('KeyC'), key('KeyF'), key('KeyV'), key('KeyX'), key('KeyZ'), key('Shift+KeyZ'), key('KeyY')].includes(binding)
     || (IS_MAC && [key('KeyQ'), key('KeyM'), key('KeyH'), `Alt+${key('KeyH')}`, key('Space'), 'Control+Meta+KeyF', 'Control+Meta+Space'].includes(binding))
     || binding === 'Alt+F4' || binding === 'Alt+Control+Delete';
 }
@@ -91,7 +91,7 @@ function readBindings(): Bindings {
     const bindings: Bindings = {};
     for (const { id } of shortcuts) {
       const binding = (stored as Record<string, unknown>)[id];
-      if (typeof binding === 'string') bindings[id] = binding;
+      if (typeof binding === 'string' && binding !== key('KeyF')) bindings[id] = binding;
     }
     validate(bindings);
     return bindings;

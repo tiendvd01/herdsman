@@ -1,7 +1,8 @@
-import { act, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { expect, it, vi } from 'vitest';
 import type { ITerminalOptions } from '@xterm/xterm';
 import WorkspaceTerminal from '@/components/terminal/WorkspaceTerminal';
+import { openFindInView } from '@/lib/findInView';
 import { useUiStore } from '@/stores/useUiStore';
 
 const checks = vi.hoisted(() => ({
@@ -11,10 +12,21 @@ const checks = vi.hoisted(() => ({
   fontData: vi.fn(async () => new ArrayBuffer(4)),
   fontAvailable: vi.fn(() => true),
   dispose: vi.fn(),
+  findNext: vi.fn(() => true),
+  findPrevious: vi.fn(() => true),
+  clearDecorations: vi.fn(),
   instances: [] as ITerminalOptions[],
 }));
 
 vi.mock('@xterm/addon-fit', () => ({ FitAddon: class { fit = checks.fit; } }));
+
+vi.mock('@xterm/addon-search', () => ({
+  SearchAddon: class {
+    findNext = checks.findNext;
+    findPrevious = checks.findPrevious;
+    clearDecorations = checks.clearDecorations;
+  },
+}));
 
 vi.mock('@xterm/xterm', () => ({
   Terminal: class {
@@ -130,6 +142,26 @@ it('updates the open terminal when the active theme changes without reconnecting
   } finally {
     view.unmount();
     act(() => useUiStore.setState({ theme, lightTheme, darkTheme }));
+    vi.unstubAllGlobals();
+  }
+});
+
+it('navigates the terminal buffer and clears the selection on Escape', () => {
+  vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} });
+  const view = render(<WorkspaceTerminal workspaceId="ws" address="t4" live />);
+  try {
+    act(() => { openFindInView(screen.getByLabelText('Terminal')); });
+    const input = screen.getByRole('searchbox', { name: 'Find in terminal' });
+    expect(document.activeElement).toBe(input);
+    fireEvent.change(input, { target: { value: 'cargo' } });
+    expect(checks.findNext).toHaveBeenLastCalledWith('cargo', { incremental: true });
+    fireEvent.keyDown(input, { key: 'Enter', shiftKey: true });
+    expect(checks.findPrevious).toHaveBeenLastCalledWith('cargo', { incremental: false });
+    fireEvent.keyDown(input, { key: 'Escape' });
+    expect(checks.clearDecorations).toHaveBeenCalled();
+    expect(screen.queryByRole('searchbox')).toBeNull();
+  } finally {
+    view.unmount();
     vi.unstubAllGlobals();
   }
 });

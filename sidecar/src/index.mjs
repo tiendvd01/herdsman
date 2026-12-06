@@ -940,7 +940,8 @@ async function onCommand(cmd) {
         sideQuestionPending = false;
       }
     }
-    case 'fork_session': {
+    case 'fork_session':
+    case 'fork_session_at': {
       if (!engine.forkConversation) throw Object.assign(new Error('Fork is only available for Claude.'), { code: 'unsupported' });
       if (status !== 'idle' || dispatchingPrompt || preparingClaude || forkingClaude || pending.size || promptQueue.entries.length) {
         throw Object.assign(new Error('Wait for Claude and its prompt queue to finish before forking.'), { code: 'busy' });
@@ -948,7 +949,22 @@ async function onCommand(cmd) {
       const settings = { model: currentModel, permission_mode: mode };
       forkingClaude = true;
       try {
-        const { sessionId } = await engine.forkConversation();
+        let target;
+        const prompts = [];
+        if (cmd.cmd === 'fork_session_at') {
+          for (const event of log.readFrom()) {
+            if (event.type === 'user_message') prompts.push(event);
+            if (event.seq === cmd.through_seq && (event.type === 'user_message'
+              || (event.type === 'assistant_message' && !event.parent_tool_use_id))) target = event;
+            if (event.type === 'history_rewind') {
+              while (prompts.at(-1)?.seq >= event.before_seq) prompts.pop();
+              if (event.before_seq <= cmd.through_seq) target = undefined;
+            }
+          }
+          if (!target) throw new Error('This message is no longer in the conversation.');
+        }
+        const history = prompts.map((prompt) => ({ ...prompt, engineText: promptText(prompt.text, prompt.files ?? []) }));
+        const { sessionId } = await engine.forkConversation(target, history);
         return { type: 'forked', engine_session_id: sessionId, ...settings };
       } finally {
         forkingClaude = false;

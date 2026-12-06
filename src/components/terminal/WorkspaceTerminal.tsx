@@ -1,6 +1,9 @@
 import { useEffect, useRef, useState } from 'react';
 import { Terminal, type ITheme } from '@xterm/xterm';
 import { FitAddon } from '@xterm/addon-fit';
+import { SearchAddon } from '@xterm/addon-search';
+import { FindBar } from '@/components/ui/find-bar';
+import { useFindInView } from '@/lib/findInView';
 import '@xterm/xterm/css/xterm.css';
 import { api, errMsg } from '@/lib/api';
 import { fontOption, fontStack, isFontAvailable } from '@/lib/fonts';
@@ -19,7 +22,7 @@ export default function WorkspaceTerminal({ workspaceId, address, live, visible 
   visible?: boolean;
 }) {
   const container = useRef<HTMLDivElement>(null);
-  const renderer = useRef<{ terminal: Terminal; fit: FitAddon }>();
+  const renderer = useRef<{ terminal: Terminal; fit: FitAddon; search: SearchAddon }>();
   const theme = useThemeColors();
   const codeFont = useUiStore((s) => s.codeFont);
   const codeFontSize = useUiStore((s) => s.codeFontSize);
@@ -34,6 +37,26 @@ export default function WorkspaceTerminal({ workspaceId, address, live, visible 
     : fallback;
   const [attempt, retry] = useState(0);
   const [error, setError] = useState('');
+
+  const [finding, setFinding] = useState(false);
+  const [query, setQuery] = useState('');
+  const [found, setFound] = useState(false);
+  const findInput = useRef<HTMLInputElement>(null);
+  const findScope = useFindInView<HTMLDivElement>(() => {
+    setFinding(true);
+    findInput.current?.focus();
+    findInput.current?.select();
+  });
+
+  function find(value: string, direction: number, incremental = false) {
+    const search = renderer.current?.search;
+    if (!search || !value) {
+      search?.clearDecorations();
+      setFound(false);
+      return;
+    }
+    setFound(direction < 0 ? search.findPrevious(value, { incremental }) : search.findNext(value, { incremental }));
+  }
 
   useEffect(() => {
     const element = container.current;
@@ -51,15 +74,17 @@ export default function WorkspaceTerminal({ workspaceId, address, live, visible 
       macOptionClickForcesSelection: true,
     });
     const fit = new FitAddon();
+    const search = new SearchAddon();
     try {
       terminal.loadAddon(fit);
+      terminal.loadAddon(search);
       terminal.open(element);
       terminal.textarea?.setAttribute('spellcheck', 'false');
     } catch (error) {
       terminal.dispose();
       throw error;
     }
-    renderer.current = { terminal, fit };
+    renderer.current = { terminal, fit, search };
     if (!element.closest('[hidden]')) fit.fit();
 
     let connected = false;
@@ -112,7 +137,13 @@ export default function WorkspaceTerminal({ workspaceId, address, live, visible 
   }, [workspaceId, address, attempt]);
 
   useEffect(() => {
-    if (visible) renderer.current?.terminal.focus();
+    if (!visible) return;
+    if (finding) {
+      find(query, 1, true);
+      findInput.current?.focus();
+    } else {
+      renderer.current?.terminal.focus();
+    }
   }, [visible, workspaceId, address, attempt]);
 
   useEffect(() => {
@@ -181,7 +212,20 @@ export default function WorkspaceTerminal({ workspaceId, address, live, visible 
   }, [fontFamily, fontSize]);
 
   return (
-    <div className="relative flex min-h-0 flex-1 flex-col text-foreground">
+    <div ref={findScope} data-find-in-view="" className="relative flex min-h-0 flex-1 flex-col text-foreground">
+      {finding && (
+        <FindBar input={findInput} label="Find in terminal" query={query}
+          status={query && !found ? 'No matches' : ''} canNavigate={!!query}
+          onChange={(value) => { setQuery(value); find(value, 1, true); }}
+          onMove={(direction) => find(query, direction)}
+          onClose={() => {
+            renderer.current?.search.clearDecorations();
+            setFinding(false);
+            setQuery('');
+            setFound(false);
+            renderer.current?.terminal.focus();
+          }} />
+      )}
       <div className="flex min-h-0 flex-1 flex-col p-2">
         <div ref={container} aria-label="Terminal" style={{ fontFamily, fontSize }}
           className="terminal-viewport min-h-0 flex-1 overflow-hidden font-mono" />

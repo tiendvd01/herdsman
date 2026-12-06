@@ -204,7 +204,7 @@ export function Composer({
   agentName?: string;
   firstPrompt?: boolean;
   branch?: ReactNode;
-  forkRef?: Ref<() => Promise<void>>;
+  forkRef?: Ref<(throughSeq: number) => Promise<void>>;
 }) {
   const modelList = useModelList(session.id).data;
   const reportedModel = useSessionStore((s) => s.sessions[session.id]?.model);
@@ -337,7 +337,8 @@ export function Composer({
     }
   }
 
-  async function send(compact = false, forkFromMessage = false) {
+  async function send(compact = false, throughSeq?: number) {
+    const forkFromMessage = throughSeq !== undefined;
     const body = forkFromMessage ? '/fork' : compact ? '/compact' : text.trim();
     const command = forkFromMessage ? SESSION_COMMAND.exec(body) : sessionCommand;
     if (!body || disabled || sendInFlight.current || (!compact && (changingReasoning || readingAttachments))) return;
@@ -367,10 +368,13 @@ export function Composer({
     try {
       if (forking) {
         if (onNeedResume) await onNeedResume();
-        const requestId = forkRequests.get(session.id) ?? crypto.randomUUID();
-        forkRequests.set(session.id, requestId);
-        const next = await api.sessionFork(session.id, requestId);
-        forkRequests.delete(session.id);
+        const forkKey = throughSeq === undefined ? session.id : `${session.id}:${throughSeq}`;
+        const requestId = forkRequests.get(forkKey) ?? crypto.randomUUID();
+        forkRequests.set(forkKey, requestId);
+        const next = throughSeq === undefined
+          ? await api.sessionFork(session.id, requestId)
+          : await api.sessionFork(session.id, requestId, throughSeq);
+        forkRequests.delete(forkKey);
         qc.setQueryData<Session[]>(qk.sessions(session.workspace_id), (old) =>
           [next, ...(old ?? []).filter((item) => item.id !== next.id)]);
         void qc.invalidateQueries({ queryKey: qk.sessions(session.workspace_id) });
@@ -419,7 +423,7 @@ export function Composer({
     }
   }
 
-  useImperativeHandle(forkRef, () => () => send(false, true));
+  useImperativeHandle(forkRef, () => (throughSeq) => send(false, throughSeq));
 
   async function updateQueue(action: PromptQueueAction) {
     setQueueUpdating(true);

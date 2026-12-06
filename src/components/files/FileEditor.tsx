@@ -2,6 +2,8 @@ import { usePathLabel } from '@/lib/homePath';
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import { useEffect, useRef, useState } from 'react';
 import { defaultKeymap, history, historyKeymap } from '@codemirror/commands';
+import { openSearchPanel, search, searchKeymap } from '@codemirror/search';
+import { useFindInView } from '@/lib/findInView';
 import { syntaxHighlighting } from '@codemirror/language';
 import { codeHighlightStyle, languageForFile } from '@/lib/highlightCode';
 import { Compartment, EditorState, Transaction } from '@codemirror/state';
@@ -18,6 +20,11 @@ import { api, errMsg } from '@/lib/api';
 import { isDirty, useFileStore, type FileTab } from '@/stores/useFileStore';
 import { useQueryClient } from '@tanstack/react-query';
 import { editorHover } from './editorHover';
+
+function focusFileSearch(view: EditorView) {
+  openSearchPanel(view);
+  view.dom.querySelector<HTMLInputElement>('.cm-search input[name="search"]')?.focus();
+}
 
 export function FileEditor({ file, workspaceId }: { file: FileTab; workspaceId?: string }) {
   const pathLabel = usePathLabel();
@@ -41,6 +48,22 @@ export function FileEditor({ file, workspaceId }: { file: FileTab; workspaceId?:
   const hoverWorkspaceId = file.path.startsWith('/') ? workspaceId : file.workspaceId;
   const canPreview = ready && /\.(md|markdown)$/i.test(file.path);
   const showingPreview = canPreview && !!preview;
+  const findAfterPreview = useRef(false);
+  const findScope = useFindInView<HTMLElement>(() => {
+    const view = editor.current;
+    if (!view) return;
+    if (showingPreview) {
+      findAfterPreview.current = true;
+      useFileStore.getState().setPreview(file.id, false);
+    } else {
+      focusFileSearch(view);
+    }
+  });
+  useEffect(() => {
+    if (showingPreview || !findAfterPreview.current) return;
+    findAfterPreview.current = false;
+    if (editor.current) focusFileSearch(editor.current);
+  }, [showingPreview]);
   const text = file.draft ?? file.document?.text ?? '';
 
   const diskText = file.document?.text ?? '';
@@ -79,8 +102,8 @@ export function FileEditor({ file, workspaceId }: { file: FileTab; workspaceId?:
         EditorView.editable.of(writable),
         EditorView.contentAttributes.of({ 'aria-label': 'File contents', spellcheck: 'false' }),
         lineNumbers(), highlightActiveLine(), highlightActiveLineGutter(),
-        history(), language.of([]), syntaxHighlighting(codeHighlightStyle), hover?.extensions ?? [],
-        keymap.of([{ key: 'Mod-s', run: () => { if (writable) save.current(); return true; } }, ...defaultKeymap, ...historyKeymap]),
+        search({ top: true }), history(), language.of([]), syntaxHighlighting(codeHighlightStyle), hover?.extensions ?? [],
+        keymap.of([{ key: 'Mod-s', run: () => { if (writable) save.current(); return true; } }, ...searchKeymap.filter(({ key }) => !key?.includes('Mod-g')), ...defaultKeymap, ...historyKeymap]),
         EditorView.updateListener.of((update) => {
           if (update.docChanged && !update.transactions.some((transaction) => transaction.annotation(Transaction.remote))) {
             useFileStore.getState().edit(file.id, update.state.sliceDoc());
@@ -93,6 +116,11 @@ export function FileEditor({ file, workspaceId }: { file: FileTab; workspaceId?:
           '.cm-activeLine, .cm-activeLineGutter': { background: 'var(--muted)' },
           '.cm-content': { padding: '8px 0', caretColor: 'var(--foreground)' },
           '.cm-line': { padding: '0 12px' },
+          '.cm-panels': { background: 'var(--surface)', color: 'var(--foreground)' },
+          '.cm-panels-top': { borderBottomColor: 'var(--border)' },
+          '.cm-panel.cm-search .cm-button, .cm-panel.cm-search .cm-textfield': {
+            color: 'var(--foreground)', background: 'var(--background)', borderColor: 'var(--border)',
+          },
           '.cm-cursor': { borderLeftColor: 'var(--foreground)' },
           '&.cm-focused': { outline: 'none' },
         }),
@@ -130,7 +158,7 @@ export function FileEditor({ file, workspaceId }: { file: FileTab; workspaceId?:
   }, [file.id, file.position, ready, writable, workspaceId]);
 
   return (
-    <section className="flex min-h-0 flex-1 flex-col" aria-label={file.name}>
+    <section ref={findScope} data-find-in-view={ready ? '' : undefined} className="flex min-h-0 flex-1 flex-col" aria-label={file.name}>
       <div className="flex min-h-11 shrink-0 items-center gap-2 border-b border-border bg-surface px-3 text-xs">
         <FileText className="size-4 shrink-0 text-muted-foreground" />
         <TruncatedText className="min-w-0 flex-1 truncate text-muted-foreground">{pathLabel(file.path)}</TruncatedText>

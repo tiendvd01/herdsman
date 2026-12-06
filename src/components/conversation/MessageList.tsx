@@ -18,6 +18,8 @@ import { MessageScroller, MessageScrollerButton, MessageScrollerViewport, useMes
 import { Reasoning } from './Reasoning';
 import { Button } from '@/components/ui/button';
 import { Tooltip, TooltipProvider } from '@/components/ui/tooltip';
+import { FindBar } from '@/components/ui/find-bar';
+import { useFindInView } from '@/lib/findInView';
 import { useFileStore } from '@/stores/useFileStore';
 import { useUiStore } from '@/stores/useUiStore';
 import { isHcShell } from '@/lib/hcShell';
@@ -36,6 +38,34 @@ function attachmentCountLabel(attachments: ChatAttachment[]) {
   return `${attachments.length} ${name}${attachments.length === 1 ? '' : 's'}`;
 }
 
+function findText(text: string, query: string) {
+  const literal = query.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  return Array.from(text.matchAll(new RegExp(literal, 'giu')));
+}
+
+function renderedMatch(element: HTMLElement, query: string, occurrence: number) {
+  const walker = document.createTreeWalker(element, NodeFilter.SHOW_TEXT);
+  const nodes: { node: Text; start: number; end: number }[] = [];
+  let text = '';
+  for (let node = walker.nextNode() as Text | null; node; node = walker.nextNode() as Text | null) {
+    if (node.parentElement?.closest('[aria-hidden="true"], .sr-only, [hidden]')) continue;
+    const start = text.length;
+    text += node.data;
+    nodes.push({ node, start, end: text.length });
+  }
+  const match = findText(text, query)[occurrence];
+  if (match?.index === undefined) return;
+  const start = match.index;
+  const end = start + match[0].length;
+  const first = nodes.find((entry) => entry.end > start);
+  const last = nodes.find((entry) => entry.end >= end);
+  if (!first || !last) return;
+  const range = document.createRange();
+  range.setStart(first.node, start - first.start);
+  range.setEnd(last.node, end - last.start);
+  return range;
+}
+
 export type ConversationTranscript = Pick<SessionView, 'items' | 'streaming'>;
 
 export function MessageList({ sessionId, working, agentName, transcript, onEditMessage, onFork }: {
@@ -44,30 +74,19 @@ export function MessageList({ sessionId, working, agentName, transcript, onEditM
   agentName: string;
   transcript?: ConversationTranscript;
   onEditMessage?: (text: string, seq: number) => void;
-  onFork?: () => Promise<void>;
+  onFork?: (throughSeq: number) => Promise<void>;
 }) {
   const items = useSessionStore((s) => transcript ? transcript.items : s.sessions[sessionId]?.items);
   const { rows: conversation, userMessageIndices } = useMemo(() => conversationRows(items), [items]);
   const count = conversation.length;
-  const forkRow = useMemo(() => {
-    if (!onFork || transcript) return;
-    const lastUser = userMessageIndices[userMessageIndices.length - 1] ?? -1;
-    for (let index = count - 1; index > lastUser; index--) {
-      const row = conversation[index];
-      if (row.kind !== 'message') continue;
-      const item = items?.[row.index];
-      if (item?.kind === 'assistant' && item.blocks.slice(row.blockStart, row.blockEnd).some(
-        (block) => block.kind === 'text' && block.text.trim(),
-      )) return row.key;
-    }
-  }, [onFork, transcript, userMessageIndices, count, conversation, items]);
   const [disclosures, setDisclosures] = useState<Map<string, boolean>>(() => new Map());
   useEffect(() => setDisclosures(new Map()), [sessionId]);
   const setOpen = useCallback((key: string, open: boolean) => {
     setDisclosures((previous) => new Map(previous).set(key, open));
   }, []);
   const hasStream = useSessionStore((s) => !!(transcript ? transcript.streaming : s.sessions[sessionId]?.streaming));
-  const streamLen = useSessionStore((s) => (transcript ? transcript.streaming : s.sessions[sessionId]?.streaming)?.text.length ?? 0);
+  const streamingText = useSessionStore((s) => (transcript ? transcript.streaming : s.sessions[sessionId]?.streaming)?.text ?? '');
+  const streamLen = streamingText.length;
   const hasStreamText = streamLen > 0;
   const reducedMotion = useReduceInterfaceMotion();
   const previousConversation = useRef({ sessionId, rows: conversation, hasStreamText });
@@ -115,6 +134,42 @@ export function MessageList({ sessionId, working, agentName, transcript, onEditM
     overscan: 6,
   });
 
+  const [finding, setFinding] = useState(false);
+  const [query, setQuery] = useState('');
+  const [matchIndex, setMatchIndex] = useState(0);
+  const findInput = useRef<HTMLInputElement>(null);
+  const findScope = useFindInView<HTMLDivElement>(() => {
+    setFinding(true);
+    findInput.current?.focus();
+    findInput.current?.select();
+  });
+  const matches = useMemo(() => {
+    const needle = finding ? query.trim() : '';
+    if (!needle) return [];
+    const found: { row: number; occurrence: number }[] = [];
+    function appendMatches(text: string, row: number) {
+      findText(text, needle).forEach((_, occurrence) => found.push({ row, occurrence }));
+    }
+    conversation.forEach((row, index) => {
+      if (row.kind !== 'message') return;
+      const item = items?.[row.index];
+      const text = item?.kind === 'assistant'
+        ? item.blocks.slice(row.blockStart, row.blockEnd).map((block) => block.text).join('')
+        : item?.kind === 'user' || item?.kind === 'notice' ? item.text : '';
+      appendMatches(text, index);
+    });
+    appendMatches(streamingText, conversation.length);
+    return found;
+  }, [conversation, finding, items, query, streamingText]);
+  const currentMatch = Math.min(matchIndex, matches.length - 1);
+  const matchRow = matches[currentMatch]?.row;
+  const occurrence = matches[currentMatch]?.occurrence;
+  useLayoutEffect(() => {
+    if (matchRow === undefined) return;
+    stick.current = false;
+    v.scrollToIndex(matchRow, { align: 'center' });
+  }, [matchRow, query, stick, v]);
+
   // Auto-scroll to the bottom while the user is at the bottom.
   useEffect(() => {
     if (stick.current) v.scrollToIndex(total - 1, { align: 'end' });
@@ -134,6 +189,26 @@ export function MessageList({ sessionId, working, agentName, transcript, onEditM
   }, []);
 
   const rows = v.getVirtualItems();
+  const matchMounted = rows.some((row) => row.index === matchRow);
+  useLayoutEffect(() => {
+    if (!matchMounted || occurrence === undefined || typeof Highlight === 'undefined' || !CSS.highlights) return;
+    const viewport = parentRef.current;
+    const row = innerRef.current?.querySelector<HTMLElement>(`[data-index="${matchRow}"]`);
+    if (!row || !viewport || row.closest('[inert], [hidden]')) return;
+    const range = renderedMatch(row, query.trim(), occurrence);
+    if (!range) return;
+    const name = 'conversation-find';
+    const highlight = CSS.highlights.get(name) ?? new Highlight();
+    highlight.add(range);
+    CSS.highlights.set(name, highlight);
+
+    const bounds = range.getBoundingClientRect?.();
+    const frame = viewport.getBoundingClientRect();
+    if (bounds?.height && (bounds.top < frame.top || bounds.bottom > frame.bottom)) {
+      viewport.scrollTop += bounds.top - frame.top - viewport.clientHeight / 2;
+    }
+    return () => { highlight.delete(range); };
+  }, [items, matchMounted, matchRow, occurrence, query, streamingText]);
   const [hiddenMessageIndex, setHiddenMessageIndex] = useState<number | null>(null);
   const lastPreviewIndex = useRef<number | null>(null);
   function showPreview(index: number | null) {
@@ -172,8 +247,16 @@ export function MessageList({ sessionId, working, agentName, transcript, onEditM
   const pinnedMessage = pinnedRow?.kind === 'message' ? items?.[pinnedRow.index] : undefined;
 
   return (
-    <MessageScroller>
-      {pinnedMessage?.kind === 'user' && hiddenMessageIndex !== null && (
+    <MessageScroller ref={findScope} data-find-in-view="">
+      {finding && (
+        <FindBar input={findInput} label="Find in conversation" query={query}
+          status={matches.length ? `${currentMatch + 1} of ${matches.length} matches` : query.trim() ? 'No matches' : ''}
+          canNavigate={matches.length > 0}
+          onChange={(value) => { setQuery(value); setMatchIndex(0); }}
+          onMove={(direction) => setMatchIndex((currentMatch + direction + matches.length) % matches.length)}
+          onClose={() => { setFinding(false); parentRef.current?.focus({ preventScroll: true }); }} />
+      )}
+      {!finding && pinnedMessage?.kind === 'user' && hiddenMessageIndex !== null && (
         <div className={`${COLUMN} pointer-events-none absolute inset-x-0 top-0 z-10 py-1.5`}>
           <Button
             variant="outline"
@@ -235,7 +318,7 @@ export function MessageList({ sessionId, working, agentName, transcript, onEditM
                   ) : entry ? (
                     <Row transcript={transcript} sessionId={sessionId} index={entry.index} blockStart={entry.blockStart} blockEnd={entry.blockEnd}
                       startsReply={startsReply} onSelect={selectImage} openFile={openFile} onEditMessage={onEditMessage}
-                      rowKey={entry.key} onFork={entry.key === forkRow ? onFork : undefined} open={disclosures.get(entry.key)} setOpen={setOpen} />
+                      rowKey={entry.key} onFork={transcript ? undefined : onFork} open={disclosures.get(entry.key)} setOpen={setOpen} />
                   ) : (
                     <Message>
                       <MessageContent>
@@ -266,7 +349,7 @@ const Row = memo(function Row({ transcript, sessionId, index, blockStart, blockE
   sessionId: string;
   startsReply: boolean;
   rowKey: string;
-  onFork?: () => Promise<void>;
+  onFork?: (throughSeq: number) => Promise<void>;
   onEditMessage?: (text: string, seq: number) => void;
   open?: boolean;
   setOpen: (key: string, open: boolean) => void;
@@ -275,7 +358,8 @@ const Row = memo(function Row({ transcript, sessionId, index, blockStart, blockE
 }) {
   const item = useSessionStore((s) => (transcript ? transcript.items : s.sessions[sessionId]?.items)?.[index]);
   if (!item) return null;
-  const seq = item.kind === 'user' ? item.seq : undefined;
+  const seq = item.kind === 'user' || item.kind === 'assistant' ? item.seq : undefined;
+  const fork = seq != null && onFork ? () => onFork(seq) : undefined;
   const text = item.kind === 'user' ? item.text : item.kind === 'assistant'
     ? item.blocks.slice(blockStart, blockEnd).filter((block) => block.kind === 'text').map((block) => block.text).join('\n\n')
     : '';
@@ -286,8 +370,8 @@ const Row = memo(function Row({ transcript, sessionId, index, blockStart, blockE
         <MessageContent>
           <ItemView item={item} sessionId={sessionId} blockStart={blockStart} blockEnd={blockEnd} onSelect={onSelect} openFile={openFile}
             disclosure={{ open, onOpenChange: (next) => setOpen(rowKey, next) }} />
-          {text.trim() && <MessageActions text={text} onEdit={seq != null && !transcript && onEditMessage
-              ? () => onEditMessage(text, seq) : undefined} onFork={onFork} />}
+          {(text.trim() || fork) && <MessageActions text={text} onEdit={item.kind === 'user' && text.trim() && seq != null && !transcript && onEditMessage
+              ? () => onEditMessage(text, seq) : undefined} onFork={fork} />}
         </MessageContent>
       </Message>
     </>
@@ -316,11 +400,11 @@ function MessageActions({ text, onEdit, onFork }: { text: string; onEdit?: () =>
   return (
     <TooltipProvider delayDuration={300}>
       <MessageFooter className="gap-1 px-0">
-        <Tooltip content={copied ? 'Copied' : 'Copy message'}>
+        {text.trim() && <Tooltip content={copied ? 'Copied' : 'Copy message'}>
           <Button type="button" variant="ghost" size="icon-sm" aria-label={copied ? 'Copied' : 'Copy message'} onClick={copy}>
             {copied ? <Check /> : <Copy />}
           </Button>
-        </Tooltip>
+        </Tooltip>}
         {onFork && (
           <Tooltip content="Fork conversation">
             <Button type="button" variant="ghost" size="icon-sm" aria-label="Fork conversation" disabled={forking} onClick={async () => {

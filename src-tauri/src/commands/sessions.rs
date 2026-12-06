@@ -404,7 +404,7 @@ pub async fn session_edit_prompt(st: St<'_>, id: String, before_seq: u64, text: 
 }
 
 #[tauri::command]
-pub async fn session_fork(st: St<'_>, id: String, request_id: String) -> AppResult<Session> {
+pub async fn session_fork(st: St<'_>, id: String, request_id: String, through_seq: Option<u64>) -> AppResult<Session> {
     let compact_id = request_id.replace('-', "");
     if request_id.len() != 36 || compact_id.len() != 32 || !compact_id.bytes().all(|byte| byte.is_ascii_hexdigit()) {
         return Err(AppError::new("bad_request_id", "Invalid fork request ID."));
@@ -431,7 +431,11 @@ pub async fn session_fork(st: St<'_>, id: String, request_id: String) -> AppResu
         }
         source
     };
-    let reply = agent::command(&st, &id, json!({"cmd": "fork_session"}))
+    let command = match through_seq {
+        Some(seq) => json!({"cmd": "fork_session_at", "through_seq": seq}),
+        None => json!({"cmd": "fork_session"}),
+    };
+    let reply = agent::command(&st, &id, command)
         .await.map_err(upgrade_session_command_error)?;
     let state = st.inner().clone();
     tokio::task::spawn_blocking(move || {

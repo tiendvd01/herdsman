@@ -363,7 +363,7 @@ async fn send_command(stream: UnixStream, sid: &str, mut cmd: Value) -> AppResul
     let expected_reply = match cmd["cmd"].as_str() {
         Some("list_models") => "models",
         Some("list_commands") => "commands",
-        Some("fork_session") => "forked",
+        Some("fork_session" | "fork_session_at") => "forked",
         Some("side_question") => "side_answer",
         Some("read_subagent_output") => "subagent_output",
         Some("list_background_tasks") => "background_tasks",

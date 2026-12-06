@@ -10,6 +10,8 @@ import { isTauri } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
 import { effectiveShortcut, matchShortcut, runTabShortcut, shortcutLabel, syncShortcutMenu, tabPositions, useShortcutBindings } from '@/lib/keyboardShortcuts';
 import type { ShortcutId } from '@/lib/keyboardShortcuts';
+import { openFindInView } from '@/lib/findInView';
+import { IS_MAC } from '@/lib/platform';
 import { runZoomAction } from '@/lib/zoomShortcuts';
 import { api, errMsg } from '@/lib/api';
 import { cycleTheme, openClaudeConversation, openStoredSession, openWorkspaceInZed } from '@/lib/actions';
@@ -44,6 +46,13 @@ export function CommandDialog() {
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.isComposing || e.defaultPrevented || document.querySelector('[data-record-shortcut]')) return;
+      const find = (e.code === 'KeyF' || e.key?.toLowerCase() === 'f') && !e.altKey && !e.shiftKey
+        && (IS_MAC ? e.metaKey && !e.ctrlKey : e.ctrlKey && !e.metaKey);
+      if (find && !isDialogOpen() && openFindInView(e.target)) {
+        e.preventDefault();
+        e.stopPropagation();
+        return;
+      }
       const id = matchShortcut(e);
       if (!id) return;
       const ui = useUiStore.getState();

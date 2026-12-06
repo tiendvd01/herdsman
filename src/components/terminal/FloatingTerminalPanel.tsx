@@ -33,6 +33,7 @@ export function FloatingTerminalPanel({ terminal, terminals, position, onMove, o
 
     function minimizeOnEscape(event: KeyboardEvent) {
       if (event.isComposing || (event.key !== 'Escape' && event.code !== 'Escape')) return;
+      if (event.target instanceof Element && event.target.closest('[role="search"]')) return;
       event.preventDefault();
       event.stopPropagation();
       onHide();
