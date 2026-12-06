@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
+import { lazy, Suspense, useId, useLayoutEffect, useRef, useState } from 'react';
 import { useIsMutating, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { ChevronDown, ChevronUp, Pencil, Plus, SquareTerminal, X } from 'lucide-react';
 import { ResizeHandle } from '@/components/layout/ResizeHandle';
@@ -18,7 +18,6 @@ const WorkspaceTerminal = lazy(() => import('./WorkspaceTerminal'));
 export function useWorkspaceTerminals(workspaceId: string | undefined, visible: boolean) {
   const queryKey = qk.workspaceTerminals(workspaceId ?? '');
   const createKey = [...queryKey, 'create'];
-  const initialized = useRef<string>();
   const client = useQueryClient();
   const [selected, setSelected] = useState<string>();
   const list = useQuery({
@@ -57,16 +56,7 @@ export function useWorkspaceTerminals(workspaceId: string | undefined, visible: 
     onError: (error) => toast(errMsg(error), 'error'),
   });
 
-  const { mutate: spawn } = create;
   const creating = useIsMutating({ mutationKey: createKey }) > 0;
-  useEffect(() => {
-    if (!workspaceId || initialized.current !== workspaceId) initialized.current = undefined;
-    if (!visible || !workspaceId || initialized.current || !list.isSuccess || list.isFetching || creating) return;
-    // Closing the last shell should leave the workspace empty until it is reopened.
-    initialized.current = workspaceId;
-    if (list.data.length === 0) spawn(workspaceId);
-  }, [workspaceId, visible, list.isSuccess, list.isFetching, list.data, creating, spawn]);
-
   return { terminals, active, setSelected, list, create, close, creating };
 }
 
@@ -152,7 +142,7 @@ export function WorkspaceTerminalPanel({ workspaceId, visible, terminals, active
                       title={`Delete ${name}`} disabled={close.isPending} className="size-6 shrink-0"
                       onClick={() => close.mutate({ id: workspaceId, address }, {
                         onSuccess: () => {
-                          if (terminals.length === 1) add.current?.focus();
+                          if (terminals.length === 1) requestAnimationFrame(() => add.current?.focus());
                         },
                       })}>
                       <X aria-hidden="true" />
@@ -162,10 +152,17 @@ export function WorkspaceTerminalPanel({ workspaceId, visible, terminals, active
               })}
             </TabsList>
           )}
-          <Button ref={add} variant="ghost" size="icon-sm" aria-label="New terminal" title="New terminal"
-            className="shrink-0" disabled={creating} onClick={createTerminal}>
-            <Plus aria-hidden="true" />
-          </Button>
+          {active ? (
+            <Button variant="ghost" size="icon-sm" aria-label="New terminal" title="New terminal"
+              className="shrink-0" disabled={creating} onClick={createTerminal}>
+              <Plus aria-hidden="true" />
+            </Button>
+          ) : !open && (
+            <Button ref={add} variant="ghost" size="xs" disabled={creating || list.isPending} onClick={createTerminal}>
+              <Plus aria-hidden="true" />
+              Create terminal
+            </Button>
+          )}
         </header>
         <div id={id} hidden={!open} className={cn('min-h-0 flex-1 border-t border-border', open && 'flex flex-col')}>
           {(create.error || list.error) && (
@@ -175,7 +172,7 @@ export function WorkspaceTerminalPanel({ workspaceId, visible, terminals, active
             creating || list.isFetching || list.isPending
               ? <Spinner label="Opening terminal" className="m-3 text-muted-foreground" />
               : <div className="flex flex-1 items-center justify-center">
-                  <Button variant="outline" size="sm" onClick={createTerminal}>Open terminal</Button>
+                  <Button ref={add} variant="outline" size="sm" onClick={createTerminal}>Create terminal</Button>
                 </div>
           )}
           {terminals.map((terminal) => (

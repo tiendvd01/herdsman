@@ -179,10 +179,12 @@ describe('workspace launcher', () => {
     renderWorkspace();
     const sidePanel = within(screen.getByRole('complementary', { name: 'Side panel' }));
     const panel = within(sidePanel.getByRole('region', { name: 'Workspace terminal panel' }));
+    const create = await panel.findByRole('button', { name: 'Create terminal' });
+    await waitFor(() => expect(create).toHaveProperty('disabled', false));
+    expect(api.workspaceTerminalCreate).not.toHaveBeenCalled();
+    fireEvent.click(create);
     const first = await panel.findByRole('tab', { name: 'Terminal 1' });
     expect(api.workspaceTerminalCreate).toHaveBeenCalledExactlyOnceWith('w1');
-    expect(within(panel.getByRole('tablist')).getByRole('tab', { name: 'Terminal 1' })).toBe(first);
-    fireEvent.click(panel.getByRole('button', { name: 'Terminal', expanded: false }));
     const workspaceTabs = within(screen.getByRole('tablist', { name: 'Workspace tabs' }));
     const connection = await panel.findByText('Connected to t1');
     expect(workspaceTabs.queryByRole('tab', { name: /Terminal/ })).toBeNull();
@@ -226,10 +228,14 @@ describe('workspace launcher', () => {
     renderWorkspace();
     const panel = within(screen.getByRole('region', { name: 'Workspace terminal panel' }));
     fireEvent.click(panel.getByRole('button', { name: 'Terminal', expanded: false }));
+    const create = await panel.findByRole('button', { name: 'Create terminal' });
+    await waitFor(() => expect(create).toHaveProperty('disabled', false));
+    expect(api.workspaceTerminalCreate).not.toHaveBeenCalled();
+    fireEvent.click(create);
     expect(await panel.findByText('Error: Shell unavailable')).toBeTruthy();
     expect(panel.getByRole('button', { name: 'Terminal', expanded: true })).toBeTruthy();
     expect(api.workspaceTerminalCreate).toHaveBeenCalledTimes(1);
-    fireEvent.click(panel.getByRole('button', { name: 'Open terminal' }));
+    fireEvent.click(panel.getByRole('button', { name: 'Create terminal' }));
     expect(await panel.findByText('Connected to t1')).toBeTruthy();
   });
 
@@ -239,6 +245,7 @@ describe('workspace launcher', () => {
     const panel = within(region);
     const toggle = panel.getByRole('button', { name: 'Terminal', expanded: false });
     fireEvent.click(toggle);
+    fireEvent.click(await panel.findByRole('button', { name: 'Create terminal' }));
     await panel.findByText('Connected to t1');
     const handle = panel.getByRole('separator', { name: 'Resize terminal panel' });
     const initialHeight = parseFloat(region.style.height);
@@ -256,17 +263,22 @@ describe('workspace launcher', () => {
     expect(region.style.height).toBe(adjustedHeight);
   });
 
-  it('creates the first terminal while the entire right sidebar is closed', async () => {
+  it('offers terminal creation when an empty workspace sidebar is opened', async () => {
     useUiStore.setState({ rightOpen: false });
     renderWorkspace();
     expect(screen.queryByRole('region', { name: 'Workspace terminal panel' })).toBeNull();
-    await waitFor(() => expect(api.workspaceTerminalCreate).toHaveBeenCalledExactlyOnceWith('w1'));
+    await waitFor(() => expect(api.workspaceTerminalList).toHaveBeenCalledWith('w1'));
+    expect(api.workspaceTerminalCreate).not.toHaveBeenCalled();
 
     fireEvent.click(screen.getByRole('button', { name: 'Show side panel' }));
     const panel = within(await screen.findByRole('region', { name: 'Workspace terminal panel' }));
-    expect(await panel.findByRole('tab', { name: 'Terminal 1' })).toBeTruthy();
     expect(panel.getByRole('button', { name: 'Terminal', expanded: false })).toBeTruthy();
-    expect(api.workspaceTerminalCreate).toHaveBeenCalledTimes(1);
+    expect(panel.queryByRole('tab')).toBeNull();
+    const create = await panel.findByRole('button', { name: 'Create terminal' });
+    await waitFor(() => expect(create).toHaveProperty('disabled', false));
+    fireEvent.click(create);
+    expect(await panel.findByRole('tab', { name: 'Terminal 1' })).toBeTruthy();
+    expect(api.workspaceTerminalCreate).toHaveBeenCalledExactlyOnceWith('w1');
   });
 
   it('opens a terminal for the selected workspace and keeps its list separate', async () => {
@@ -279,6 +291,9 @@ describe('workspace launcher', () => {
 
     act(() => useUiStore.getState().selectWorkspace('p1', 'w2'));
     expect(screen.queryByTitle('existing')).toBeNull();
+    expect(api.workspaceTerminalCreate).not.toHaveBeenCalled();
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Create terminal' })).toHaveProperty('disabled', false));
+    fireEvent.click(screen.getByRole('button', { name: 'Create terminal' }));
     await waitFor(() => expect(api.workspaceTerminalCreate).toHaveBeenCalledWith('w2'));
     expect(api.workspaceTerminalList).toHaveBeenCalledWith('w2');
     expect(api.workspaceTerminalStop).not.toHaveBeenCalled();
@@ -288,7 +303,8 @@ describe('workspace launcher', () => {
     renderWorkspace();
     const sidePanel = within(screen.getByRole('complementary', { name: 'Side panel' }));
     const terminalPanel = within(sidePanel.getByRole('region', { name: 'Workspace terminal panel' }));
-    fireEvent.click(terminalPanel.getByRole('button', { name: 'Terminal', expanded: false }));
+    await waitFor(() => expect(terminalPanel.getByRole('button', { name: 'Create terminal' })).toHaveProperty('disabled', false));
+    fireEvent.click(terminalPanel.getByRole('button', { name: 'Create terminal' }));
     const terminal = await screen.findByRole('tab', { name: 'Terminal 1' });
     expect(await screen.findByText('Connected to t1')).toBeTruthy();
 
@@ -315,6 +331,9 @@ describe('workspace launcher', () => {
   it('renames and deletes an inactive terminal from the collapsed panel', async () => {
     renderWorkspace();
     const panel = within(screen.getByRole('region', { name: 'Workspace terminal panel' }));
+    const create = panel.getByRole('button', { name: 'Create terminal' });
+    await waitFor(() => expect(create).toHaveProperty('disabled', false));
+    fireEvent.click(create);
     const first = await panel.findByRole('tab', { name: 'Terminal 1' });
     fireEvent.click(panel.getByRole('button', { name: 'New terminal' }));
     await panel.findByRole('tab', { name: 'Terminal 2', selected: true });
@@ -341,7 +360,8 @@ describe('workspace launcher', () => {
     renderWorkspace();
     const sidePanel = within(screen.getByRole('complementary', { name: 'Side panel' }));
     const terminalPanel = within(sidePanel.getByRole('region', { name: 'Workspace terminal panel' }));
-    fireEvent.click(terminalPanel.getByRole('button', { name: 'Terminal', expanded: false }));
+    await waitFor(() => expect(terminalPanel.getByRole('button', { name: 'Create terminal' })).toHaveProperty('disabled', false));
+    fireEvent.click(terminalPanel.getByRole('button', { name: 'Create terminal' }));
     const close = await screen.findByRole('button', { name: 'Delete Terminal 1' });
     fireEvent.click(close);
     expect(await screen.findByText('Error: Stop failed')).toBeTruthy();
