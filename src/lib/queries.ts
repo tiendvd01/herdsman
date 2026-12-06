@@ -4,6 +4,7 @@ import { api } from './api';
 export const qk = {
   appInfo: ['appInfo'] as const,
   projects: ['projects'] as const,
+  removedProjects: ['projects', 'removed'] as const,
   workspaces: (projectId: string, archived = false) => ['workspaces', projectId, archived] as const,
   allWorkspaces: ['workspaces'] as const,
   sessions: (workspaceId: string) => ['sessions', workspaceId] as const,

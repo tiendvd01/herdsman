@@ -1,10 +1,11 @@
-// Add a project: pick a folder on this machine and give it a display name.
 import { useEffect, useState } from 'react';
 import { open as openDialog } from '@tauri-apps/plugin-dialog';
-import { useQueryClient } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Dialog, DialogContent, DialogFooter, DialogHeader } from '@/components/ui/dialog';
 import { Button } from '@/components/ui/button';
 import { Input, Label } from '@/components/ui/input';
+import { DeleteProjectDialog } from './DeleteProjectDialog';
+import type { Project } from '@/lib/types';
 import { toast } from '@/components/ui/toast';
 import { api, errMsg } from '@/lib/api';
 import { qk } from '@/lib/queries';
@@ -14,6 +15,8 @@ const baseName = (p: string) => p.replace(/[/\\]+$/, '').split(/[/\\]/).pop() ??
 
 export function AddProjectDialog({ open, onOpenChange }: { open: boolean; onOpenChange: (o: boolean) => void }) {
   const qc = useQueryClient();
+  const saved = useQuery({ queryKey: qk.removedProjects, queryFn: api.removedProjects, enabled: open });
+  const [deleting, setDeleting] = useState<Project | null>(null);
   const [path, setPath] = useState('');
   const [name, setName] = useState('');
   const [nameTouched, setNameTouched] = useState(false);
@@ -38,24 +41,21 @@ export function AddProjectDialog({ open, onOpenChange }: { open: boolean; onOpen
     if (typeof dir === 'string') changePath(dir);
   }
 
-  async function submit(e: React.FormEvent) {
-    e.preventDefault();
-    if (!path.trim()) return;
+  async function add(save: () => Promise<Project>) {
+    if (busy) return;
     setBusy(true);
     setErr(null);
     try {
-      let p = await api.projectAdd(path.trim());
-      const display = name.trim();
-      if (display && display !== p.name) p = await api.projectRename(p.id, display);
-      qc.invalidateQueries({ queryKey: qk.projects });
-      qc.invalidateQueries({ queryKey: qk.workspaces(p.id) });
-      qc.invalidateQueries({ queryKey: qk.workspaces(p.id, true) });
+      const p = await save();
+      qc.invalidateQueries({ queryKey: qk.allWorkspaces });
+      qc.invalidateQueries({ queryKey: qk.historySessions });
       useUiStore.getState().selectWorkspace(p.id, null);
       toast(`Added project ${p.name}`);
       onOpenChange(false);
     } catch (x) {
       setErr(errMsg(x));
     } finally {
+      qc.invalidateQueries({ queryKey: qk.projects });
       setBusy(false);
     }
   }
@@ -63,8 +63,48 @@ export function AddProjectDialog({ open, onOpenChange }: { open: boolean; onOpen
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="w-[min(440px,calc(100%-32px))]">
-        <DialogHeader title="Add project" description="A project is a folder on this machine. Each workspace in the project uses this folder or a worktree of it." />
-        <form onSubmit={submit} className="flex flex-col gap-4">
+        <DialogHeader title="Projects" description="Restore a removed project or add a folder from this machine." />
+        <section aria-labelledby="saved-projects" className="flex flex-col gap-2">
+          <h3 id="saved-projects" className="text-sm font-medium">Removed projects</h3>
+          {saved.isPending && <p role="status" className="text-sm text-muted-foreground">Loading projects…</p>}
+          {saved.isError && (
+            <div className="flex items-center gap-2">
+              <p role="alert" className="text-sm">Could not load removed projects.</p>
+              <Button size="sm" variant="outline" onClick={() => saved.refetch()}>Retry</Button>
+            </div>
+          )}
+          {saved.isSuccess && saved.data.length === 0 && <p className="text-sm text-muted-foreground">No removed projects.</p>}
+          {saved.data && saved.data.length > 0 && (
+            <ul className="flex max-h-48 flex-col gap-2 overflow-y-auto">
+              {saved.data.map((project) => (
+                <li key={project.id} className="flex items-center gap-2 py-1">
+                  <div className="min-w-0 flex-1">
+                    <p className="truncate text-sm font-medium" title={project.name}>{project.name}</p>
+                    <p className="truncate text-xs text-muted-foreground" title={project.path}>{project.path}</p>
+                    {project.missing && <p className="text-xs text-muted-foreground">Folder missing</p>}
+                  </div>
+                  <Button size="sm" variant="outline" aria-label={`Restore ${project.name}`}
+                    disabled={busy} onClick={() => void add(() => api.projectRestore(project.id))}>
+                    Restore
+                  </Button>
+                  <Button size="sm" variant="outline" aria-label={`Delete ${project.name}`}
+                    disabled={busy} onClick={() => setDeleting(project)}>
+                    Delete
+                  </Button>
+                </li>
+              ))}
+            </ul>
+          )}
+        </section>
+        <form onSubmit={(e) => {
+          e.preventDefault();
+          if (!path.trim()) return;
+          void add(async () => {
+            const project = await api.projectAdd(path.trim());
+            const display = name.trim();
+            return display && display !== project.name ? api.projectRename(project.id, display) : project;
+          });
+        }} className="flex flex-col gap-4">
           <div className="flex flex-col gap-2">
             <Label htmlFor="project-path">Folder path</Label>
             <div className="flex gap-2">
@@ -96,6 +136,7 @@ export function AddProjectDialog({ open, onOpenChange }: { open: boolean; onOpen
             </Button>
           </DialogFooter>
         </form>
+        {deleting && <DeleteProjectDialog project={deleting} open permanent onOpenChange={() => setDeleting(null)} />}
       </DialogContent>
     </Dialog>
   );

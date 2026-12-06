@@ -216,9 +216,11 @@ export const api = {
   mcpNativeToggle: (projectId: string, name: string, enabled: boolean) =>
     invoke<void>('mcp_native_toggle', { projectId, name, enabled }),
   projectList: () => invoke<Project[]>('project_list'),
+  removedProjects: () => invoke<Project[]>('project_list', { removed: true }),
   projectAdd: (path: string) => invoke<Project>('project_add', { path }),
+  projectRestore: (id: string) => invoke<Project>('project_restore', { id }),
   projectRename: (id: string, name: string) => invoke<Project>('project_rename', { id, name }),
-  projectDelete: (id: string) => invoke<void>('project_delete', { id, confirm: true }),
+  projectDelete: (id: string, permanent = false) => invoke<void>('project_delete', { id, confirm: true, permanent }),
 
   workspaceList: (projectId?: string, includeArchived = false) =>
     invoke<Workspace[]>('workspace_list', { projectId, includeArchived }),

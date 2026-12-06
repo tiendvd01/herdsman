@@ -91,15 +91,15 @@ export function Sidebar({ pullRequestsByProject }: { pullRequestsByProject?: Rec
           ) : <div className="mx-2 flex min-h-0 flex-1 flex-col py-1">
             <div className="flex h-8 shrink-0 items-center justify-between pl-2">
               <span className="text-sm font-medium text-muted-foreground">Projects</span>
-              <Tooltip content="New project">
-                <Button variant="muted" size="icon-sm" aria-label="New project" onClick={() => ui().setAddProjectOpen(true)}>
+              <Tooltip content="Add or manage projects">
+                <Button variant="muted" size="icon-sm" aria-label="Add or manage projects" onClick={() => ui().setAddProjectOpen(true)}>
                   <Plus />
                 </Button>
               </Tooltip>
             </div>
             <nav data-reorder-scroll className="-mx-1 flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto px-1" aria-label="Projects">
               {projects.length === 0 ? (
-                <p className="px-2 py-6 text-center text-xs text-muted-foreground">No projects yet. Click + and pick a folder on this machine.</p>
+                <p className="px-2 py-6 text-center text-xs text-muted-foreground">No projects yet. Click + to add or restore a project.</p>
               ) : (
                 projectOrder.order.map((id) => <ProjectNode key={id} project={projectsById.get(id)!} reorder={projectOrder} pulls={pullRequestsByProject?.[id]} />)
               )}
@@ -145,7 +145,7 @@ function FocusProjectSwitcher({ project, projects }: { project: Project; project
           </DropdownMenuItem>
         ))}
         <DropdownMenuSeparator />
-        <DropdownMenuItem onSelect={() => useUiStore.getState().setAddProjectOpen(true)}><Plus /> New project</DropdownMenuItem>
+        <DropdownMenuItem onSelect={() => useUiStore.getState().setAddProjectOpen(true)}><Plus /> Add or manage projects</DropdownMenuItem>
       </DropdownMenuContent>
     </DropdownMenu>
   );

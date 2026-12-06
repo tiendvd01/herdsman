@@ -16,6 +16,9 @@ vi.mock('@/lib/api', () => ({
   api: {
     appInfo: vi.fn(),
     projectList: vi.fn(),
+    removedProjects: vi.fn(),
+    projectDelete: vi.fn(),
+    projectRestore: vi.fn(),
     workspaceList: vi.fn(),
     workspaceOpenInZed: vi.fn(async () => undefined),
     sessionHistory: vi.fn(async () => []),
@@ -61,7 +64,7 @@ beforeEach(() => {
     hits.filter((h) => (!ws || ws === h.workspace_id) && (!project || project === h.project_id)));
   vi.mocked(api.claudeSearch).mockResolvedValue([]);
   useUiStore.setState({
-    cmdOpen: false, screen: 'projects', sidebarOpen: true, rightOpen: true,
+    cmdOpen: false, addProjectOpen: false, screen: 'projects', sidebarOpen: true, rightOpen: true,
     projectId: 'p1', workspaceId: 'w1', recentWorkspaceIds: [], reopenedWorkspaceIds: [],
     collapsed: { p1: true }, sessionByWorkspace: {}, tempTabs: {},
   });
@@ -75,6 +78,60 @@ function openPalette(showSidebar = false) {
   fireEvent.keyDown(window, { key: 'k', metaKey: true });
   return screen.getByRole('combobox', { name: 'Search sessions, projects or commands' });
 }
+
+it('manages saved projects from the sidebar and requires confirmation to delete', async () => {
+  const removed = projects[1];
+  let saved = [removed];
+  vi.mocked(api.projectList).mockResolvedValue([projects[0]]);
+  vi.mocked(api.removedProjects).mockImplementation(async () => saved);
+  vi.mocked(api.projectDelete).mockImplementation(async (id) => {
+    saved = saved.filter((project) => project.id !== id);
+  });
+
+  render(<QueryClientProvider client={new QueryClient()}><TooltipProvider>
+    <Sidebar />
+  </TooltipProvider></QueryClientProvider>);
+  fireEvent.click(screen.getByRole('button', { name: 'Add or manage projects' }));
+  expect((await screen.findByRole<HTMLButtonElement>('button', { name: 'Restore Remote' })).disabled).toBe(false);
+
+  fireEvent.click(screen.getByRole('button', { name: 'Delete Remote' }));
+  let confirmation = screen.getByRole('alertdialog');
+  expect(confirmation.textContent).toContain('Permanently delete “Remote”?');
+  expect(api.projectDelete).not.toHaveBeenCalled();
+  fireEvent.click(within(confirmation).getByRole('button', { name: 'Cancel' }));
+  expect(api.projectDelete).not.toHaveBeenCalled();
+
+  fireEvent.click(screen.getByRole('button', { name: 'Delete Remote' }));
+  confirmation = screen.getByRole('alertdialog');
+  fireEvent.click(within(confirmation).getByRole('button', { name: 'Delete permanently' }));
+  await waitFor(() => expect(api.projectDelete).toHaveBeenCalledWith(removed.id, true));
+  await waitFor(() => {
+    expect(screen.getByRole('dialog', { name: 'Projects' })).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Delete Remote' })).toBeNull();
+  });
+});
+
+it('restores an inactive project to the sidebar by ID', async () => {
+  const removed = projects[1];
+  vi.mocked(api.projectList).mockResolvedValue([projects[0]]);
+  vi.mocked(api.removedProjects).mockResolvedValue([removed]);
+  vi.mocked(api.projectRestore).mockImplementation(async () => {
+    vi.mocked(api.projectList).mockResolvedValue(projects);
+    vi.mocked(api.removedProjects).mockResolvedValue([]);
+    return removed;
+  });
+
+  render(<QueryClientProvider client={new QueryClient()}><TooltipProvider>
+    <Sidebar />
+  </TooltipProvider></QueryClientProvider>);
+  fireEvent.click(screen.getByRole('button', { name: 'Add or manage projects' }));
+  fireEvent.click(await screen.findByRole('button', { name: 'Restore Remote' }));
+
+  const sidebarProjects = screen.getByRole('navigation', { name: 'Projects', hidden: true });
+  expect(await within(sidebarProjects).findByText('Remote')).toBeTruthy();
+  expect(api.projectRestore).toHaveBeenCalledWith(removed.id);
+  expect(useUiStore.getState().projectId).toBe(removed.id);
+});
 
 describe('CommandDialog', () => {
   it('routes Find to the selected tab or the focused floating terminal', () => {

@@ -32,7 +32,7 @@ import { FileLink, fileParts, fileReference, type OpenFile } from './fileLinks';
 import { ToolCard } from './ToolCard';
 import { hcSubagentStatus, SubagentTrace } from '@/components/panels/SubagentTrace';
 
-export const COLUMN = 'mx-auto w-full max-w-[768px] px-6';
+export const COLUMN = 'mx-auto w-full max-w-[1368px] px-6';
 function attachmentCountLabel(attachments: ChatAttachment[]) {
   const name = attachments.some(({ kind }) => kind === 'file') ? 'attachment' : 'image';
   return `${attachments.length} ${name}${attachments.length === 1 ? '' : 's'}`;

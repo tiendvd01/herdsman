@@ -83,8 +83,12 @@ fn project_row(r: &Row) -> rusqlite::Result<Project> {
 }
 
 pub fn project_list(c: &Connection) -> AppResult<Vec<Project>> {
-    let mut st = c.prepare("SELECT id, name, path, sort, created_at FROM projects WHERE removed_at IS NULL ORDER BY sort, created_at")?;
-    let rows = st.query_map([], project_row)?.collect::<Result<Vec<_>, _>>()?;
+    project_list_by_status(c, false)
+}
+
+pub fn project_list_by_status(c: &Connection, removed: bool) -> AppResult<Vec<Project>> {
+    let mut st = c.prepare("SELECT id, name, path, sort, created_at FROM projects WHERE (removed_at IS NOT NULL) = ?1 ORDER BY sort, created_at")?;
+    let rows = st.query_map([removed], project_row)?.collect::<Result<Vec<_>, _>>()?;
     Ok(rows)
 }
 
@@ -100,8 +104,7 @@ pub fn project_add(c: &Connection, name: &str, path: &str) -> AppResult<Project>
     ).optional()?;
     if let Some((id, removed)) = existing {
         if removed {
-            c.execute("UPDATE projects SET removed_at = NULL WHERE id = ?1", [&id])?;
-            return project_get(c, &id);
+            return project_restore(c, &id);
         }
         return Err(AppError::new("already_exists", "This folder is already a project"));
     }
@@ -121,6 +124,32 @@ pub fn project_rename(c: &Connection, id: &str, name: &str) -> AppResult<Project
 
 pub fn project_delete(c: &Connection, id: &str) -> AppResult<()> {
     c.execute("UPDATE projects SET removed_at = ?2 WHERE id = ?1", params![id, now_ms()])?;
+    Ok(())
+}
+
+pub fn project_restore(c: &Connection, id: &str) -> AppResult<Project> {
+    c.execute("UPDATE projects SET removed_at = NULL WHERE id = ?1", [id])?;
+    project_get(c, id)
+}
+
+pub fn project_require_removed(c: &Connection, id: &str) -> AppResult<()> {
+    let removed: bool = c.query_row(
+        "SELECT removed_at IS NOT NULL FROM projects WHERE id = ?1",
+        [id],
+        |row| row.get(0),
+    )?;
+    if !removed {
+        return Err(AppError::new("project_not_removed", "Only removed projects can be permanently deleted"));
+    }
+    Ok(())
+}
+
+pub fn project_purge(c: &mut Connection, id: &str) -> AppResult<()> {
+    let tx = c.transaction()?;
+    project_require_removed(&tx, id)?;
+    tx.execute("DELETE FROM projects WHERE id = ?1", [id])?;
+    tx.execute("DELETE FROM message_fts WHERE project_id = ?1", [id])?;
+    tx.commit()?;
     Ok(())
 }
 
@@ -656,12 +685,36 @@ mod tests {
 
         project_delete(&c, &project.id).unwrap();
         assert!(project_list(&c).unwrap().is_empty());
+        let saved = project_list_by_status(&c, true).unwrap();
+        assert_eq!(saved[0].id, project.id);
         assert!(workspace_list(&c, Some(&project.id), true).unwrap().is_empty());
 
-        let restored = project_add(&c, &project.name, &project.path).unwrap();
+        let restored = project_restore(&c, &project.id).unwrap();
         assert_eq!(restored.id, project.id);
+        assert!(project_list_by_status(&c, true).unwrap().is_empty());
+        assert_eq!(project_list(&c).unwrap()[0].id, project.id);
         assert_eq!(workspace_list(&c, Some(&restored.id), true).unwrap()[0].id, workspace.id);
         assert_eq!(session_get(&c, &session.id).unwrap().status, "working");
+    }
+
+    #[test]
+    fn purging_project_cascades_and_clears_its_search_index() {
+        let mut c = open_memory().unwrap();
+        let (project, workspace, session) = seed(&c);
+        c.execute(
+            "INSERT INTO message_fts (project_id, workspace_id, session_id, text) VALUES (?1, ?2, ?3, 'example')",
+            params![project.id, workspace.id, session.id],
+        ).unwrap();
+
+        assert!(project_purge(&mut c, &project.id).is_err());
+        project_delete(&c, &project.id).unwrap();
+        project_purge(&mut c, &project.id).unwrap();
+
+        assert!(project_list_by_status(&c, true).unwrap().is_empty());
+        assert!(workspace_get(&c, &workspace.id).is_err());
+        assert!(session_get(&c, &session.id).is_err());
+        let indexed: i64 = c.query_row("SELECT COUNT(*) FROM message_fts", [], |row| row.get(0)).unwrap();
+        assert_eq!(indexed, 0);
     }
 
     #[test]

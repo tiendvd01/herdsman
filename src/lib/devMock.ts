@@ -2,7 +2,7 @@
 // Fakes the backend with @tauri-apps/api/mocks and sample data; never loaded in a build.
 import { mockIPC, mockWindows } from '@tauri-apps/api/mocks';
 import { emit } from '@tauri-apps/api/event';
-import type { Workspace } from './types';
+import type { Project, Workspace } from './types';
 
 const now = Date.now();
 // names of servers Claude loads by itself that the mock project turned off.
@@ -62,6 +62,7 @@ const extraEvents: Record<string, Record<string, unknown>[]> = {};
 let mockSeq = 1000;
 
 export function installDevMock() {
+  let projects: (Project & { removed?: boolean })[] = [{ ...P }, { ...P2 }];
   const fileContents = new Map<string, string>();
   const postscripts = new Map<string, string>();
   const projectBranches = new Map<string, string>();
@@ -80,7 +81,36 @@ export function installDevMock() {
         case 'app_info':
           return { hc_connected: true, hc_version: 'hc 0.1.21', hc_path: '/usr/local/bin/hc', node_path: '/usr/local/bin/node', data_dir: '~' };
         case 'project_list':
-          return [{ ...P }, { ...P2 }];
+          return projects.filter((project) => Boolean(a.removed) === Boolean(project.removed)).map((project) => ({ ...project }));
+        case 'project_add': {
+          const existing = projects.find((project) => project.path === a.path);
+          if (existing && !existing.removed) throw new Error('This folder is already a project');
+          if (existing) {
+            existing.removed = false;
+            return { ...existing };
+          }
+          const project = {
+            id: crypto.randomUUID(), name: a.path.split('/').filter(Boolean).pop() ?? a.path,
+            path: a.path, sort: projects.length, created_at: Date.now(), missing: false,
+          };
+          projects.push(project);
+          return { ...project };
+        }
+        case 'project_restore': {
+          const project = projects.find((project) => project.id === a.id);
+          if (!project) throw new Error('Project not found');
+          project.removed = false;
+          return { ...project };
+        }
+        case 'project_delete': {
+          if (!a.confirm) throw new Error('Confirmation required');
+          if (a.permanent) projects = projects.filter((project) => project.id !== a.id);
+          else {
+            const project = projects.find((project) => project.id === a.id);
+            if (project) project.removed = true;
+          }
+          return null;
+        }
         case 'github_accounts':
           return ['personal-account', 'work-account'];
         case 'project_skill_catalog':
@@ -111,7 +141,7 @@ export function installDevMock() {
         case 'mcp_project_toggle':
           throw new Error('Managing MCP servers requires the desktop app.');
         case 'project_rename': {
-          const pr = [P, P2].find((x) => x.id === a.id);
+          const pr = projects.find((x) => x.id === a.id);
           if (pr) pr.name = a.name;
           return pr ? { ...pr } : null;
         }
@@ -127,7 +157,7 @@ export function installDevMock() {
         case 'workspace_postscript_get':
           return null;
         case 'workspace_list':
-          return WS.filter((w) => (!a.projectId || w.project_id === a.projectId) && (a.includeArchived || !w.archived_at)).map((w) => ({ ...w }));
+          return WS.filter((w) => projects.some((project) => project.id === w.project_id && !project.removed) && (!a.projectId || w.project_id === a.projectId) && (a.includeArchived || !w.archived_at)).map((w) => ({ ...w }));
         case 'workspace_rename': {
           const w = WS.find((x) => x.id === a.id);
           if (w) w.name = a.name;

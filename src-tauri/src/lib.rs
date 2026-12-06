@@ -343,6 +343,7 @@ pub fn run() {
             mcp::mcp_project_toggle,
             mcp::mcp_native_toggle,
             commands::workspaces::project_add,
+            commands::workspaces::project_restore,
             commands::workspaces::project_rename,
             commands::workspaces::project_delete,
             commands::workspaces::workspace_list,

@@ -28,19 +28,26 @@ pub async fn import_startup_worktrees(st: &AppState) -> AppResult<()> {
 }
 
 #[tauri::command]
-pub fn project_list(st: St<'_>) -> AppResult<Vec<Project>> {
-    store::project_list(&st.db.lock())
+pub fn project_list(st: St<'_>, removed: Option<bool>) -> AppResult<Vec<Project>> {
+    store::project_list_by_status(&st.db.lock(), removed.unwrap_or(false))
 }
 
 #[tauri::command]
-pub fn project_add(st: St<'_>, path: String) -> AppResult<Project> {
+pub async fn project_add(st: St<'_>, path: String) -> AppResult<Project> {
     let p = Path::new(&path);
     if !p.is_dir() {
         return Err(AppError::new("not_a_directory", "The path is not a folder"));
     }
     let real = std::fs::canonicalize(p)?;
     let name = real.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_else(|| real.to_string_lossy().to_string());
+    let _lifecycle = crate::workspace_terminal::LIFECYCLE.lock().await;
     store::project_add(&st.db.lock(), &name, &real.to_string_lossy())
+}
+
+#[tauri::command]
+pub async fn project_restore(st: St<'_>, id: String) -> AppResult<Project> {
+    let _lifecycle = crate::workspace_terminal::LIFECYCLE.lock().await;
+    store::project_restore(&st.db.lock(), &id)
 }
 
 #[tauri::command]
@@ -53,13 +60,18 @@ pub fn project_rename(st: St<'_>, id: String, name: String) -> AppResult<Project
 }
 
 #[tauri::command]
-pub async fn project_delete(st: St<'_>, id: String, confirm: bool) -> AppResult<()> {
+pub async fn project_delete(st: St<'_>, id: String, confirm: bool, permanent: Option<bool>) -> AppResult<()> {
     if !confirm {
         return Err(AppError::new("confirm_required", "Confirmation required"));
     }
     let _lifecycle = crate::workspace_terminal::LIFECYCLE.lock().await;
-    kill_live_terminals(&st, "herdsman.project", &id).await?;
-    store::project_delete(&st.db.lock(), &id)
+    if permanent.unwrap_or(false) {
+        store::project_require_removed(&st.db.lock(), &id)?;
+        kill_live_terminals(&st, "herdsman.project", &id).await?;
+        store::project_purge(&mut st.db.lock(), &id)
+    } else {
+        store::project_delete(&st.db.lock(), &id)
+    }
 }
 
 async fn kill_live_terminals(st: &AppState, label: &str, id: &str) -> AppResult<()> {
