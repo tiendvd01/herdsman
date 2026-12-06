@@ -27,6 +27,7 @@ vi.mock('@/components/settings/ProjectSkillsSection', () => ({ ProjectSkillsSect
 vi.mock('@/components/layout/ZoomIndicator', () => ({ ZoomIndicator: () => null }));
 vi.mock('@/lib/zoomShortcuts', () => ({ useZoomEffect: () => {} }));
 vi.mock('@/lib/queries', () => ({
+  useWorkspaces: () => ({ data: [] }),
   useAppInfo: () => ({ data: { hc_connected: true, node_path: '/bin/node' } }),
   useProjects: () => ({ data: [{ id: 'a', name: 'Project A' }, { id: 'b', name: 'Project B' }], isSuccess: true }),
 }));

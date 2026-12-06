@@ -84,8 +84,14 @@ export function WorkspaceMenu({ ws, variant = 'header' }: { ws: Workspace; varia
               Open in Zed
               {isCurrent && <Kbd aria-hidden="true" className="ml-auto">{shortcutLabel(zedShortcut)}</Kbd>}
             </DropdownMenuItem>
-            <DropdownMenuItem disabled={ws.worktree_removed}
-              onSelect={() => useUiStore.getState().openFloatingTerminal(ws.id, ws.project_id)}>
+            <DropdownMenuItem disabled={ws.worktree_removed || ws.archived_at != null}
+              onSelect={() => {
+                const ui = useUiStore.getState();
+                if (!isCurrent) ui.selectWorkspace(ws.project_id, ws.id);
+                ui.setScreen('projects');
+                ui.setRightOpen(true);
+                ui.setWorkspaceTerminalOpen(true);
+              }}>
               Open in Terminal
             </DropdownMenuItem>
           </DropdownMenuGroup>

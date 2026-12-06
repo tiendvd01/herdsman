@@ -61,7 +61,7 @@ async function openMenu(name: string) {
 describe('WorkspaceMenu (sidebar)', () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    useUiStore.setState({ projectId: 'p1', workspaceId: 'open-ws' });
+    useUiStore.setState({ projectId: 'p1', workspaceId: 'open-ws', workspaceTerminalOpen: false });
   });
 
   it('labels the trigger with the workspace name and lists Rename, Archive, Delete workspace', async () => {
@@ -88,6 +88,15 @@ describe('WorkspaceMenu (sidebar)', () => {
     fireEvent.click(screen.getByRole('menuitem', { name: 'Open in Zed' }));
     expect(api.workspaceOpenInZed).toHaveBeenCalledWith('other');
     expect(useUiStore.getState().workspaceId).toBe('open-ws');
+  });
+
+  it('shows the terminal panel for the workspace selected in the menu', async () => {
+    renderMenu(ws('other', 'Refactor store'));
+    await openMenu('Refactor store');
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Open in Terminal' }));
+    expect(useUiStore.getState()).toMatchObject({
+      workspaceId: 'other', screen: 'projects', workspaceTerminalOpen: true,
+    });
   });
 
   it('deleting the open workspace clears the selection', async () => {

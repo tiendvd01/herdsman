@@ -59,8 +59,10 @@ interface UiState {
   addProjectOpen: boolean;
   newWorkspaceFor: string | null;
   screen: Screen;
-  floatingTerminalRequest: { workspaceId: string; projectId: string } | null;
-  openFloatingTerminal: (workspaceId: string, projectId: string) => void;
+  workspaceTerminalNames: Record<string, string>;
+  setWorkspaceTerminalName: (address: string, name?: string) => void;
+  workspaceTerminalOpen: boolean;
+  setWorkspaceTerminalOpen: (open: boolean) => void;
   selectWorkspace: (projectId: string, workspaceId: string | null) => void;
   reopenWorkspace: (projectId: string, workspaceId: string) => void;
   hideReopenedWorkspace: (workspaceId: string) => void;
@@ -140,8 +142,15 @@ export const useUiStore = create<UiState>()(
       addProjectOpen: false,
       newWorkspaceFor: null,
       screen: 'projects',
-      floatingTerminalRequest: null,
-      openFloatingTerminal: (workspaceId, projectId) => set({ floatingTerminalRequest: { workspaceId, projectId } }),
+      workspaceTerminalNames: {},
+      setWorkspaceTerminalName: (address, name) => set((s) => {
+        const workspaceTerminalNames = { ...s.workspaceTerminalNames };
+        if (name) workspaceTerminalNames[address] = name;
+        else delete workspaceTerminalNames[address];
+        return { workspaceTerminalNames };
+      }),
+      workspaceTerminalOpen: false,
+      setWorkspaceTerminalOpen: (open) => set({ workspaceTerminalOpen: open }),
       selectWorkspace: (projectId, workspaceId) => set((s) => ({
         projectId,
         workspaceId,
@@ -238,6 +247,7 @@ export const useUiStore = create<UiState>()(
         rightTab: s.rightTab,
         rightOpen: s.rightOpen,
         rightWidth: s.rightWidth,
+        workspaceTerminalNames: s.workspaceTerminalNames,
         sidebarOpen: s.sidebarOpen,
         sidebarWidth: s.sidebarWidth,
         composerHeight: s.composerHeight,

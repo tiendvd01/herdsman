@@ -181,6 +181,12 @@ export function runTabShortcut(id: ShortcutId) {
   const row = document.querySelector('[data-workspace-tabs]');
   if (row?.closest('[hidden]')) return;
   if (id === 'close-tab') {
+    const terminalPanel = document.activeElement?.closest('[data-workspace-terminal-panel]');
+    if (terminalPanel && !terminalPanel.closest('[hidden]')) {
+      terminalPanel.querySelector('[role="tab"][aria-selected="true"]')?.parentElement
+        ?.querySelector<HTMLButtonElement>('[data-close-tab]')?.click();
+      return;
+    }
     row?.querySelector('[role="tab"][aria-selected="true"]')?.parentElement
       ?.querySelector<HTMLButtonElement>('[data-close-tab]')?.click();
   } else if (id.startsWith('tab-')) {

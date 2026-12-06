@@ -1,8 +1,9 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { CommandDialog } from '@/components/command/CommandDialog';
 import { IS_MAC } from '@/lib/platform';
+import { RightPanel } from '@/components/panels/RightPanel';
 import { WorkspaceView } from '@/components/layout/WorkspaceView';
 import { TooltipProvider } from '@/components/ui/tooltip';
 import { Toaster } from '@/components/ui/toast';
@@ -36,14 +37,18 @@ vi.mock('@/components/terminal/WorkspaceTerminal', () => ({
 function mountWorkspace(empty = false) {
   const client = new QueryClient({ defaultOptions: { queries: { staleTime: Infinity } } });
   client.setQueryData(qk.projects, [{ id: 'p1', name: 'Project' }]);
-  client.setQueryData(qk.workspaces('p1', true), [{ id: 'w1', project_id: 'p1', name: 'Workspace' }]);
+  client.setQueryData(qk.workspaces('p1', true), [
+    { id: 'w1', project_id: 'p1', name: 'Workspace' },
+    { id: 'w2', project_id: 'p1', name: 'Worktree', dir_kind: 'worktree', work_dir: '/worktree' },
+  ]);
+  client.setQueryData(qk.sessions('w2'), []);
   const existing = { id: 's1', hc_terminal: 'agent-t1', title: 'Existing agent', status: 'idle', pinned_tab: true, engine: 'claude' } as Awaited<ReturnType<typeof api.sessionCreate>>;
   const sessions = empty ? [] : [existing];
   client.setQueryData(qk.sessions('w1'), sessions);
   vi.mocked(api.sessionHistory).mockImplementation(async () => [...sessions, ...await Promise.all(vi.mocked(api.sessionCreate).mock.results.map((result) => result.value))]);
   render(
     <QueryClientProvider client={client}>
-      <TooltipProvider><WorkspaceView /><CommandDialog /><Toaster /></TooltipProvider>
+      <TooltipProvider><WorkspaceView /><RightPanel /><CommandDialog /><Toaster /></TooltipProvider>
     </QueryClientProvider>,
   );
 }
@@ -56,8 +61,19 @@ function renderWorkspace() {
 describe('workspace launcher', () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    const terminals: Awaited<ReturnType<typeof api.workspaceTerminalList>> = [];
+    let nextTerminal = 1;
+    vi.mocked(api.workspaceTerminalList).mockImplementation(async () => [...terminals]);
+    vi.mocked(api.workspaceTerminalCreate).mockImplementation(async () => {
+      const terminal = { address: `t${nextTerminal++}`, state: 'live' };
+      terminals.push(terminal);
+      return terminal;
+    });
+    vi.mocked(api.workspaceTerminalStop).mockImplementation(async (_, address) => {
+      terminals.splice(terminals.findIndex((terminal) => terminal.address === address), 1);
+    });
     useUiStore.setState({
-      projectId: 'p1', workspaceId: 'w1', sessionLauncherOpen: false, sessionByWorkspace: { w1: 's1' }, tempTabs: {}, statuses: {},
+      projectId: 'p1', workspaceId: 'w1', rightOpen: true, rightTab: 'history', screen: 'projects', workspaceTerminalOpen: false, workspaceTerminalNames: {}, sessionLauncherOpen: false, sessionByWorkspace: { w1: 's1' }, tempTabs: {}, statuses: {},
     });
   });
 
@@ -81,7 +97,6 @@ describe('workspace launcher', () => {
   });
 
   it.each([
-    ['t', 'Terminal t1'],
     ['1', /New session/],
     ['2', /New session/],
   ] as const)('opens the launcher via the new-session shortcut and selects %s', async (key, tabName) => {
@@ -89,18 +104,15 @@ describe('workspace launcher', () => {
     const shortcut = IS_MAC ? { metaKey: true } : { ctrlKey: true };
     fireEvent.keyDown(trigger, { ...shortcut, code: 'KeyT', key: 't' });
     const menu = screen.getByRole('menu');
+    expect(within(menu).queryByRole('menuitem', { name: 'Terminal' })).toBeNull();
+    fireEvent.keyDown(document.activeElement!, { key: 't' });
     expect(api.sessionCreate).not.toHaveBeenCalled();
-    expect(api.workspaceTerminalCreate).not.toHaveBeenCalled();
 
     expect(menu.contains(document.activeElement)).toBe(true);
     fireEvent.keyDown(document.activeElement!, { key });
     expect(screen.queryByRole('menu')).toBeNull();
     expect((await screen.findByRole('tab', { name: tabName })).getAttribute('aria-selected')).toBe('true');
-    if (key === 't') {
-      expect(api.workspaceTerminalCreate).toHaveBeenCalledWith('w1');
-    } else {
-      expect(api.sessionCreate).toHaveBeenCalledWith('w1', key === '1' ? 'claude' : 'codex', undefined, undefined);
-    }
+    expect(api.sessionCreate).toHaveBeenCalledWith('w1', key === '1' ? 'claude' : 'codex', undefined, undefined);
   });
 
   it('opens and dismisses the menu by keyboard and uses the chosen agent', async () => {
@@ -111,7 +123,6 @@ describe('workspace launcher', () => {
     fireEvent.keyDown(screen.getByRole('menu'), { key: 'Escape' });
     await waitFor(() => expect(document.activeElement).toBe(trigger));
     expect(api.sessionCreate).not.toHaveBeenCalled();
-    expect(api.workspaceTerminalCreate).not.toHaveBeenCalled();
 
     fireEvent.click(trigger, { detail: 0 });
     fireEvent.click(screen.getByRole('menuitem', { name: /Claude Code/ }));
@@ -164,36 +175,121 @@ describe('workspace launcher', () => {
     expect(screen.queryByText('Agent terminal output')).toBeNull();
   });
 
-  it('switches between terminal and agent tabs and closes the live terminal directly', async () => {
-    const trigger = renderWorkspace();
-    fireEvent.keyDown(trigger, { key: 'ArrowDown' });
-    fireEvent.click(screen.getByRole('menuitem', { name: 'Terminal' }));
-    const terminal = await screen.findByRole('tab', { name: 'Terminal t1' });
-    expect(api.workspaceTerminalCreate).toHaveBeenCalledWith('w1');
-    const connection = await screen.findByText('Connected to t1');
+  it('keeps the agent visible while opening, switching and collapsing workspace terminals', async () => {
+    renderWorkspace();
+    const sidePanel = within(screen.getByRole('complementary', { name: 'Side panel' }));
+    const panel = within(sidePanel.getByRole('region', { name: 'Workspace terminal panel' }));
+    const first = await panel.findByRole('tab', { name: 'Terminal 1' });
+    expect(api.workspaceTerminalCreate).toHaveBeenCalledExactlyOnceWith('w1');
+    expect(within(panel.getByRole('tablist')).getByRole('tab', { name: 'Terminal 1' })).toBe(first);
+    fireEvent.click(panel.getByRole('button', { name: 'Terminal', expanded: false }));
+    const workspaceTabs = within(screen.getByRole('tablist', { name: 'Workspace tabs' }));
+    const connection = await panel.findByText('Connected to t1');
+    expect(workspaceTabs.queryByRole('tab', { name: /Terminal/ })).toBeNull();
+    expect(workspaceTabs.getByRole('tab', { name: /Existing agent/, selected: true })).toBeTruthy();
 
-    const shortcut = IS_MAC ? { metaKey: true } : { ctrlKey: true };
-    fireEvent.keyDown(terminal, { ...shortcut, code: 'Digit1' });
+    fireEvent.click(panel.getByRole('button', { name: 'New terminal' }));
+    expect(await panel.findByRole('tab', { name: 'Terminal 2', selected: true })).toBeTruthy();
+    expect(await panel.findByText('Connected to t2')).toBeTruthy();
+    expect(vi.mocked(api.workspaceTerminalCreate).mock.calls).toEqual([['w1'], ['w1']]);
     expect(connection.closest('[role="tabpanel"][hidden]')).toBeTruthy();
-    fireEvent.keyDown(window, { ...shortcut, code: 'Digit2' });
-    expect(screen.getByText('Connected to t1')).toBe(connection);
+
+    fireEvent.mouseDown(first, { button: 0 });
     expect(connection.closest('[role="tabpanel"][hidden]')).toBeNull();
-    fireEvent.keyDown(window, { ...shortcut, code: 'KeyW' });
-    expect(screen.queryByRole('alertdialog')).toBeNull();
-    await waitFor(() => expect(screen.queryByRole('tab', { name: 'Terminal t1' })).toBeNull());
-    expect(screen.queryByText('Connected to t1')).toBeNull();
+    const toggle = panel.getByRole('button', { name: 'Terminal', expanded: true });
+    fireEvent.click(toggle);
+    expect(panel.getByRole('tab', { name: 'Terminal 1', selected: true })).toBe(first);
+    const second = panel.getByRole('tab', { name: 'Terminal 2' });
+    expect(connection.closest('[hidden]')).toBeTruthy();
+    expect(api.workspaceTerminalStop).not.toHaveBeenCalled();
+
+    fireEvent.mouseDown(second, { button: 0 });
+    expect(toggle.getAttribute('aria-expanded')).toBe('true');
+    expect(panel.getByRole('tab', { name: 'Terminal 2', selected: true })).toBe(second);
+    fireEvent.click(toggle);
+    fireEvent.click(second);
+    expect(toggle.getAttribute('aria-expanded')).toBe('true');
+    fireEvent.mouseDown(first, { button: 0 });
+    expect(panel.getByText('Connected to t1')).toBe(connection);
+    expect(api.workspaceTerminalCreate).toHaveBeenCalledTimes(2);
+
+    const close = panel.getByRole('button', { name: 'Delete Terminal 1' });
+    act(() => close.focus());
+    fireEvent.keyDown(close, { ...(IS_MAC ? { metaKey: true } : { ctrlKey: true }), code: 'KeyW' });
+    await waitFor(() => expect(panel.queryByText('Connected to t1')).toBeNull());
+    expect(panel.getByRole('tab', { name: 'Terminal 1', selected: true }).getAttribute('title')).toBe('t2');
     expect(api.workspaceTerminalStop).toHaveBeenCalledWith('w1', 't1');
-    expect(api.workspaceTerminalStop).toHaveBeenCalledTimes(1);
-    const agent = screen.getByRole('tab', { name: /Existing agent/ });
-    expect(agent.getAttribute('aria-selected')).toBe('true');
-    await waitFor(() => expect(document.activeElement).toBe(agent));
   });
 
-  it('reorders mixed tabs without changing the selected terminal or stopping it', async () => {
-    const trigger = renderWorkspace();
-    fireEvent.keyDown(trigger, { key: 'ArrowDown' });
-    fireEvent.click(screen.getByRole('menuitem', { name: 'Terminal' }));
-    const terminal = await screen.findByRole('tab', { name: 'Terminal t1' });
+  it('keeps the panel open and allows retry when the first shell fails to start', async () => {
+    vi.mocked(api.workspaceTerminalCreate).mockRejectedValueOnce(new Error('Shell unavailable'));
+    renderWorkspace();
+    const panel = within(screen.getByRole('region', { name: 'Workspace terminal panel' }));
+    fireEvent.click(panel.getByRole('button', { name: 'Terminal', expanded: false }));
+    expect(await panel.findByText('Error: Shell unavailable')).toBeTruthy();
+    expect(panel.getByRole('button', { name: 'Terminal', expanded: true })).toBeTruthy();
+    expect(api.workspaceTerminalCreate).toHaveBeenCalledTimes(1);
+    fireEvent.click(panel.getByRole('button', { name: 'Open terminal' }));
+    expect(await panel.findByText('Connected to t1')).toBeTruthy();
+  });
+
+  it('resizes the terminal vertically and restores its height after expanding', async () => {
+    renderWorkspace();
+    const region = screen.getByRole('region', { name: 'Workspace terminal panel' });
+    const panel = within(region);
+    const toggle = panel.getByRole('button', { name: 'Terminal', expanded: false });
+    fireEvent.click(toggle);
+    await panel.findByText('Connected to t1');
+    const handle = panel.getByRole('separator', { name: 'Resize terminal panel' });
+    const initialHeight = parseFloat(region.style.height);
+    fireEvent.pointerDown(handle, { button: 0, clientY: 400, pointerId: 1 });
+    fireEvent.pointerMove(handle, { clientY: 350, pointerId: 1 });
+    fireEvent.pointerUp(handle, { pointerId: 1 });
+    expect(parseFloat(region.style.height)).toBeGreaterThan(initialHeight);
+    fireEvent.keyDown(handle, { key: 'ArrowDown' });
+    const adjustedHeight = region.style.height;
+    expect(parseFloat(adjustedHeight)).toBeLessThan(initialHeight + 50);
+    fireEvent.click(toggle);
+    expect(region.style.height).toBe('');
+    expect(panel.queryByRole('separator')).toBeNull();
+    fireEvent.click(toggle);
+    expect(region.style.height).toBe(adjustedHeight);
+  });
+
+  it('creates the first terminal while the entire right sidebar is closed', async () => {
+    useUiStore.setState({ rightOpen: false });
+    renderWorkspace();
+    expect(screen.queryByRole('region', { name: 'Workspace terminal panel' })).toBeNull();
+    await waitFor(() => expect(api.workspaceTerminalCreate).toHaveBeenCalledExactlyOnceWith('w1'));
+
+    fireEvent.click(screen.getByRole('button', { name: 'Show side panel' }));
+    const panel = within(await screen.findByRole('region', { name: 'Workspace terminal panel' }));
+    expect(await panel.findByRole('tab', { name: 'Terminal 1' })).toBeTruthy();
+    expect(panel.getByRole('button', { name: 'Terminal', expanded: false })).toBeTruthy();
+    expect(api.workspaceTerminalCreate).toHaveBeenCalledTimes(1);
+  });
+
+  it('opens a terminal for the selected workspace and keeps its list separate', async () => {
+    vi.mocked(api.workspaceTerminalList).mockImplementation(async (workspaceId) =>
+      workspaceId === 'w1' ? [{ address: 'existing', state: 'live' }] : []);
+    vi.mocked(api.workspaceTerminalCreate).mockResolvedValueOnce({ address: 'worktree-shell', state: 'live' });
+    renderWorkspace();
+    expect((await screen.findByRole('tab', { name: 'Terminal 1' })).getAttribute('title')).toBe('existing');
+    expect(api.workspaceTerminalCreate).not.toHaveBeenCalled();
+
+    act(() => useUiStore.getState().selectWorkspace('p1', 'w2'));
+    expect(screen.queryByTitle('existing')).toBeNull();
+    await waitFor(() => expect(api.workspaceTerminalCreate).toHaveBeenCalledWith('w2'));
+    expect(api.workspaceTerminalList).toHaveBeenCalledWith('w2');
+    expect(api.workspaceTerminalStop).not.toHaveBeenCalled();
+  });
+
+  it('reorders workspace tabs independently of the terminal panel', async () => {
+    renderWorkspace();
+    const sidePanel = within(screen.getByRole('complementary', { name: 'Side panel' }));
+    const terminalPanel = within(sidePanel.getByRole('region', { name: 'Workspace terminal panel' }));
+    fireEvent.click(terminalPanel.getByRole('button', { name: 'Terminal', expanded: false }));
+    const terminal = await screen.findByRole('tab', { name: 'Terminal 1' });
     expect(await screen.findByText('Connected to t1')).toBeTruthy();
 
     act(() => {
@@ -205,8 +301,8 @@ describe('workspace launcher', () => {
     const diff = screen.getByRole('tab', { name: 'Changes: main.ts' });
     act(() => diff.focus());
     for (let i = 0; i < 3; i++) fireEvent.keyDown(diff, { altKey: true, key: 'ArrowLeft' });
-    expect(screen.getAllByRole('tab').map((tab) => tab.getAttribute('aria-label') ?? tab.textContent))
-      .toEqual(['Changes: main.ts', 'Existing agent', 'Terminal t1', 'README.md']);
+    expect(within(screen.getByRole('tablist', { name: 'Workspace tabs' })).getAllByRole('tab').map((tab) => tab.getAttribute('aria-label') ?? tab.textContent))
+      .toEqual(['Changes: main.ts', 'Existing agent', 'README.md']);
     expect(document.activeElement).toBe(diff);
     expect(terminal.getAttribute('aria-selected')).toBe('true');
     expect(screen.getByText('Connected to t1')).toBeTruthy();
@@ -216,19 +312,44 @@ describe('workspace launcher', () => {
     localStorage.removeItem('herdsman.navigation-order:tabs:w1');
   });
 
+  it('renames and deletes an inactive terminal from the collapsed panel', async () => {
+    renderWorkspace();
+    const panel = within(screen.getByRole('region', { name: 'Workspace terminal panel' }));
+    const first = await panel.findByRole('tab', { name: 'Terminal 1' });
+    fireEvent.click(panel.getByRole('button', { name: 'New terminal' }));
+    await panel.findByRole('tab', { name: 'Terminal 2', selected: true });
+    const toggle = panel.getByRole('button', { name: 'Terminal', expanded: true });
+    fireEvent.click(toggle);
+
+    fireEvent.contextMenu(first, { clientX: 120, clientY: 20 });
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'Rename' }));
+    const dialog = within(await screen.findByRole('dialog', { name: 'Rename terminal' }));
+    fireEvent.change(dialog.getByRole('textbox', { name: 'Name' }), { target: { value: 'Dev server' } });
+    fireEvent.click(dialog.getByRole('button', { name: 'Save' }));
+    expect(await panel.findByRole('tab', { name: 'Dev server', selected: false })).toBe(first);
+    expect(useUiStore.getState().workspaceTerminalNames.t1).toBe('Dev server');
+
+    fireEvent.click(panel.getByRole('button', { name: 'Delete Dev server' }));
+    await waitFor(() => expect(panel.queryByRole('tab', { name: 'Dev server' })).toBeNull());
+    expect(api.workspaceTerminalStop).toHaveBeenCalledExactlyOnceWith('w1', 't1');
+    expect(panel.getByRole('tab', { selected: true }).getAttribute('title')).toBe('t2');
+    expect(toggle.getAttribute('aria-expanded')).toBe('false');
+  });
+
   it('keeps the terminal available when stopping fails and closes it on retry', async () => {
     vi.mocked(api.workspaceTerminalStop).mockRejectedValueOnce(new Error('Stop failed'));
-    const trigger = renderWorkspace();
-    fireEvent.keyDown(trigger, { key: 'ArrowDown' });
-    fireEvent.click(screen.getByRole('menuitem', { name: 'Terminal' }));
-    const close = await screen.findByRole('button', { name: 'Close terminal t1' });
+    renderWorkspace();
+    const sidePanel = within(screen.getByRole('complementary', { name: 'Side panel' }));
+    const terminalPanel = within(sidePanel.getByRole('region', { name: 'Workspace terminal panel' }));
+    fireEvent.click(terminalPanel.getByRole('button', { name: 'Terminal', expanded: false }));
+    const close = await screen.findByRole('button', { name: 'Delete Terminal 1' });
     fireEvent.click(close);
     expect(await screen.findByText('Error: Stop failed')).toBeTruthy();
     await waitFor(() => expect((close as HTMLButtonElement).disabled).toBe(false));
-    expect(screen.getByRole('tab', { name: 'Terminal t1' })).toBeTruthy();
+    expect(screen.getByRole('tab', { name: 'Terminal 1' })).toBeTruthy();
 
     fireEvent.click(close);
-    await waitFor(() => expect(screen.queryByRole('tab', { name: 'Terminal t1' })).toBeNull());
+    await waitFor(() => expect(screen.queryByRole('tab', { name: 'Terminal 1' })).toBeNull());
     expect(api.workspaceTerminalStop).toHaveBeenCalledTimes(2);
   });
 });

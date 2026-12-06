@@ -8,11 +8,11 @@ import { useFileClose } from '@/components/files/FileCloseDialog';
 import { isDirty, useFileStore } from '@/stores/useFileStore';
 import { TruncatedText } from '@/components/ui/truncated-text';
 // Center column: workspace header, session tab row, conversation.
-import { lazy, Suspense, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react';
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { FileDiff, FileText, PanelLeft, PanelRight, Plus, Terminal as TerminalIcon, X } from 'lucide-react';
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react';
+import { useQueryClient } from '@tanstack/react-query';
+import { FileDiff, FileText, PanelLeft, PanelRight, Plus, X } from 'lucide-react';
 import { Button, Kbd } from '@/components/ui/button';
-import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
 import { Badge } from '@/components/ui/badge';
 import { Empty, EmptyDescription, EmptyHeader } from '@/components/ui/empty';
 import { ConfirmDialog } from '@/components/ui/alert-dialog';
@@ -24,7 +24,7 @@ import { WorktreePostscriptStatus } from '@/components/workspace/WorktreePostscr
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { SessionLog } from '@/components/conversation/SessionLog';
 import { SessionView } from '@/components/conversation/SessionView';
-import { api, errMsg, type WorkspaceTerminalRef } from '@/lib/api';
+import { api, errMsg } from '@/lib/api';
 import { toast } from '@/components/ui/toast';
 import { createSession } from '@/lib/actions';
 import { qk, useProjects, useSessions, useWorkspaces } from '@/lib/queries';
@@ -33,8 +33,6 @@ import { useNavigationOrder } from '@/lib/useNavigationOrder';
 import { cn } from '@/lib/utils';
 import { effectiveShortcut, shortcutLabel, useShortcutBindings } from '@/lib/keyboardShortcuts';
 import { sessionTabStatus, useUiStore } from '@/stores/useUiStore';
-
-const WorkspaceTerminal = lazy(() => import('@/components/terminal/WorkspaceTerminal'));
 
 export function useLiveStatus(s: Session | undefined): SessionStatus {
   const live = useUiStore((st) => (s ? st.statuses[s.id]?.state : undefined));
@@ -144,47 +142,8 @@ function WorkspacePane({ project, ws, visible }: { project: Project; ws?: Worksp
     if (!workspaceId) return;
     void createSession(qc, workspaceId, engine).then((session) => {
       if (!session) return;
-      setTerminalAddress(undefined);
       useFileStore.getState().activate(project.id);
     });
-  }
-  const [terminalAddress, setTerminalAddress] = useState<string>();
-  const terminalQueryKey = qk.workspaceTerminals(workspaceId ?? '');
-  const { data: workspaceTerminals = [], isSuccess: terminalsLoaded, isLoading: terminalsLoading } = useQuery({
-    queryKey: terminalQueryKey,
-    queryFn: () => api.workspaceTerminalList(workspaceId!),
-    enabled: !!workspaceId && ws?.archived_at == null,
-    retry: false,
-  });
-  const terminals = ws?.archived_at == null ? workspaceTerminals : [];
-  const selectedTerminal = selectedDocument ? undefined : terminals.find((t) => t.address === terminalAddress);
-  const createTerminal = useMutation({
-    mutationFn: () => api.workspaceTerminalCreate(workspaceId!),
-    onSuccess: (terminal) => {
-      void qc.cancelQueries({ queryKey: terminalQueryKey });
-      qc.setQueryData<WorkspaceTerminalRef[]>(terminalQueryKey, (items) => [
-        ...(items ?? []).filter((item) => item.address !== terminal.address),
-        terminal,
-      ]);
-      if (inContext()) selectTerminal(terminal.address);
-    },
-    onError: (error) => toast(errMsg(error), 'error'),
-  });
-  const stopTerminal = useMutation({
-    mutationFn: (address: string) => api.workspaceTerminalStop(workspaceId!, address),
-    onSuccess: (_, address) => {
-      void qc.cancelQueries({ queryKey: terminalQueryKey });
-      qc.setQueryData<WorkspaceTerminalRef[]>(terminalQueryKey, (items) => items?.filter((item) => item.address !== address));
-      setTerminalAddress((current) => current === address ? undefined : current);
-      const target = selectedTerminal?.address === address ? nextTab(terminalKey(address), order) : undefined;
-      if (target && inContext()) selectNeighbor(target);
-      focusAfterClose(target ?? '');
-    },
-    onError: (error) => toast(errMsg(error), 'error'),
-  });
-  function selectTerminal(address: string) {
-    useFileStore.getState().activate(project.id);
-    setTerminalAddress(address);
   }
 
   const activeFileTab = useRef<HTMLButtonElement>(null);
@@ -240,7 +199,7 @@ function WorkspacePane({ project, ws, visible }: { project: Project; ws?: Worksp
     [sessions, current, pendingClose, temp, statuses],
   );
   const active = sessions.find((s) => s.id === current) ?? tabs[0];
-  const visibleSession = visible && !selectedTerminal && !selectedDocument ? active : undefined;
+  const visibleSession = visible && !selectedDocument ? active : undefined;
   const visibleCompletion = visibleSession ? statuses[visibleSession.id] : undefined;
   useLayoutEffect(() => {
     if (
@@ -270,10 +229,8 @@ function WorkspacePane({ project, ws, visible }: { project: Project; ws?: Worksp
   const sessionKey = (id: string) => `session:${id}`;
   const fileKey = (id: string) => `file:${id}`;
   const diffKey = (id: string) => `diff:${id}`;
-  const terminalKey = (address: string) => `terminal:${address}`;
   const tabKeys = [
     ...tabs.map((session) => sessionKey(session.id)),
-    ...terminals.map((terminal) => terminalKey(terminal.address)),
     ...projectFiles.map((file) => fileKey(file.id)),
     ...workspaceDiffs.map((diff) => diffKey(diff.id)),
   ];
@@ -285,7 +242,7 @@ function WorkspacePane({ project, ws, visible }: { project: Project; ws?: Worksp
   const reorderKey = (key: string) => reorderKeys.get(key) ?? key;
   const tabByReorderKey = new Map(tabKeys.map((key) => [reorderKey(key), key]));
   const tabReorder = useNavigationOrder(workspaceId ? `tabs:${workspaceId}` : `project-tabs:${project.id}`,
-    [...tabByReorderKey.keys()], 'horizontal', !workspaceId || (sessionsLoaded && (terminalsLoaded || ws?.archived_at != null)));
+    [...tabByReorderKey.keys()], 'horizontal', !workspaceId || sessionsLoaded);
   const order = tabReorder.order.map((key) => tabByReorderKey.get(key)!);
   const currentOrder = useRef(order);
   useLayoutEffect(() => { currentOrder.current = order; }, [order]);
@@ -311,9 +268,6 @@ function WorkspacePane({ project, ws, visible }: { project: Project; ws?: Worksp
     const index = prior.indexOf(key);
     const candidates = index < 0 ? prior : [...prior.slice(index + 1), ...prior.slice(0, index).reverse()];
     return candidates.find((candidate) => {
-      if (candidate.startsWith('terminal:')) {
-        return qc.getQueryData<WorkspaceTerminalRef[]>(terminalQueryKey)?.some((t) => terminalKey(t.address) === candidate);
-      }
       if (candidate.startsWith('diff:')) return useFileStore.getState().diffs.some((diff) => diffKey(diff.id) === candidate);
       if (candidate.startsWith('file:')) return useFileStore.getState().tabs.some((file) => fileKey(file.id) === candidate);
       const ui = useUiStore.getState();
@@ -324,12 +278,9 @@ function WorkspacePane({ project, ws, visible }: { project: Project; ws?: Worksp
   }
 
   function selectNeighbor(key: string | undefined) {
-    if (key?.startsWith('terminal:')) {
-      selectTerminal(key.slice(9));
-    } else if (key?.startsWith('file:') || key?.startsWith('diff:')) {
+    if (key?.startsWith('file:') || key?.startsWith('diff:')) {
       useFileStore.getState().activate(project.id, key.slice(5));
     } else if (key?.startsWith('session:') && workspaceId) {
-      setTerminalAddress(undefined);
       useFileStore.getState().activate(project.id);
       useUiStore.getState().selectSession(workspaceId, key.slice(8));
     }
@@ -366,7 +317,6 @@ function WorkspacePane({ project, ws, visible }: { project: Project; ws?: Worksp
   const previousSession = useRef(current);
   useEffect(() => {
     if (current && previousSession.current !== current) {
-      setTerminalAddress(undefined);
       const store = useFileStore.getState();
       const diff = store.diffs.find((tab) => tab.id === store.active[project.id]);
       if (!diff || diff.workspaceId === workspaceId) store.activate(project.id);
@@ -375,8 +325,8 @@ function WorkspacePane({ project, ws, visible }: { project: Project; ws?: Worksp
   }, [current, project.id, workspaceId]);
 
   useEffect(() => {
-    if (workspaceId && !selectedTerminal && !selectedDocument && active && active.id !== current) useUiStore.getState().selectSession(workspaceId, active.id);
-  }, [active, current, selectedDocument, selectedTerminal, workspaceId]);
+    if (workspaceId && !selectedDocument && active && active.id !== current) useUiStore.getState().selectSession(workspaceId, active.id);
+  }, [active, current, selectedDocument, workspaceId]);
 
 
   const [closing, setClosing] = useState<Session | null>(null);
@@ -393,7 +343,7 @@ function WorkspacePane({ project, ws, visible }: { project: Project; ws?: Worksp
 
   async function closeTab(s: Session) {
     if (!ws) return;
-    const wasSelected = !selectedTerminal && !selectedDocument && active?.id === s.id;
+    const wasSelected = !selectedDocument && active?.id === s.id;
     let unpinned = false;
     const hadDialog = !!closing;
     setPendingClose({ id: s.id, wasDone: statusOf(s) === 'done' });
@@ -446,7 +396,7 @@ function WorkspacePane({ project, ws, visible }: { project: Project; ws?: Worksp
     ...tabs.map((s) => {
       const key = sessionKey(s.id);
       const indicator = sessionTabStatus(s, statuses[s.id], viewedCompletions[s.id]);
-      const selected = !selectedTerminal && !selectedDocument && s.id === active?.id;
+      const selected = !selectedDocument && s.id === active?.id;
       return (
         <div
           key={key}
@@ -473,7 +423,6 @@ function WorkspacePane({ project, ws, visible }: { project: Project; ws?: Worksp
             aria-selected={selected}
             className={tabTrigger}
             onClick={() => {
-              setTerminalAddress(undefined);
               useFileStore.getState().activate(project.id);
               if (workspaceId) {
                 const ui = useUiStore.getState();
@@ -500,27 +449,6 @@ function WorkspacePane({ project, ws, visible }: { project: Project; ws?: Worksp
             className={tabClose}
             aria-label={`Hide tab ${s.title ?? 'session'}`}
           >
-            <X />
-          </Button>
-        </div>
-      );
-    }),
-    ...terminals.map((terminal) => {
-      const key = terminalKey(terminal.address);
-      const selected = selectedTerminal?.address === terminal.address;
-      return (
-        <div key={key} {...tabReorder.row(reorderKey(key))} className={cn(tabFrame, tabReorder.indicator, selected && selectedTabFrame)}>
-          <Button variant={selected ? 'ghost' : 'muted'} size="xs"
-            {...tabReorder.item(reorderKey(key))}
-            role="tab" aria-selected={selected} id={domId(key, 'tab')} aria-controls={domId(key, 'panel')}
-            tabIndex={selected || (!active && !selectedDocument && !selectedTerminal && terminals[0] === terminal) ? 0 : -1}
-            className={tabTrigger} onClick={() => selectTerminal(terminal.address)}>
-            <TerminalIcon aria-hidden="true" />
-            Terminal {terminal.address}
-          </Button>
-          <Button variant="muted" size="icon-sm" data-close-tab aria-label={`Close terminal ${terminal.address}`}
-            tabIndex={selected ? 0 : -1} disabled={stopTerminal.isPending}
-            className={tabClose} onClick={() => stopTerminal.mutate(terminal.address)}>
             <X />
           </Button>
         </div>
@@ -570,7 +498,7 @@ function WorkspacePane({ project, ws, visible }: { project: Project; ws?: Worksp
     }),
   ].map((node) => [node.key, node]));
 
-  const empty = order.length === 0 && !sessionsLoading && !terminalsLoading;
+  const empty = order.length === 0 && !sessionsLoading;
   const canCreateSession = ws != null && ws.archived_at == null;
   const showEmptySessionLauncher = empty && canCreateSession;
   const sessionLauncher = canCreateSession ? (
@@ -578,7 +506,7 @@ function WorkspacePane({ project, ws, visible }: { project: Project; ws?: Worksp
       <DropdownMenuTrigger asChild>
         <Button variant={showEmptySessionLauncher ? 'default' : 'muted'}
           size={showEmptySessionLauncher ? 'default' : 'icon-sm'} ref={newSessionRef}
-          className="shrink-0" aria-label={showEmptySessionLauncher ? undefined : 'New session in workspace'} disabled={createTerminal.isPending}
+          className="shrink-0" aria-label={showEmptySessionLauncher ? undefined : 'New session in workspace'}
           aria-keyshortcuts={shortcutLabel(launcherShortcut, true)}
           onClick={(event) => {
             // Assistive technology can activate the trigger with a click alone.
@@ -591,18 +519,12 @@ function WorkspacePane({ project, ws, visible }: { project: Project; ws?: Worksp
       <DropdownMenuContent onKeyDown={(event) => {
         if (event.defaultPrevented || event.nativeEvent.isComposing || event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return;
         const choice = event.key;
-        if (choice !== 't' && choice !== '1' && choice !== '2') return;
+        if (choice !== '1' && choice !== '2') return;
         event.preventDefault();
-        if (event.repeat || (choice === 't' && createTerminal.isPending)) return;
+        if (event.repeat) return;
         setLauncherOpen(false);
-        if (choice === 't') createTerminal.mutate();
-        else launchAgent(choice === '1' ? 'claude' : 'codex');
+        launchAgent(choice === '1' ? 'claude' : 'codex');
       }}>
-        <DropdownMenuItem aria-keyshortcuts="T" disabled={createTerminal.isPending} onSelect={() => createTerminal.mutate()}>
-          <TerminalIcon aria-hidden="true" /> Terminal
-          <Kbd aria-hidden="true" className="ml-auto">T</Kbd>
-        </DropdownMenuItem>
-        <DropdownMenuSeparator />
         {(['claude', 'codex'] as const).map((engine, index) => (
           <DropdownMenuItem key={engine} aria-keyshortcuts={String(index + 1)} onSelect={() => launchAgent(engine)}>
             <EngineIcon engine={engine} /> {engine === 'claude' ? 'Claude Code' : 'Codex'}
@@ -646,14 +568,6 @@ function WorkspacePane({ project, ws, visible }: { project: Project; ws?: Worksp
             id={domId(sessionKey(session.id), 'panel')} tabId={domId(sessionKey(session.id), 'tab')}
             visible={session.id === visibleSession?.id} />
         ))}
-        {ws && terminals.map((terminal) => {
-          const key = terminalKey(terminal.address);
-          return (
-            <TerminalTabPanel key={key} terminal={terminal} workspaceId={ws.id}
-              id={domId(key, 'panel')} tabId={domId(key, 'tab')}
-              visible={visible && selectedTerminal?.address === terminal.address} />
-          );
-        })}
         {selectedFile ? (
           <div role="tabpanel" id={domId(fileKey(selectedFile.id), 'panel')} aria-labelledby={domId(fileKey(selectedFile.id), 'tab')}
             className={cn('flex', contentTabFrame)}>
@@ -667,7 +581,6 @@ function WorkspacePane({ project, ws, visible }: { project: Project; ws?: Worksp
           </div>
         ) : null}
         {order.filter((key) => !key.startsWith('session:')
-          && !key.startsWith('terminal:')
           && key !== (selectedFile && fileKey(selectedFile.id))
           && key !== (selectedDiff && diffKey(selectedDiff.id))).map((key) => (
           <div key={key} role="tabpanel" id={domId(key, 'panel')} aria-labelledby={domId(key, 'tab')} hidden />
@@ -685,29 +598,6 @@ function WorkspacePane({ project, ws, visible }: { project: Project; ws?: Worksp
         )}
         {empty && !canCreateSession && <CreateWorkspaceEmptyState projects={[project]} />}
       </div>
-    </div>
-  );
-}
-
-function TerminalTabPanel({ terminal, workspaceId, id, tabId, visible }: {
-  terminal: WorkspaceTerminalRef;
-  workspaceId: string;
-  id: string;
-  tabId: string;
-  visible: boolean;
-}) {
-  const [opened, setOpened] = useState(visible);
-  if (visible && !opened) setOpened(true);
-
-  return (
-    <div role="tabpanel" id={id} aria-labelledby={tabId}
-      hidden={!visible} className={cn(visible && 'flex', contentTabFrame)}>
-      {opened && (
-        <Suspense fallback={<Spinner label="Opening terminal" className="m-3 text-muted-foreground" />}>
-          <WorkspaceTerminal workspaceId={workspaceId} address={terminal.address}
-            live={terminal.state === 'live'} visible={visible} />
-        </Suspense>
-      )}
     </div>
   );
 }

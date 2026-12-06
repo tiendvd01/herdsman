@@ -1,6 +1,6 @@
 import { isTauri } from '@tauri-apps/api/core';
 import { AlertTriangle, SquareTerminal } from 'lucide-react';
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { FloatingTerminalPanel, type PanelPosition } from '@/components/terminal/FloatingTerminalPanel';
 import { Button } from '@/components/ui/button';
@@ -13,9 +13,10 @@ import { useUiStore } from '@/stores/useUiStore';
 import { AccountUsage } from './AccountUsage';
 import { version } from '../../../src-tauri/tauri.conf.json';
 
-export function StatusBar({ workspaceId, projectId, updateVersion, restarting, onRestartToUpdate }: {
+export function StatusBar({ workspaceId, projectId, dockedTerminal, updateVersion, restarting, onRestartToUpdate }: {
   workspaceId: string | null;
   projectId: string | null;
+  dockedTerminal?: boolean;
   updateVersion?: string;
   restarting?: boolean;
   onRestartToUpdate?: () => void;
@@ -26,28 +27,17 @@ export function StatusBar({ workspaceId, projectId, updateVersion, restarting, o
   const [position, setPosition] = useState<PanelPosition>();
   const client = useQueryClient();
   const desktop = isTauri();
-  const terminalRequest = useUiStore((s) => s.floatingTerminalRequest);
-  useEffect(() => {
-    if (!terminalRequest) return;
-    useUiStore.setState({ floatingTerminalRequest: null });
-    if (!desktop) {
-      toast('Terminal is available in the desktop app.', 'error');
-      return;
-    }
-    setOpen(true);
-    create.mutate(terminalRequest);
-  }, [terminalRequest]);
+  const workspaceTerminalVisible = useUiStore((s) => s.rightOpen && s.workspaceTerminalOpen);
   const list = useQuery({
     queryKey: ['floating-terminals'],
     queryFn: api.floatingTerminalList,
-    enabled: open && desktop,
+    enabled: open && desktop && !dockedTerminal,
     refetchInterval: 2000,
   });
   const terminals = list.data ?? [];
   const active = terminals.find((terminal) => terminal.address === selected) ?? terminals[0];
   const create = useMutation({
-    mutationFn: (target?: { workspaceId: string; projectId: string }) =>
-      api.floatingTerminalCreate(target?.workspaceId ?? workspaceId, target?.projectId ?? projectId),
+    mutationFn: () => api.floatingTerminalCreate(workspaceId, projectId),
     onSuccess: async (terminal) => {
       await client.cancelQueries({ queryKey: ['floating-terminals'] });
       client.setQueryData<typeof terminals>(['floating-terminals'], (current) =>
@@ -106,14 +96,23 @@ export function StatusBar({ workspaceId, projectId, updateVersion, restarting, o
             </Tooltip>
           )}
           <AccountUsage />
-          <Button variant="muted" size="xs" aria-expanded={open} aria-controls={open ? "floating-terminal-panel" : undefined}
-            onClick={() => desktop ? setOpen(!open) : toast('Terminal is available in the desktop app.', 'error')}>
+          <Button variant="muted" size="xs" aria-expanded={dockedTerminal ? workspaceTerminalVisible : open}
+            aria-controls={!dockedTerminal && open ? 'floating-terminal-panel' : undefined}
+            onClick={() => {
+              if (!desktop) toast('Terminal is available in the desktop app.', 'error');
+              else if (dockedTerminal) {
+                const ui = useUiStore.getState();
+                ui.setRightOpen(true);
+                ui.setWorkspaceTerminalOpen(!workspaceTerminalVisible);
+              }
+              else setOpen(!open);
+            }}>
             <SquareTerminal data-icon="inline-start" aria-hidden="true" />
             Terminal
           </Button>
         </div>
       </div>
-      {open && (
+      {open && !dockedTerminal && (
         <FloatingTerminalPanel terminal={active?.address} terminals={terminals.map(({ address }) => address)}
           position={position} onMove={setPosition} onHide={() => setOpen(false)}
           onSelect={setSelected} onClose={close.mutate} closing={close.isPending} onCreate={() => create.mutate()} creating={create.isPending}

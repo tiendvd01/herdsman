@@ -27,6 +27,7 @@ import { useSessionStore } from '@/stores/useSessionStore';
 import { SubagentDetail } from './SubagentDetail';
 import { activityStatusLabel } from '@/components/conversation/ActivityTrace';
 import { hcSubagentStatus, SubagentTrace } from './SubagentTrace';
+import { WorkspaceTerminalPanel, useWorkspaceTerminals } from '@/components/terminal/WorkspaceTerminalPanel';
 import { HcOutputPanel } from './HcOutputPanel';
 
 const TABS: { id: RightTab; label: string; Icon: typeof Bot }[] = [
@@ -44,6 +45,7 @@ export function RightPanel() {
   const [graphRatio, setGraphRatio] = useState(0.5);
   const tab = useUiStore((s) => s.rightTab);
   const open = useUiStore((s) => s.rightOpen);
+  const visible = useUiStore((s) => s.screen === 'projects');
   const rightWidth = useUiStore((s) => s.rightWidth);
   const wide = rightWidth > RIGHT.def;
   const { right: width, rightMax } = useLayoutWidths();
@@ -51,8 +53,10 @@ export function RightPanel() {
   const workspaceId = useUiStore((s) => s.workspaceId);
   const { data: projects = [] } = useProjects();
   const project = projects.find((item) => item.id === projectId);
-  const workspaces = useWorkspaces(open && tab === 'project-files' && workspaceId ? projectId : null, true);
+  const workspaces = useWorkspaces(visible && workspaceId ? projectId : null, true);
   const workspace = workspaces.data?.find((item) => item.id === workspaceId);
+  const terminalWorkspaceId = workspace?.archived_at == null ? workspace?.id : undefined;
+  const terminals = useWorkspaceTerminals(terminalWorkspaceId, visible);
   const worktreeId = workspace?.dir_kind === 'worktree' ? workspace.id : undefined;
   const sessionId = useUiStore((s) => (s.workspaceId ? s.sessionByWorkspace[s.workspaceId] : undefined));
   return (
@@ -143,6 +147,10 @@ export function RightPanel() {
             <HistoryPanel workspaceId={workspaceId} selectedSessionId={sessionId} active={tab === 'history'} />
           </TabsContent>
         </Tabs>
+        {terminalWorkspaceId && (
+          <WorkspaceTerminalPanel key={terminalWorkspaceId} workspaceId={terminalWorkspaceId}
+            visible={open && visible} {...terminals} />
+        )}
       </aside>
     </PanelReveal>
   );
