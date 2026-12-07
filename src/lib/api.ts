@@ -115,6 +115,14 @@ export interface McpServerInput {
   headers: { key: string; value?: string }[];
 }
 
+export interface IssueMention {
+  repository: string;
+  number: number;
+  title: string;
+  unread: boolean;
+  updatedAt: string;
+}
+
 export interface ApiError {
   code: string;
   message: string;
@@ -230,6 +238,8 @@ export const api = {
     invoke<void>('project_markdown_download', { projectId, workspaceId, path, text }),
 
   appInfo: () => invoke<AppInfo>('app_info'),
+  issueMentions: (githubAccount: string | null) => invoke<IssueMention[]>('issue_mentions', { githubAccount }),
+  issueMentionOpen: (repository: string, number: number) => invoke<void>('issue_mention_open', { repository, number }),
   githubAccounts: () => invoke<string[]>('github_accounts'),
   fontFamilies: () => invoke<string[]>('font_families'),
   terminalFontData: (family: string) => invoke<ArrayBuffer>('terminal_font_data', { family }),

@@ -20,6 +20,7 @@ import { useThemeColors } from '@/lib/theme';
 import { cn } from '@/lib/utils';
 import { useZoomEffect } from '@/lib/zoomShortcuts';
 import { ZoomIndicator } from './ZoomIndicator';
+import { IssueMentionsView } from './IssueMentions';
 import { allProjects, PullRequestsView, usePullRequests } from './PullRequests';
 import { readProjectOrder } from '@/lib/useNavigationOrder';
 import { ProjectPickerSidebar } from './ProjectPickerSidebar';
@@ -154,6 +155,7 @@ export function AppShell() {
             <WorkspaceView visible={projectsVisible} />
           </div>
           {screen === 'pull-requests' && <PullRequestsView tracker={pullRequests} />}
+          {screen === 'issue-mentions' && <IssueMentionsView />}
           {screen === 'processes' && <ProcessManager />}
           {screen === 'settings' && <SettingsView section={settingsSection} />}
           {skillsVisible && (

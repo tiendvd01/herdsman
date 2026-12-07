@@ -14,6 +14,7 @@ use tauri::State;
 use tokio::process::Command;
 
 pub mod detail;
+pub mod mentions;
 
 #[derive(Default)]
 pub struct PullRequests(tokio::sync::Mutex<()>);
@@ -781,19 +782,23 @@ pub async fn pull_request_open(repository: String, number: u64) -> AppResult<()>
     let repo = repository_name(&repository)
         .filter(|_| number > 0)
         .ok_or_else(|| error("repository", "Invalid pull request link."))?;
+    open_github_url(format!("https://github.com/{repo}/pull/{number}"), "pull request").await
+}
+
+async fn open_github_url(url: String, subject: &str) -> AppResult<()> {
     let launcher = if cfg!(target_os = "macos") {
         "open"
     } else {
         "xdg-open"
     };
     let mut cmd = Command::new(launcher);
-    cmd.arg(format!("https://github.com/{repo}/pull/{number}"));
+    cmd.arg(url);
     if command(cmd).await?.status.success() {
         Ok(())
     } else {
-        Err(error(
+        Err(AppError::new(
             "unavailable",
-            "Could not open the pull request in your browser.",
+            format!("Could not open the {subject} in your browser."),
         ))
     }
 }

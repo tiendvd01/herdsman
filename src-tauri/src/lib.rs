@@ -313,6 +313,8 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             commands::browser::open_web_url,
             pull_requests::github_accounts,
+            pull_requests::mentions::issue_mentions,
+            pull_requests::mentions::issue_mention_open,
             pull_requests::pull_requests_refresh,
             pull_requests::pull_requests_read,
             pull_requests::pull_requests_set_read,

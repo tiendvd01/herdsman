@@ -178,7 +178,7 @@ it('copies visible message text and offers editing only for user messages', asyn
   }
 });
 
-it('places Fork beside Copy and targets the selected prompt or reply', async () => {
+it('places Fork beside Copy only on assistant replies and targets the selected reply', async () => {
   store.applyEvents(sessionId, [
     { type: 'user_message', seq: 1, ts: 1, text: 'Prompt', source: 'app' },
     { type: 'assistant_message', seq: 2, ts: 2, message_id: 'earlier', blocks: [{ kind: 'text', text: 'Earlier reply' }] },
@@ -186,14 +186,17 @@ it('places Fork beside Copy and targets the selected prompt or reply', async () 
   ]);
   const onFork = vi.fn(async () => {});
   render(<MessageList sessionId={sessionId} working={false} agentName="Claude" onFork={onFork} />);
-  for (const text of ['Prompt', 'Earlier reply', 'Latest reply']) {
+  const prompt = screen.getAllByText('Prompt')
+    .map((element) => element.closest<HTMLElement>('[data-slot="message"]')).find(Boolean)!;
+  expect(within(prompt).queryByRole('button', { name: 'Fork conversation' })).toBeNull();
+  for (const text of ['Earlier reply', 'Latest reply']) {
     const message = screen.getAllByText(text)
       .map((element) => element.closest<HTMLElement>('[data-slot="message"]')).find(Boolean)!;
     const button = within(message).getByRole('button', { name: 'Fork conversation' });
     expect(within(message).getByRole('button', { name: 'Copy message' }).nextElementSibling).toBe(button);
     await act(async () => fireEvent.click(button));
   }
-  expect(onFork.mock.calls).toEqual([[1], [2], [3]]);
+  expect(onFork.mock.calls).toEqual([[2], [3]]);
 });
 
 it('shows the prompt while sending and replaces it once the engine accepts it', () => {

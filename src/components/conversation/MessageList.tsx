@@ -370,7 +370,7 @@ const Row = memo(function Row({ transcript, sessionId, index, blockStart, blockE
   const item = useSessionStore((s) => (transcript ? transcript.items : s.sessions[sessionId]?.items)?.[index]);
   if (!item) return null;
   const seq = item.kind === 'user' || item.kind === 'assistant' ? item.seq : undefined;
-  const fork = seq != null && onFork ? () => onFork(seq) : undefined;
+  const fork = item.kind === 'assistant' && seq != null && onFork ? () => onFork(seq) : undefined;
   const text = item.kind === 'user' ? item.text : item.kind === 'assistant'
     ? item.blocks.slice(blockStart, blockEnd).filter((block) => block.kind === 'text').map((block) => block.text).join('\n\n')
     : '';

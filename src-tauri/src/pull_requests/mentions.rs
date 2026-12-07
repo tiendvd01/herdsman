@@ -1,0 +1,98 @@
+use super::{api, error, github_cli, open_github_url, repository_name, AppResult};
+use serde::Serialize;
+use serde_json::Value;
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct IssueMention {
+    repository: String,
+    number: u64,
+    title: String,
+    unread: bool,
+    updated_at: String,
+}
+
+fn issue_mention(thread: &Value) -> Option<IssueMention> {
+    let subject = &thread["subject"];
+    if thread["reason"] != "mention" || subject["type"] != "Issue" {
+        return None;
+    }
+    let repository = repository_name(thread["repository"]["full_name"].as_str()?)?;
+    let issue = subject["url"].as_str()?;
+    let path = issue.strip_prefix("https://api.github.com/repos/")?;
+    let (repo, number) = path.rsplit_once("/issues/")?;
+    let number = number.parse().ok()?;
+    if number == 0 || !repo.eq_ignore_ascii_case(&repository) {
+        return None;
+    }
+
+    Some(IssueMention {
+        repository,
+        number,
+        title: subject["title"].as_str()?.to_owned(),
+        unread: thread["unread"].as_bool()?,
+        updated_at: thread["updated_at"].as_str()?.to_owned(),
+    })
+}
+
+#[tauri::command]
+pub async fn issue_mentions(github_account: Option<String>) -> AppResult<Vec<IssueMention>> {
+    let gh = github_cli()
+        .await?
+        .with_account(github_account.as_deref())
+        .await?;
+    let since = chrono::DateTime::from_timestamp_millis(crate::store::now_ms() - 30 * 86_400_000)
+        .expect("system time within supported range")
+        .format("%Y-%m-%dT%H:%M:%SZ");
+    let endpoint = format!("notifications?all=true&participating=true&per_page=100&since={since}");
+    let pages = api(&gh, &[&endpoint, "--paginate", "--slurp"]).await?;
+    let pages: Vec<Vec<Value>> = serde_json::from_value(pages)?;
+    Ok(pages.iter().flatten().filter_map(issue_mention).collect())
+}
+
+#[tauri::command]
+pub async fn issue_mention_open(repository: String, number: u64) -> AppResult<()> {
+    let repo = repository_name(&repository)
+        .filter(|_| number > 0)
+        .ok_or_else(|| error("repository", "Invalid issue link."))?;
+    open_github_url(
+        format!("https://github.com/{repo}/issues/{number}"),
+        "issue",
+    )
+    .await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn accepts_only_direct_mentions_on_matching_issue_threads() {
+        let mut thread = json!({
+            "reason": "mention",
+            "unread": true,
+            "updated_at": "2026-12-01T02:15:00Z",
+            "repository": { "full_name": "Org/Repo" },
+            "subject": {
+                "type": "Issue",
+                "title": "Fix issue",
+                "url": "https://api.github.com/repos/Org/Repo/issues/42"
+            }
+        });
+        let item = issue_mention(&thread).unwrap();
+        assert_eq!(
+            (item.repository.as_str(), item.number, item.unread),
+            ("org/repo", 42, true)
+        );
+
+        thread["reason"] = json!("team_mention");
+        assert!(issue_mention(&thread).is_none());
+        thread["reason"] = json!("mention");
+        thread["subject"]["type"] = json!("PullRequest");
+        assert!(issue_mention(&thread).is_none());
+        thread["subject"]["type"] = json!("Issue");
+        thread["subject"]["url"] = json!("https://api.github.com/repos/Other/Repo/issues/42");
+        assert!(issue_mention(&thread).is_none());
+    }
+}

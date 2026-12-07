@@ -1,2 +1,1 @@
-- [x] Làm chức năng cmd + f trong đoạn hội thoại hoặc trong file và cả terminal
-- [ ] Làm chức năng open folder in terminal ( float terminal )
+
