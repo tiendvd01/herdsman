@@ -48,7 +48,7 @@ describe('Rich Conversation code', () => {
     const { container, rerender } = render(<Markdown text={text} streaming />);
     expect(container.querySelector('pre.text-content-code')?.textContent).toBe('  int value = 1;');
     rerender(<Markdown text={text} />);
-    await waitFor(() => expect(container.querySelector('pre code .syntax-number')?.textContent).toBe('1'));
+    await waitFor(() => expect([...container.querySelectorAll('pre code .shiki-token')].find((t) => t.textContent === '1')?.getAttribute('style')).toContain('--syntax-number'));
     expect(container.querySelector('pre code')?.textContent).toBe('  int value = 1;');
     rerender(<Markdown text={'Inline `value`\n\n```\n  untagged\n```\n\n```unknown-language\n  unknown\n```'} />);
     expect(container.querySelector('p > code')?.textContent).toBe('value');
@@ -68,7 +68,7 @@ describe('Rich Conversation code', () => {
     const pre = screen.getByTestId('diff').querySelector('pre.text-content-code');
     expect(pre).not.toBeNull();
     await waitFor(() => {
-      const coloredRows = [...pre!.children].filter((row) => row.querySelector('.syntax-keyword'));
+      const coloredRows = [...pre!.children].filter((row) => row.querySelector('.shiki-token[style*="--syntax-"]'));
       expect(coloredRows.map((row) => row.textContent)).toEqual([
         ' const kept = true;', '−  const old = 1;', '+  const next = 2;',
       ]);

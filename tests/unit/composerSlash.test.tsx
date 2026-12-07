@@ -1,6 +1,6 @@
 // Herdsman project skills appear in the slash menu under their short name.
 import { beforeAll, describe, expect, it, vi } from 'vitest';
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { Provider as TooltipProvider } from '@radix-ui/react-tooltip';
 import type { Session } from '@/lib/types';
@@ -102,7 +102,7 @@ describe('slash menu with project skills', () => {
 });
 
 describe('Claude session commands', () => {
-  it('asks a side question during a turn without sending or queuing a main prompt', async () => {
+  it.each(['Escape', 'Close'])('shows a side question over the chat and dismisses it with %s', async (dismiss) => {
     const current = { ...session, id: 'side-question' };
     renderComposer('working', current);
     const box = screen.getByRole('textbox') as HTMLTextAreaElement;
@@ -110,11 +110,16 @@ describe('Claude session commands', () => {
     fireEvent.click(await screen.findByRole('option', { name: /\/btw/ }));
     fireEvent.change(box, { target: { value: '/btw Which config?' } });
     fireEvent.click(screen.getByRole('button', { name: 'Send' }));
-    expect(await screen.findByText('The config is quartz.toml.')).toBeTruthy();
+    const overlay = await screen.findByRole('dialog', { name: 'Side question' });
+    const response = within(overlay).getByRole('region', { name: 'Side question response' });
+    expect(await within(response).findByText('The config is quartz.toml.')).toBeTruthy();
     expect(api.sessionSideQuestion).toHaveBeenCalledWith(current.id, 'Which config?');
     expect(api.sessionPromptQueue).not.toHaveBeenCalled();
-    fireEvent.click(screen.getByRole('button', { name: 'Close side question' }));
-    await waitFor(() => expect(screen.queryByText('The config is quartz.toml.')).toBeNull());
+    if (dismiss === 'Escape') fireEvent.keyDown(response, { key: 'Escape' });
+    else fireEvent.click(within(overlay).getByRole('button', { name: 'Close' }));
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Side question' })).toBeNull());
+    await waitFor(() => expect(document.activeElement).toBe(box));
+    expect(api.sessionInterrupt).not.toHaveBeenCalled();
   });
 
   it.each([

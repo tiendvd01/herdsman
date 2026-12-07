@@ -3,25 +3,24 @@ import { Check, Copy } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Spinner } from '@/components/ui/spinner';
 import { toast } from '@/components/ui/toast';
-import { highlightLines, languageForCode, type CodeToken } from '@/lib/highlightCode';
+import { highlightTokens, languageForName, type CodeToken } from '@/lib/shiki';
+import { CodeTokens } from './CodeTokens';
 
 const cache = new Map<string, CodeToken[][]>();
 
-async function render(code: string, lang: string) {
-  const key = `${lang}\0${code}`;
+async function render(key: string, code: string, lang: string) {
   const hit = cache.get(key);
   if (hit) return hit;
-  const support = await languageForCode(lang);
-  if (!support) return;
-  const lines = highlightLines(code, support);
-  cache.set(key, lines);
+  const lines = await highlightTokens(code, languageForName(lang));
+  if (lines) cache.set(key, lines);
   return lines;
 }
 
 export function CodeBlock({ code, lang, plain }: { code: string; lang?: string; plain?: boolean }) {
-  const [highlight, setHighlight] = useState<{ code: string; lang: string; lines: CodeToken[][] }>();
+  const key = `${lang}\0${code}`;
+  const [highlight, setHighlight] = useState<{ key: string; lines: CodeToken[][] }>();
   const lines = lang && !plain
-    ? cache.get(`${lang}\0${code}`) ?? (highlight?.code === code && highlight.lang === lang ? highlight.lines : undefined)
+    ? cache.get(key) ?? (highlight?.key === key ? highlight.lines : undefined)
     : undefined;
   const [copyState, setCopyState] = useState<'idle' | 'pending' | 'copied'>('idle');
   useEffect(() => {
@@ -44,13 +43,13 @@ export function CodeBlock({ code, lang, plain }: { code: string; lang?: string; 
   useEffect(() => {
     if (plain || !lang) return;
     let alive = true;
-    render(code, lang)
-      .then((lines) => alive && lines && setHighlight({ code, lang, lines }))
+    render(key, code, lang)
+      .then((lines) => alive && lines && setHighlight({ key, lines }))
       .catch(() => {});
     return () => {
       alive = false;
     };
-  }, [code, lang, plain]);
+  }, [key, code, lang, plain]);
   return (
     <div className="group relative my-2 overflow-hidden rounded-lg border border-border bg-code">
       <div className="flex h-8 items-center justify-between border-b border-border bg-muted px-3 text-xs text-muted-foreground">
@@ -65,9 +64,7 @@ export function CodeBlock({ code, lang, plain }: { code: string; lang?: string; 
       <pre className="m-0 overflow-x-auto p-3 font-mono text-content-code leading-[1.7] text-foreground">
         {lines ? (
           <code>{lines.map((row, index) => (
-            <span key={index}>{index > 0 ? '\n' : ''}{row.map((token, position) => (
-              <span key={position} className={token.classes || undefined}>{token.text}</span>
-            ))}</span>
+            <span key={index}>{index > 0 ? '\n' : ''}<CodeTokens tokens={row} /></span>
           ))}</code>
         ) : code}
       </pre>

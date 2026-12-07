@@ -1,6 +1,7 @@
 import { TruncatedText } from '@/components/ui/truncated-text';
 // Message box: send, paste/attach images, slash commands, interrupt a turn; permission mode.
 import { useEffect, useId, useImperativeHandle, useRef, useState, type ReactNode, type Ref } from 'react';
+import { Content as DialogContent } from '@radix-ui/react-dialog';
 import { ArrowUp, FileIcon, Gauge, ImageIcon, Maximize2, Minimize2, Paperclip, Square, X } from 'lucide-react';
 import { create } from 'zustand';
 import { skipToken, useIsMutating, useQuery, useQueryClient } from '@tanstack/react-query';
@@ -18,7 +19,8 @@ import { Tooltip } from '@/components/ui/tooltip';
 import { toast } from '@/components/ui/toast';
 import { ImagePreview, type ImageSelection } from '@/components/conversation/ImagePreview';
 import { Markdown } from '@/components/conversation/Markdown';
-import { Alert, AlertDescription } from '@/components/ui/alert';
+import { Dialog, DialogClose, DialogHeader } from '@/components/ui/dialog';
+import { Spinner } from '@/components/ui/spinner';
 import { COLUMN } from '@/components/conversation/MessageList';
 import { ResizeHandle } from '@/components/layout/ResizeHandle';
 import {
@@ -59,7 +61,7 @@ const shortName = (c: SlashCommandInfo) => {
 };
 
 const CLAUDE_COMMANDS: SlashItem[] = [
-  { cmd: '/btw', desc: 'Ask about this conversation in a side panel', hint: '<question>' },
+  { cmd: '/btw', desc: 'Ask a side question about this conversation', hint: '<question>' },
   { cmd: '/fork', desc: 'Open a new session with this conversation’s history' },
 ];
 
@@ -207,6 +209,7 @@ export function Composer({
   session,
   status = 'idle',
   mode = 'ask',
+  visible = true,
   disabled,
   onNeedResume,
   agentName = 'Agent',
@@ -225,6 +228,7 @@ export function Composer({
   mode?: never;
   launch: WorkspaceLaunch;
 }) & {
+  visible?: boolean;
   disabled?: boolean;
   onNeedResume?: () => Promise<void>;
   agentName?: string;
@@ -447,10 +451,22 @@ export function Composer({
           ui.selectSession(session.workspace_id, next.id);
         }
       } else if (clearCommand && !compact) {
-        const next = await createWorkspaceSession(qc, session.workspace_id, session.engine, clearCommand[1]);
-        const ui = useUiStore.getState();
-        if (ui.workspaceId === session.workspace_id && ui.sessionByWorkspace[session.workspace_id] === sessionId) {
-          ui.selectSession(session.workspace_id, next.id);
+        const workspaceId = session.workspace_id;
+        const key = qk.sessions(workspaceId);
+        const next = await createWorkspaceSession(qc, workspaceId, session.engine, clearCommand[1]);
+        try {
+          await api.sessionClose(sessionId);
+          await api.sessionSetPinned(sessionId, false);
+          qc.setQueryData<Session[]>(key, (items) => items?.map((item) =>
+            item.id === sessionId ? { ...item, pinned_tab: false } : item));
+          useUiStore.setState((ui) => ({
+            tempTabs: { ...ui.tempTabs, [workspaceId]: (ui.tempTabs[workspaceId] ?? []).filter((id) => id !== sessionId) },
+            sessionByWorkspace: ui.sessionByWorkspace[workspaceId] === sessionId
+              ? { ...ui.sessionByWorkspace, [workspaceId]: next.id }
+              : ui.sessionByWorkspace,
+          }));
+        } finally {
+          void qc.invalidateQueries({ queryKey: key });
         }
       } else {
         if (onNeedResume) await onNeedResume();
@@ -550,21 +566,37 @@ export function Composer({
 
   return (
     <div className={cn('flex min-h-0 flex-col gap-1.5', !launch && COLUMN, !launch && (branch ? 'pb-2' : 'pb-6'), expanded ? 'shrink' : 'shrink-0')}>
-      {sideQuestion && !sideQuestion.hidden && (
-        <Alert role="region" aria-label="Side question" className="flex max-h-48 flex-col gap-1 overflow-y-auto" variant={sideQuestion.error ? 'destructive' : 'default'}>
-          <div className="flex items-center justify-between gap-2">
-            <span className="font-medium">Side question</span>
-            <Button variant="ghost" size="icon-sm" aria-label="Close side question" onClick={() => {
-              qc.setQueryData<SideQuestion>(sideQuestionKey, (current) => current && { ...current, hidden: true });
-            }}>
-              <X aria-hidden="true" />
-            </Button>
+      <Dialog open={visible && !!sideQuestion && !sideQuestion.hidden} onOpenChange={(open) => {
+        if (!open) qc.setQueryData<SideQuestion>(sideQuestionKey, (current) => current && { ...current, hidden: true });
+      }}>
+        {visible && sideQuestion && (
+          <div className="pointer-events-none absolute inset-0 z-30 overflow-clip">
+            <DialogContent
+              className="task-sheet pointer-events-auto absolute inset-x-4 bottom-2 flex h-1/2 max-h-[calc(100%-1rem)] flex-col rounded-xl border border-border bg-popover text-popover-foreground shadow-lg outline-none"
+              onCloseAutoFocus={(event) => {
+                event.preventDefault();
+                if (!ta.current?.closest('[inert]')) ta.current?.focus();
+              }}>
+              <div className="flex shrink-0 items-center justify-between gap-2 px-4 pb-2 pt-4">
+                <DialogHeader title="Side question" />
+                <DialogClose asChild>
+                  <Button variant="ghost" size="icon-sm" aria-label="Close"><X /></Button>
+                </DialogClose>
+              </div>
+              <div role="region" aria-label="Side question response" tabIndex={0}
+                className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 pb-4 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring">
+                {sideQuestion.pending && (
+                  <div role="status" className="flex items-center gap-2 text-sm text-muted-foreground">
+                    <span aria-hidden="true"><Spinner /></span> Asking Claude…
+                  </div>
+                )}
+                {sideQuestion.error && <p role="alert" className="text-sm text-destructive">{sideQuestion.error}</p>}
+                {sideQuestion.answer && <Markdown text={sideQuestion.answer} />}
+              </div>
+            </DialogContent>
           </div>
-          {sideQuestion.answer
-            ? <div role="status"><Markdown text={sideQuestion.answer} /></div>
-            : <AlertDescription role="status">{sideQuestion.error ?? 'Asking Claude…'}</AlertDescription>}
-        </Alert>
-      )}
+        )}
+      </Dialog>
       {!!queue?.entries.length && (
         <PromptQueue key={sessionId} queue={queue} sessionId={sessionId}
           blocked={working || stopping || queueUpdating} updating={queueUpdating}
@@ -692,8 +724,6 @@ export function Composer({
               if (slash.length) {
                 setSlashOpen(false);
                 if (typedSlash || typedSkill) setText('');
-              } else if (sideQuestion && !sideQuestion.hidden) {
-                qc.setQueryData<SideQuestion>(sideQuestionKey, { ...sideQuestion, hidden: true });
               } else if (expanded) setExpanded(false);
               else if (working) interrupt();
               return;

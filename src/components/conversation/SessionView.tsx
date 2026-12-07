@@ -185,6 +185,7 @@ export function SessionView({ session, ws, visible = true }: { session: Session;
       </Dialog>
       {!historyOnly && <Composer
         session={session}
+        visible={visible}
         forkRef={forkRef}
         status={status}
         mode={view?.mode ?? session.permission_mode}

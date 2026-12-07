@@ -12,7 +12,7 @@ export function NavigationRail({ unread }: { unread: number }) {
   const screen = useUiStore((s) => s.screen);
   const setScreen = useUiStore((s) => s.setScreen);
   const settingsKey = effectiveShortcut('settings', useShortcutBindings());
-  const [expanded, setExpanded] = useState(false);
+  const [expanded, setExpanded] = useState(true);
   const reduced = useReduceInterfaceMotion();
   const projectsButton = useRef<HTMLButtonElement>(null);
   const previousScreen = useRef(screen);

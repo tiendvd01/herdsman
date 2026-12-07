@@ -1,6 +1,7 @@
 import { usePathLabel } from '@/lib/homePath';
 import { useEffect, useState } from 'react';
 import { highlightPatch } from './highlightPatch';
+import { CodeTokens } from './CodeTokens';
 import { TruncatedText } from '@/components/ui/truncated-text';
 import { cn } from '@/lib/utils';
 import type { DiffLine } from './lineDiff';
@@ -59,9 +60,7 @@ export function Diff({ file, lines, maxHeight = 360, bare, original }: {
             )}
           >
             <span className={cn('inline-block w-[1.5ch] select-none', l.kind === 'add' && 'text-diff-add-fg', l.kind === 'del' && 'text-diff-del-fg')}>{l.kind === 'add' ? '+' : l.kind === 'del' ? '−' : ' '}</span>
-            {tokens?.get(i)?.map((token, position) => (
-              <span key={position} className={token.classes || undefined}>{token.text}</span>
-            )) ?? (l.text || ' ')}
+            {tokens?.has(i) ? <CodeTokens tokens={tokens.get(i)!} /> : (l.text || ' ')}
           </div>
         ))}
       </pre>

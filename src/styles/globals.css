@@ -242,11 +242,27 @@
 .prose-hs hr {
   border-top: 1px solid var(--border);
 }
-.syntax-keyword { color: var(--st-working); }
-.syntax-number { color: var(--warn-fg); }
-.syntax-string { color: var(--diff-add-fg); }
-.syntax-comment { color: var(--muted-foreground); font-style: italic; }
-.syntax-heading { color: var(--st-working); font-weight: bold; }
+/* Editor (CodeMirror) token colours: the theme's syntax_* roles (src/theme/roles.ts, src/lib/codeTheme.ts). Shiki tokens carry the same variables inline. */
+.syntax-keyword { color: var(--syntax-keyword); }
+.syntax-operator { color: var(--syntax-operator); }
+.syntax-type { color: var(--syntax-type); }
+.syntax-function { color: var(--syntax-function); }
+.syntax-property { color: var(--syntax-property); }
+.syntax-variable { color: var(--syntax-variable); }
+.syntax-number { color: var(--syntax-number); }
+.syntax-string { color: var(--syntax-string); }
+.syntax-regexp { color: var(--syntax-regexp); }
+.syntax-escape { color: var(--syntax-escape); }
+.syntax-comment { color: var(--syntax-comment); }
+.syntax-heading { color: var(--syntax-heading); }
+.syntax-tag { color: var(--syntax-tag); }
+.syntax-attribute { color: var(--syntax-attribute); }
+.syntax-link { color: var(--syntax-link); }
+.syntax-meta { color: var(--syntax-meta); }
+.syntax-inserted { color: var(--syntax-inserted); }
+.syntax-deleted { color: var(--syntax-deleted); }
+.syntax-comment { font-style: italic; }
+.syntax-heading { font-weight: bold; }
 .syntax-link { text-decoration: underline; }
 
 /* Keep the resize cursor consistent during a splitter drag and block text selection. */

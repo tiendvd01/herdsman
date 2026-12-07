@@ -8,6 +8,8 @@ import type { Session, SessionStatus } from '@/lib/types';
 vi.mock('@/lib/api', () => ({
   api: {
     sessionCreate: vi.fn(),
+    sessionClose: vi.fn(async () => {}),
+    sessionSetPinned: vi.fn(async () => {}),
     sessionFork: vi.fn(),
     sessionPrompt: vi.fn(async () => undefined),
     sessionPromptQueue: vi.fn(async () => undefined),
@@ -74,6 +76,9 @@ beforeEach(() => {
   useSessionStore.getState().release(session.id);
   vi.mocked(api.sessionPromptQueue).mockReset().mockResolvedValue(undefined);
   vi.mocked(api.sessionCreate).mockReset();
+  vi.mocked(api.sessionClose).mockReset().mockResolvedValue(undefined);
+  vi.mocked(api.sessionSetPinned).mockReset().mockResolvedValue(undefined);
+  useUiStore.setState({ tempTabs: {} });
   useUiStore.getState().selectSession(session.workspace_id, session.id);
   vi.mocked(api.sessionPrompt).mockReset().mockResolvedValue(undefined as never);
   vi.mocked(api.sessionInterrupt).mockReset().mockResolvedValue(undefined as never);
@@ -354,12 +359,15 @@ describe('Composer expand', () => {
 });
 
 describe('/clear', () => {
-  it('offers the app command and opens a named session without resuming or prompting the old agent', async () => {
+  it('replaces only the calling tab with a named session without resuming or prompting its agent', async () => {
     vi.mocked(api.sessionListCommands).mockResolvedValue({
       commands: [{ name: 'clear', description: 'Engine command', argument_hint: '', builtin: true }],
     });
     vi.mocked(api.sessionCreate).mockResolvedValue({ ...session, id: 'named', title: 'Sửa bộ lọc' });
     const qc = new QueryClient();
+    const other = { ...session, id: 'other' };
+    qc.setQueryData(['sessions', 'w1'], [session, other]);
+    useUiStore.setState({ tempTabs: { w1: [session.id, other.id] } });
     const resume = vi.fn();
     render(
       <QueryClientProvider client={qc}>
@@ -375,6 +383,12 @@ describe('/clear', () => {
     fireEvent.keyDown(box(), { key: 'Enter' });
     await waitFor(() => expect(useUiStore.getState().sessionByWorkspace.w1).toBe('named'));
     expect(api.sessionCreate).toHaveBeenCalledWith('w1', 'claude', undefined, 'Sửa bộ lọc');
+    expect(api.sessionClose).toHaveBeenCalledExactlyOnceWith('s1');
+    expect(api.sessionSetPinned).toHaveBeenCalledExactlyOnceWith('s1', false);
+    expect(useUiStore.getState().tempTabs.w1).toEqual(['other']);
+    expect(qc.getQueryData(['sessions', 'w1'])).toEqual([
+      { ...session, pinned_tab: false }, other, expect.objectContaining({ id: 'named' }),
+    ]);
     expect(api.sessionPrompt).not.toHaveBeenCalled();
     expect(api.sessionInterrupt).not.toHaveBeenCalled();
     expect(resume).not.toHaveBeenCalled();
@@ -412,6 +426,20 @@ describe('/clear', () => {
     expect(api.sessionCreate).toHaveBeenCalledWith('w1', 'claude', undefined, undefined);
   });
 
+  it('keeps the tab selected while the replacement is starting', async () => {
+    const next = { ...session, id: 'replacement' };
+    vi.mocked(api.sessionCreate).mockImplementationOnce(async () => {
+      useUiStore.getState().selectSession('w1', 'other');
+      return next;
+    });
+    renderComposer();
+    fireEvent.change(box(), { target: { value: '/clear' } });
+    fireEvent.keyDown(box(), { key: 'Enter' });
+    await waitFor(() => expect(box().value).toBe(''));
+    expect(api.sessionClose).toHaveBeenCalledExactlyOnceWith('s1');
+    expect(useUiStore.getState().sessionByWorkspace.w1).toBe('other');
+  });
+
   it('retains the command on failure and still sends similar prefixes as prompts', async () => {
     vi.mocked(api.sessionCreate).mockRejectedValue(new Error('startup failed'));
     renderComposer();
@@ -421,6 +449,7 @@ describe('/clear', () => {
     await waitFor(() => expect((screen.getByRole('button', { name: 'Send' }) as HTMLButtonElement).disabled).toBe(false));
     expect(box().value).toBe('/clear Test');
     expect(useUiStore.getState().sessionByWorkspace.w1).toBe('s1');
+    expect(api.sessionClose).not.toHaveBeenCalled();
 
     fireEvent.change(box(), { target: { value: '/clearance' } });
     fireEvent.keyDown(box(), { key: 'Enter' });

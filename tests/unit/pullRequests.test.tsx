@@ -150,9 +150,7 @@ it('opens a separate PR screen, filters content and routes unread events without
   const icon = await screen.findByRole('button', { name: 'Pull Requests, 2 unread' });
   const projects = screen.getByRole('button', { name: 'Projects', current: 'page' });
   expect(screen.getByRole('navigation', { name: 'Views' }).querySelector('button')).toBe(projects);
-  expect(icon.textContent).toBe('');
   expect(icon.querySelector('[data-slot="unread-dot"]')).toBeTruthy();
-  fireEvent.click(screen.getByRole('button', { name: 'Expand navigation' }));
   const collapse = screen.getByRole('button', { name: 'Collapse navigation' });
   expect(collapse.getAttribute('aria-expanded')).toBe('true');
   expect(projects.textContent).toBe('Projects');

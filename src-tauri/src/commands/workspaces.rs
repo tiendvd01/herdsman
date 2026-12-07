@@ -207,6 +207,8 @@ pub(crate) async fn create_workspace(
             ("worktree", path.to_string_lossy().to_string(), Some(branch), None)
         }
     };
+    // Worktree workspaces default to their branch name.
+    let name = name.or_else(|| branch.clone());
 
     let created = {
         let db = st.db.lock();

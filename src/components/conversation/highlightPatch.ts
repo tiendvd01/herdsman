@@ -1,5 +1,5 @@
 import type { DiffLine } from './lineDiff';
-import { highlightLines, languageForFile, type CodeToken } from '@/lib/highlightCode';
+import { highlightTokens, languageForPath, type CodeToken } from '@/lib/shiki';
 
 export async function highlightPatch(lines: DiffLine[], path: string, original = path) {
   const hunks = new Map<number, number[]>();
@@ -17,10 +17,9 @@ export async function highlightPatch(lines: DiffLine[], path: string, original =
       const path = lines[rows[0]].path ?? file;
       const indices = rows.filter((index) => lines[index].kind !== excluded);
       if (!indices.length) continue;
-      const support = await languageForFile(path);
-      if (!support) continue;
       const code = indices.map((index) => lines[index].text).join('\n');
-      const tokens = highlightLines(code, support);
+      const tokens = await highlightTokens(code, languageForPath(path));
+      if (!tokens) continue;
       for (const [position, index] of indices.entries()) {
         if (excluded === 'add' && result.has(index)) continue;
         result.set(index, tokens[position] ?? []);
