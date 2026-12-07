@@ -7,7 +7,10 @@ import { openFindInView } from '@/lib/findInView';
 import { useUiStore } from '@/stores/useUiStore';
 
 const checks = vi.hoisted(() => ({
-  attach: vi.fn(async () => {}),
+  attach: vi.fn(async (_id: string, _address: string, _rows: number, _cols: number, _onOutput: (buffer: ArrayBuffer) => void) => {}),
+  closeWindow: vi.fn(async () => {}),
+  onData: vi.fn(),
+  input: vi.fn(async (_id: string, _data: Uint8Array) => {}),
   detach: vi.fn(async () => {}),
   fit: vi.fn(),
   focus: vi.fn(),
@@ -21,6 +24,10 @@ const checks = vi.hoisted(() => ({
 }));
 
 vi.mock('@xterm/addon-fit', () => ({ FitAddon: class { fit = checks.fit; } }));
+
+vi.mock('@tauri-apps/api/window', () => ({
+  getCurrentWindow: () => ({ close: checks.closeWindow }),
+}));
 
 vi.mock('@xterm/addon-search', () => ({
   SearchAddon: class {
@@ -40,7 +47,10 @@ vi.mock('@xterm/xterm', () => ({
     loadAddon() {}
     open() {}
     focus = checks.focus;
-    onData() { return { dispose() {} }; }
+    onData(listener: (data: string) => void) {
+      checks.onData(listener);
+      return { dispose() {} };
+    }
     onBinary() { return { dispose() {} }; }
     onResize() { return { dispose() {} }; }
     dispose() { checks.dispose(); }
@@ -60,6 +70,7 @@ vi.mock('@/lib/api', () => ({
     terminalFontData: checks.fontData,
     workspaceTerminalDetach: checks.detach,
     workspaceTerminalResize: vi.fn(async () => {}),
+    workspaceTerminalInput: checks.input,
   },
   errMsg: String,
 }));
@@ -184,6 +195,27 @@ it('updates a standalone terminal when the main window saves a new theme', () =>
   } finally {
     view.unmount();
     useUiStore.setState({ theme, lightTheme, darkTheme });
+    vi.unstubAllGlobals();
+  }
+});
+
+it('forwards Ctrl+C to the shell and closes the standalone window when the session ends', async () => {
+  vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} });
+  checks.closeWindow.mockClear();
+  const view = render(<TerminalWindow address="standalone" />);
+  try {
+    await act(async () => {});
+    await act(async () => { checks.onData.mock.lastCall?.[0]('\x03'); });
+    expect(Array.from(checks.input.mock.lastCall?.[1] ?? [])).toEqual([3]);
+    expect(checks.closeWindow).not.toHaveBeenCalled();
+
+    act(() => {
+      checks.attach.mock.lastCall?.[4](new ArrayBuffer(0));
+    });
+    expect(checks.closeWindow).toHaveBeenCalledTimes(1);
+    expect(screen.queryByRole('button', { name: 'Reconnect' })).toBeNull();
+  } finally {
+    view.unmount();
     vi.unstubAllGlobals();
   }
 });

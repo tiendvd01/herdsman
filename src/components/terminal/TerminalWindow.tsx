@@ -1,7 +1,12 @@
 import { useEffect } from 'react';
+import { getCurrentWindow } from '@tauri-apps/api/window';
 import { useAppearanceEffect } from '@/lib/theme';
 import { useUiStore } from '@/stores/useUiStore';
 import WorkspaceTerminal from './WorkspaceTerminal';
+
+function closeTerminalWindow() {
+  return getCurrentWindow().close();
+}
 
 export default function TerminalWindow({ address }: { address: string }) {
   useAppearanceEffect();
@@ -18,7 +23,7 @@ export default function TerminalWindow({ address }: { address: string }) {
 
   return (
     <main className="flex h-full flex-col bg-background">
-      <WorkspaceTerminal address={address} live />
+      <WorkspaceTerminal address={address} live onCloseWindow={closeTerminalWindow} />
     </main>
   );
 }

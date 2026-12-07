@@ -15,11 +15,12 @@ import { Button } from '@/components/ui/button';
 
 let nextFontAlias = 0;
 
-export default function WorkspaceTerminal({ workspaceId, address, live, visible = true }: {
+export default function WorkspaceTerminal({ workspaceId, address, live, visible = true, onCloseWindow }: {
   workspaceId?: string;
   address: string;
   live: boolean;
   visible?: boolean;
+  onCloseWindow?: () => Promise<void>;
 }) {
   const container = useRef<HTMLDivElement>(null);
   const renderer = useRef<{ terminal: Terminal; fit: FitAddon; search: SearchAddon }>();
@@ -112,7 +113,8 @@ export default function WorkspaceTerminal({ workspaceId, address, live, visible 
       else {
         connected = false;
         terminal.options.disableStdin = true;
-        setError('Terminal disconnected.');
+        if (onCloseWindow) void onCloseWindow().catch(report);
+        else setError('Terminal disconnected.');
       }
     };
     const attachment = (workspaceId === undefined
@@ -134,7 +136,7 @@ export default function WorkspaceTerminal({ workspaceId, address, live, visible 
       terminal.dispose();
       void attachment.then(() => api.workspaceTerminalDetach(id)).catch(() => {});
     };
-  }, [workspaceId, address, attempt]);
+  }, [workspaceId, address, attempt, onCloseWindow]);
 
   useEffect(() => {
     if (!visible) return;
