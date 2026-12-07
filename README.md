@@ -4,6 +4,17 @@
 
 Herdsman is a desktop workspace for developers who use Claude or Codex across Git projects. Keep a coding session, its working tree, and a terminal together so you can follow an agent’s progress and review its changes before moving on to the next task.
 
+## Install on macOS
+
+1. Install Node.js 24 and the herdr-core CLI (`hc`), which runs Herdsman's agent terminals. [Node.js downloads](https://nodejs.org/en/download) · [herdr-core installation](https://herdr.dev/core/)
+2. Get the macOS build for your Mac. Choose `aarch64` for Apple Silicon or `x86_64` for Intel. If there is no downloadable build, follow [Run from source on macOS](#run-from-source-on-macos) and run `pnpm build:installer` to create a DMG in `release/`. [GitHub Releases](https://github.com/tiendvd01/herdsman/releases)
+3. Open the DMG and drag Herdsman into **Applications**. If you downloaded an app archive, extract it and move the app into **Applications**.
+4. Open Herdsman, add a local Git repository, and start a Claude or Codex session. Herdsman uses an installed CLI when available. On first use, it downloads and verifies any missing CLI and saves it in `~/Library/Application Support/app.herdsman/runtimes/` for reuse. Sign in to the provider when prompted.
+
+### Linux
+
+The release workflow currently builds macOS packages. Linux has no prebuilt installer, and running Herdsman from source there is unverified. To try it, install Git, Node.js 24, pnpm, Rust, `hc`, and the Linux dependencies for your distribution. Put the Claude or Codex CLI you want to use on your `PATH`, then run `pnpm install` and `pnpm tauri dev` from the repository root. Automatic CLI downloads are available on macOS. [Tauri’s Linux prerequisites](https://v2.tauri.app/start/prerequisites/#linux)
+
 ## Tech stack
 
 | Area | Technologies | Role in Herdsman |
@@ -27,7 +38,7 @@ When you start a session, the React frontend sends a Tauri command to the Rust b
 
 ## Run from source on macOS
 
-Install Git, Node.js 24, pnpm, Rust, and Xcode Command Line Tools. You can install the command line tools with `xcode-select --install`.
+Install Git, Node.js 24, pnpm, Rust, `hc`, and Xcode Command Line Tools. You can install the command line tools with `xcode-select --install`.
 
 From the repository root, install the dependencies and launch Herdsman:
 
@@ -37,8 +48,6 @@ pnpm tauri dev
 ```
 
 The desktop dev command and the installed app use the same Herdsman data and terminals. Both honor `HERDSMAN_DATA_DIR` when set. Data created by the former isolated development app stays in its original location.
-
-On macOS, Herdsman uses your installed Claude and Codex CLIs when available. It downloads a verified copy into its Application Support folder when you first use an agent whose CLI is missing. Sign in to the provider before using the agent.
 
 To work on the frontend by itself, run `pnpm dev` and open `http://localhost:1420`.
 
