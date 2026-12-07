@@ -1,4 +1,5 @@
 pub mod agent;
+mod agent_runtime;
 pub mod commands;
 mod project_files;
 mod project_codegraph;

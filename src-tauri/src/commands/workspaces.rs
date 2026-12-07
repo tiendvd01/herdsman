@@ -120,6 +120,9 @@ pub async fn workspace_model_catalog(st: St<'_>, project_id: String, engine: Str
             command.arg(st.sidecar.with_file_name("model-catalog.mjs"))
                 .current_dir(&project.path)
                 .kill_on_drop(true);
+            if cfg!(target_os = "macos") {
+                command.env("HERDSMAN_CLAUDE_PATH", crate::agent_runtime::Runtime::Claude.ensure(&st).await?);
+            }
             let output = tokio::time::timeout(std::time::Duration::from_secs(20), command.output())
                 .await
                 .map_err(|_| AppError::new("timeout", "Model discovery timed out."))??;

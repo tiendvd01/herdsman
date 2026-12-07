@@ -38,7 +38,7 @@ pnpm tauri dev
 
 The desktop dev command and the installed app use the same Herdsman data and terminals. Both honor `HERDSMAN_DATA_DIR` when set. Data created by the former isolated development app stays in its original location.
 
-For Claude sessions, configure your Claude account in Herdsman. For Codex sessions during development, install the Codex CLI, make sure `codex` is on your `PATH`, and run `codex login`.
+On macOS, Herdsman uses your installed Claude and Codex CLIs when available. It downloads a verified copy into its Application Support folder when you first use an agent whose CLI is missing. Sign in to the provider before using the agent.
 
 To work on the frontend by itself, run `pnpm dev` and open `http://localhost:1420`.
 
@@ -54,7 +54,7 @@ To work on the frontend by itself, run `pnpm dev` and open `http://localhost:142
 | `pnpm build:bundle` | Build `src-tauri/target/release/bundle/macos/Herdsman.app` for manual installation |
 | `pnpm build:installer` | Build the macOS DMG installer |
 
-The bundle and installer commands reuse Cargo's build cache and remove the previous bundles before building. Fresh bundles are copied to `release/`. The DMG installer is also available in `src-tauri/target/release/bundle/dmg/` and includes the Codex CLI and sidecar dependencies. Install Node.js 24 on the Mac to run agent sessions.
+The bundle and installer commands reuse Cargo's build cache and remove the previous bundles before building. Fresh bundles are copied to `release/`. The DMG installer is also available in `src-tauri/target/release/bundle/dmg/` and includes the sidecar JavaScript dependencies. Claude and Codex CLI downloads happen on demand. Install Node.js 24 on the Mac to run agent sessions.
 
 ### macOS updates
 

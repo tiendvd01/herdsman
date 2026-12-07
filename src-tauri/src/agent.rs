@@ -8,10 +8,10 @@ use crate::store::{self, IndexItem, Session, Workspace};
 use serde_json::{json, Value};
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
+use crate::agent_runtime::Runtime;
 use std::time::SystemTime;
 use std::fs::File;
 use std::io::{BufRead, BufReader as FileReader, Read, Seek, SeekFrom};
-use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
@@ -29,42 +29,16 @@ const MAX_SOCKET_FRAME_BYTES: usize = 16 * 1024 * 1024;
 const GUI_ACK_TIMEOUT: Duration = Duration::from_secs(5);
 static NEXT_DELIVERY: AtomicU64 = AtomicU64::new(1);
 
-fn codex_binary() -> AppResult<PathBuf> {
-    if let Some(path) = std::env::var_os("HERDSMAN_CODEX") {
-        return Ok(PathBuf::from(path));
-    }
-    let path = std::env::var_os("PATH").unwrap_or_default();
-    let local_bin = std::env::var_os("HOME").map(|home| PathBuf::from(home).join(".local/bin"));
-    if let Some(binary) = std::env::split_paths(&path)
-        .filter(|dir| dir.is_absolute())
-        .chain(local_bin)
-        .map(|dir| dir.join("codex"))
-        .find(|candidate| {
-            candidate.metadata().is_ok_and(|metadata| {
-                metadata.is_file() && metadata.permissions().mode() & 0o111 != 0
-            })
-        })
-        .or_else(|| crate::hc::which_in_login_shell("codex"))
-    {
-        return Ok(binary);
-    }
-    if let Ok(executable) = std::env::current_exe() {
-        if let Some(contents) = executable.parent().and_then(Path::parent) {
-            let bundled = contents.join("Resources/codex/bin/codex");
-            if bundled.is_file() {
-                return Ok(bundled);
-            }
-        }
-    }
-    Err(AppError::new(
-        "codex_missing",
-        "Install the Codex CLI, then run codex login.",
-    ))
-}
-
 pub async fn codex_probe(st: &AppState, cwd: &str, probe_args: &[&str]) -> AppResult<Value> {
     let node = st.node.as_ref().ok_or_else(|| AppError::new("node_missing", "Install Node.js to run Codex in Herdsman."))?;
-    let binary = codex_binary()?;
+    let binary = if probe_args == ["history"] {
+        match Runtime::Codex.installed(st) {
+            Some(path) => path,
+            None => return Ok(json!([])),
+        }
+    } else {
+        Runtime::Codex.ensure(st).await?
+    };
     let script = st.sidecar.with_file_name("engines").join("codex.mjs");
     let mut args = vec![
         node.to_string_lossy().into_owned(),
@@ -91,7 +65,11 @@ pub async fn account_usage(st: &AppState, provider: &str) -> AppResult<Value> {
         .current_dir(&st.data_dir)
         .kill_on_drop(true);
     if provider == "codex" {
-        cmd.arg(codex_binary()?);
+        let Some(binary) = Runtime::Codex.installed(st) else { return Ok(Value::Null) };
+        cmd.arg(binary);
+    } else if cfg!(target_os = "macos") {
+        let Some(binary) = Runtime::Claude.installed(st) else { return Ok(Value::Null) };
+        cmd.env("HERDSMAN_CLAUDE_PATH", binary);
     }
     let output = tokio::time::timeout(Duration::from_secs(35), cmd.output())
         .await
@@ -168,7 +146,7 @@ async fn spawn_with_skills(st: &AppState, s: &Session, ws: &Workspace, mut warni
         argv.extend(["--path".into(), path]);
     }
     if s.engine == "codex" {
-        let codex = codex_binary()?;
+        let codex = Runtime::Codex.ensure(st).await?;
         argv.extend(["--codex-binary".into(), codex.to_string_lossy().into()]);
         if let Some(model) = &s.model {
             argv.extend(["--model".into(), model.clone()]);
@@ -181,6 +159,10 @@ async fn spawn_with_skills(st: &AppState, s: &Session, ws: &Workspace, mut warni
         }
     }
     if s.engine == "claude" {
+        if cfg!(target_os = "macos") {
+            let claude = Runtime::Claude.ensure(st).await?;
+            argv.extend(["--claude-binary".into(), claude.to_string_lossy().into()]);
+        }
         warnings.extend(crate::mcp::prepare_launch(st, ws, &s.id, fresh));
         let plugin = crate::project_skills::plugin_path(&st.session_dir(&s.id));
         if plugin.is_dir() {

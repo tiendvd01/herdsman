@@ -25,6 +25,7 @@ const { values: args } = parseArgs({
     cwd: { type: 'string' },
     engine: { type: 'string', default: 'claude' },
     'codex-binary': { type: 'string' },
+    'claude-binary': { type: 'string' },
     'permission-mode': { type: 'string', default: 'ask' },
     model: { type: 'string' },
     'inherited-model': { type: 'boolean', default: false },
@@ -287,6 +288,7 @@ const inheritedModel = !!currentModel && (meta.inherited_model ?? (!meta.engine 
 saveMeta({ engine: args.engine, cwd: args.cwd, permission_mode: mode, model: currentModel, inherited_model: inheritedModel });
 const ctx = {
   cwd: args.cwd,
+  claudeBinary: args['claude-binary'],
   projectSkillsPlugin: args['project-skills-plugin'],
   mcpServers,
   mcpDenied,

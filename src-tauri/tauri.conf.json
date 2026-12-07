@@ -46,7 +46,6 @@
     ],
     "macOS": {
       "files": {
-        "Resources/codex": "target/installer-codex",
         "Resources/Codex-LICENSE": "../scripts/Codex-LICENSE",
         "Resources/sidecar/node_modules": "target/installer-sidecar/node_modules"
       }

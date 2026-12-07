@@ -226,7 +226,7 @@ export function createClaudeEngine(ctx, runQuery = query) {
     contextWindow = undefined;
     const options = {
       cwd: ctx.cwd,
-      pathToClaudeCodeExecutable: resolveClaudeCodeExecutable(),
+      pathToClaudeCodeExecutable: ctx.claudeBinary ?? resolveClaudeCodeExecutable(),
       includePartialMessages: true,
       forwardSubagentText: true,
       permissionMode: MODE_MAP[mode] || 'default',
