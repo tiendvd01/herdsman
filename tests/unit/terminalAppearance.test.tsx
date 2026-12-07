@@ -10,6 +10,7 @@ const checks = vi.hoisted(() => ({
   attach: vi.fn(async () => {}),
   detach: vi.fn(async () => {}),
   fit: vi.fn(),
+  focus: vi.fn(),
   fontData: vi.fn(async () => new ArrayBuffer(4)),
   fontAvailable: vi.fn(() => true),
   dispose: vi.fn(),
@@ -38,7 +39,7 @@ vi.mock('@xterm/xterm', () => ({
     }
     loadAddon() {}
     open() {}
-    focus() {}
+    focus = checks.focus;
     onData() { return { dispose() {} }; }
     onBinary() { return { dispose() {} }; }
     onResize() { return { dispose() {} }; }
@@ -90,6 +91,20 @@ it('updates and refits the existing terminal when Code font or size changes with
     expect(checks.attach).toHaveBeenCalledTimes(1);
     expect(checks.detach).not.toHaveBeenCalled();
     expect(checks.dispose).not.toHaveBeenCalled();
+  } finally {
+    view.unmount();
+    vi.unstubAllGlobals();
+  }
+});
+
+it('focuses the terminal input when a hidden terminal is reopened', () => {
+  vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} });
+  checks.focus.mockClear();
+  const view = render(<WorkspaceTerminal workspaceId="ws" address="t1" live visible={false} />);
+  try {
+    expect(checks.focus).not.toHaveBeenCalled();
+    view.rerender(<WorkspaceTerminal workspaceId="ws" address="t1" live />);
+    expect(checks.focus).toHaveBeenCalledTimes(1);
   } finally {
     view.unmount();
     vi.unstubAllGlobals();

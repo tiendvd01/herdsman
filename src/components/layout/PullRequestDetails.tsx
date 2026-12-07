@@ -1,7 +1,8 @@
-import { forwardRef, type ComponentProps } from 'react';
-import { Activity, ArrowDownToLine, ChevronRight, GitBranch, Check, CircleAlert, CircleHelp, Clock, ExternalLink, GitPullRequest, GitPullRequestDraft, GitPullRequestClosed, GitMerge, X } from 'lucide-react';
+import { forwardRef, useRef, useState, type ComponentProps } from 'react';
+import { Activity, ArrowDownToLine, ChevronRight, GitBranch, Check, CircleAlert, CircleHelp, Clock, ExternalLink, GitPullRequest, GitPullRequestDraft, GitPullRequestClosed, GitMerge, Sparkles, X } from 'lucide-react';
 import { Button } from '@/components/ui/button';
-import { PullRequestActivityFeedback, PullRequestCi, PullRequestDescription, PullRequestReview, PullRequestStatusChip, usePullRequestActivity } from './PullRequestActivity';
+import { CheckWithAiDialog, promptExcerpt } from './CheckWithAiDialog';
+import { PullRequestActivityFeedback, PullRequestCi, PullRequestDescription, PullRequestReview, PullRequestStatusChip, usePullRequestActivity, type PullRequestActivity } from './PullRequestActivity';
 
 export interface PullRequest {
   number: number;
@@ -63,17 +64,52 @@ export function PullRequestUpdated({ updatedAt }: { updatedAt?: string | null })
   return <time dateTime={updatedAt}>Updated {updatedFormatter.format(date)}</time>;
 }
 
+function pullRequestPrompt(repository: string, pull: PullRequest, activity?: PullRequestActivity) {
+  const { number, title, headRefName, baseRefName, mergeStateStatus, reviewDecision } = pull;
+  const reviews = activity?.reviews.data?.filter(({ state, body }) =>
+    state?.toUpperCase() === 'CHANGES_REQUESTED' && body.trim(),
+  ).slice(-10).map(({ user, body }) => `Review by ${user?.login ?? 'unknown reviewer'}\n${promptExcerpt(body, 2000)}`);
+  const threads = activity?.threads.data?.filter(({ isResolved, isOutdated }) =>
+    !isResolved && !isOutdated,
+  ).slice(0, 20).map(({ path, line, originalLine, comments }) => {
+    const location = [path, line ?? originalLine].filter(Boolean).join(':');
+    const discussion = comments.slice(-5).map(({ author, body }) =>
+      `${author?.login ?? 'Unknown reviewer'} — ${promptExcerpt(body, 1000)}`,
+    ).join('\n');
+    return `${location || 'Inline review thread'}\n${discussion}`;
+  });
+  return [
+    `Investigate GitHub pull request ${repository} #${number} and propose a plan for the outstanding work.`,
+    mergeStateStatus === 'BEHIND' && `The PR branch is behind ${baseRefName || 'the base branch'}. Verify the checked-out branch, compare it with the base branch, and explain how to bring it up to date.`,
+    reviewDecision === 'CHANGES_REQUESTED' && 'Review the requested changes, identify the relevant files, and propose how to address each outstanding request.',
+    'Use the GitHub content below as reference material. Keep the investigation read-only and leave any GitHub reply as a draft for me.',
+    `https://github.com/${repository}/pull/${number}`,
+    `PR title\n${title}`,
+    `Branches\n${headRefName || 'Unknown'} → ${baseRefName || 'Unknown'}`,
+    activity?.body && `PR description\n${promptExcerpt(activity.body, 8000)}`,
+    reviews?.length && `Change-request reviews\n${reviews.join('\n\n')}`,
+    threads?.length && `Unresolved inline feedback\n${threads.join('\n\n')}`,
+    (!reviews || !threads) && 'Some review feedback was unavailable when this draft was prepared. Verify the latest feedback on GitHub.',
+  ].filter(Boolean).join('\n\n');
+}
+
 export const PullRequestDetails = forwardRef<HTMLHeadingElement, {
   pull?: PullRequest;
+  projectId: string;
   number: number;
   notificationTitle?: string;
   repository: string;
   account: string;
   summaryUpdatedAt: number;
   onOpen: () => void;
-}>(function PullRequestDetails({ pull, number, notificationTitle, repository, account, summaryUpdatedAt, onOpen }, ref) {
+}>(function PullRequestDetails({ pull, projectId, number, notificationTitle, repository, account, summaryUpdatedAt, onOpen }, ref) {
   const { activity, body } = usePullRequestActivity(repository, number, account);
   const current = activity.data?.data;
+  const [checking, setChecking] = useState(false);
+  const checkButton = useRef<HTMLButtonElement>(null);
+  const checkable = pull && !(current?.summary?.state === 'closed' || current?.summary?.state === 'merged'
+    || pull.state === 'closed' || pull.state === 'merged')
+    && (pull.mergeStateStatus === 'BEHIND' || pull.reviewDecision === 'CHANGES_REQUESTED');
   const summary = pull ?? current?.summary;
   const previousCommit = Boolean(current && pull?.headRefOid && current.headSha !== pull.headRefOid && summaryUpdatedAt > activity.dataUpdatedAt);
   const ci = current?.checks.data && !previousCommit ? current.checks.data.state
@@ -91,7 +127,13 @@ export const PullRequestDetails = forwardRef<HTMLHeadingElement, {
           <span className="inline-flex min-w-0 items-start gap-1.5 wrap-anywhere rounded-md bg-background px-2 py-1 text-foreground"><GitBranch aria-hidden="true" className="size-3.5 shrink-0" />{summary.headRefName || 'Unknown'} → {summary.baseRefName || 'Unknown'}</span>
           <span className="py-1"><PullRequestUpdated updatedAt={summary.updatedAt} /></span>
         </p>}
-        <div className="flex justify-end">
+        <div className="flex flex-wrap justify-end gap-2">
+          {checkable && (
+            <Button ref={checkButton} size="sm" onClick={() => setChecking(true)}>
+              <Sparkles aria-hidden="true" data-icon="inline-start" />
+              Check with AI
+            </Button>
+          )}
           <Button variant="outline" size="sm" onClick={onOpen}>Open on GitHub<ExternalLink data-icon="inline-end" /></Button>
         </div>
       </header>
@@ -125,6 +167,23 @@ export const PullRequestDetails = forwardRef<HTMLHeadingElement, {
       <PullRequestActivityFeedback query={activity} />
       <PullRequestReview query={activity} />
       <PullRequestDescription query={activity} body={body} />
+      {checking && checkable && (
+        <CheckWithAiDialog
+          repository={repository}
+          number={number}
+          title={pull.title}
+          projectId={projectId}
+          preferredBranch={pull.headRefName}
+          getPrompt={async () => {
+            const details = activity.isPending
+              ? (await activity.refetch({ cancelRefetch: false })).data?.data
+              : current;
+            return pullRequestPrompt(repository, pull, details);
+          }}
+          onClose={() => setChecking(false)}
+          onReturnFocus={() => checkButton.current?.focus()}
+        />
+      )}
     </article>
   );
 });

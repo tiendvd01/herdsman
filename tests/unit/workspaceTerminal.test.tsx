@@ -223,6 +223,39 @@ describe('workspace launcher', () => {
     expect(api.workspaceTerminalStop).toHaveBeenCalledWith('w1', 't1');
   });
 
+  it.each(['shell exit', 'hc failure'])('removes a workspace terminal tab after %s', async (reason) => {
+    useUiStore.setState({ workspaceTerminalOpen: true });
+    const list = vi.mocked(api.workspaceTerminalList);
+    list.mockResolvedValue([{ address: 't1', state: 'live' }]);
+    renderWorkspace();
+    expect(await screen.findByText('Connected to t1')).toBeTruthy();
+
+    if (reason === 'shell exit') list.mockResolvedValue([]);
+    else list.mockRejectedValue(new Error('hc is unavailable'));
+
+    await waitFor(() => expect(screen.queryByRole('tab', { name: 'Terminal 1' })).toBeNull(), { timeout: 3000 });
+    expect(api.workspaceTerminalStop).not.toHaveBeenCalled();
+  });
+
+  it('reveals, collapses, and reopens the active workspace terminal with Command+J', async () => {
+    useUiStore.setState({ rightOpen: false, workspaceTerminalOpen: true });
+    vi.mocked(api.workspaceTerminalList).mockResolvedValue([{ address: 't1', state: 'live' }]);
+    const trigger = renderWorkspace();
+    const shortcut = { metaKey: true, code: 'KeyJ', key: 'j' };
+    fireEvent.keyDown(trigger, { ...shortcut, metaKey: false, ctrlKey: true });
+    expect(useUiStore.getState().rightOpen).toBe(false);
+    fireEvent.keyDown(trigger, shortcut);
+    const connection = await screen.findByText('Connected to t1');
+    expect(connection.closest('[hidden]')).toBeNull();
+    fireEvent.keyDown(connection, { ...shortcut, repeat: true });
+    expect(connection.closest('[hidden]')).toBeNull();
+    fireEvent.keyDown(connection, shortcut);
+    expect(connection.closest('[hidden]')).toBeTruthy();
+    expect(useUiStore.getState().rightOpen).toBe(true);
+    fireEvent.keyDown(trigger, shortcut);
+    expect(connection.closest('[hidden]')).toBeNull();
+  });
+
   it('keeps the panel open and allows retry when the first shell fails to start', async () => {
     vi.mocked(api.workspaceTerminalCreate).mockRejectedValueOnce(new Error('Shell unavailable'));
     renderWorkspace();

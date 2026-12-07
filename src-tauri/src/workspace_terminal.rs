@@ -48,7 +48,7 @@ fn workspace(st: &AppState, id: &str) -> AppResult<Workspace> {
     Ok(ws)
 }
 
-async fn list(hc: &Hc, ws: &Workspace) -> AppResult<Vec<Terminal>> {
+async fn list(hc: &Hc, ws: &Workspace, all: bool) -> AppResult<Vec<Terminal>> {
     let mut terminals = hc
         .list(
             &[
@@ -57,7 +57,7 @@ async fn list(hc: &Hc, ws: &Workspace) -> AppResult<Vec<Terminal>> {
                 ("herdsman.project", &ws.project_id),
                 ("herdsman.workspace", &ws.id),
             ],
-            true,
+            all,
         )
         .await?;
     terminals.sort_by_key(|t| t.created_ms);
@@ -109,7 +109,7 @@ pub(crate) async fn stop(hc: &Hc, terminal: Terminal) -> AppResult<()> {
 
 pub(crate) async fn stop_for_workspace(st: &AppState, ws: &Workspace) -> AppResult<()> {
     if let Some(hc) = &st.hc {
-        for terminal in list(hc, ws).await? {
+        for terminal in list(hc, ws, true).await? {
             stop(hc, terminal).await?;
         }
     }
@@ -132,7 +132,7 @@ pub(crate) async fn workspace_terminal_list(
     workspace_id: String,
 ) -> AppResult<Vec<Terminal>> {
     let ws = workspace(&st, &workspace_id)?;
-    list(st.hc()?, &ws).await
+    list(st.hc()?, &ws, false).await
 }
 
 #[tauri::command]
@@ -589,7 +589,7 @@ mod tests {
         let first = create(hc, &ws).await.unwrap();
         let second = create(hc, &ws).await.unwrap();
         assert_eq!(first.cwd, ws.work_dir);
-        assert_eq!(list(hc, &ws).await.unwrap().len(), 2);
+        assert_eq!(list(hc, &ws, false).await.unwrap().len(), 2);
         assert!(owned_terminal(hc, &project_ws, &first.address)
             .await
             .is_err());
@@ -662,7 +662,7 @@ mod tests {
         let next = create_floating(hc, &project.path).await.unwrap();
         assert_eq!(floating_list(hc).await.unwrap().len(), 2);
         assert_eq!(floating.cwd, ws.work_dir);
-        assert_eq!(list(hc, &ws).await.unwrap().len(), 2);
+        assert_eq!(list(hc, &ws, false).await.unwrap().len(), 2);
         assert!(owned_terminal(hc, &ws, &floating.address).await.is_err());
         let (viewer, reader) = attach(hc, &floating.address, size(24, 80)).unwrap();
         let output = wait_for_output(reader);
@@ -698,8 +698,12 @@ mod tests {
         assert_eq!(floating_list(hc).await.unwrap()[0].address, next.address);
         stop(hc, next).await.unwrap();
 
-        stop(hc, first).await.unwrap();
-        assert_eq!(list(hc, &ws).await.unwrap()[0].address, second.address);
+        hc.kill(&first.address).await.unwrap();
+        let live = list(hc, &ws, false).await.unwrap();
+        assert_eq!(live.len(), 1);
+        assert_eq!(live[0].address, second.address);
+        assert_eq!(list(hc, &ws, true).await.unwrap().len(), 2);
+        hc.rm(&first.address).await.unwrap();
         assert_eq!(hc.get(&second.address).await.unwrap().state, "live");
         stop(hc, second).await.unwrap();
         stop(hc, project_terminal).await.unwrap();

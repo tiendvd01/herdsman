@@ -75,6 +75,10 @@ export function CommandDialog() {
       const id = matchShortcut(e);
       if (!id) return;
       if (id === 'open-in-zed' && (ui.screen !== 'projects' || !ui.workspaceId)) return;
+      if (id === 'workspace-terminal') {
+        const workspace = qc.getQueryData<Workspace[]>(qk.workspaces(ui.projectId ?? '', true))?.find((entry) => entry.id === ui.workspaceId);
+        if (ui.screen !== 'projects' || !workspace || workspace.archived_at != null) return;
+      }
       const zoom = id === 'in' || id === 'out' || id === 'reset' || id.startsWith('text-');
       const dialog = isDialogOpen();
       const insidePalette = ui.cmdOpen && (id === 'palette' || id === 'quick-open' || id === 'settings');
@@ -103,6 +107,12 @@ export function CommandDialog() {
         case 'theme': cycleTheme(); break;
         case 'sidebar': toggleSidebar('left'); break;
         case 'side-panel': toggleSidebar('right'); break;
+        case 'workspace-terminal': {
+          const open = !ui.rightOpen || !ui.workspaceTerminalOpen;
+          ui.setWorkspaceTerminalOpen(open);
+          if (open && !ui.rightOpen) ui.setRightOpen(true);
+          break;
+        }
         case 'in': case 'out': case 'reset': case 'text-in': case 'text-out': case 'text-reset':
           runZoomAction(id);
           break;

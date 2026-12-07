@@ -25,8 +25,10 @@ export function useWorkspaceTerminals(workspaceId: string | undefined, visible: 
     queryFn: () => api.workspaceTerminalList(workspaceId!),
     enabled: visible && !!workspaceId,
     retry: false,
+    refetchInterval: ({ state }) => state.error || state.data?.length ? 1000 : false,
+    refetchIntervalInBackground: true,
   });
-  const terminals = list.data ?? [];
+  const terminals = list.isError ? [] : list.data ?? [];
   const active = terminals.find(({ address }) => address === selected)?.address ?? terminals[0]?.address;
   const create = useMutation({
     mutationKey: createKey,

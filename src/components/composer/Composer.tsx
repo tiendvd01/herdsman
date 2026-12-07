@@ -160,6 +160,10 @@ function updateDraft(sessionId: string, update: (draft: Draft) => Draft) {
     return next;
   }, true);
 }
+export function setComposerDraft(sessionId: string, text: string) {
+  updateDraft(sessionId, (current) => ({ ...current, text }));
+}
+
 const SESSION_COMMAND = /^\/(btw|fork)(?:\s+([\s\S]*))?$/;
 const forkRequests = new Map<string, string>();
 const queuedDrafts = new Map<string, Draft & { id: string }>();
@@ -217,7 +221,7 @@ export function Composer({
   const qc = useQueryClient();
   const draft = useDrafts((drafts) => drafts.get(session.id) ?? emptyDraft);
   const { text, images } = draft;
-  const setText = (text: string) => updateDraft(session.id, (current) => ({ ...current, text }));
+  const setText = (text: string) => setComposerDraft(session.id, text);
   const setImages = (update: (images: DraftAttachment[]) => DraftAttachment[]) =>
     updateDraft(session.id, (current) => ({ ...current, images: update(current.images) }));
   const [preview, setPreview] = useState<ImageSelection | null>(null);

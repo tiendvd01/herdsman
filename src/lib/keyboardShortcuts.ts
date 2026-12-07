@@ -17,6 +17,7 @@ export const shortcuts = [
   { id: 'theme', label: 'Toggle Theme', defaultKey: key('Shift+KeyL') },
   { id: 'sidebar', label: 'Toggle Sidebar', defaultKey: key('KeyB') },
   { id: 'side-panel', label: 'Toggle Side Panel', defaultKey: key('KeyR') },
+  { id: 'workspace-terminal', label: 'Toggle Workspace Terminal', defaultKey: 'Meta+KeyJ' },
   { id: 'in', label: 'Zoom In', defaultKey: key('Equal') },
   { id: 'out', label: 'Zoom Out', defaultKey: key('Minus') },
   { id: 'reset', label: 'Reset Zoom', defaultKey: key('Digit0') },

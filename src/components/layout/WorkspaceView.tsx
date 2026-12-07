@@ -212,31 +212,6 @@ function WorkspacePane({ project, ws, visible }: { project: Project; ws?: Worksp
   );
   const active = sessions.find((s) => s.id === current) ?? tabs[0];
   const visibleSession = visible && !selectedDocument ? active : undefined;
-  const visibleCompletion = visibleSession ? statuses[visibleSession.id] : undefined;
-  useLayoutEffect(() => {
-    if (
-      visibleSession && visibleCompletion?.completionTs !== undefined
-      && visibleCompletion.completionTs >= performance.timeOrigin && document.hasFocus()
-    ) {
-      useUiStore.getState().acknowledgeCompletion(visibleSession);
-    }
-  }, [visibleSession, visibleCompletion]);
-  const windowBlurred = useRef(false);
-  useEffect(() => {
-    const onBlur = () => { windowBlurred.current = true; };
-    const onFocus = () => {
-      if (windowBlurred.current && visibleSession) {
-        useUiStore.getState().acknowledgeCompletion(visibleSession);
-      }
-      windowBlurred.current = false;
-    };
-    window.addEventListener('blur', onBlur);
-    window.addEventListener('focus', onFocus);
-    return () => {
-      window.removeEventListener('blur', onBlur);
-      window.removeEventListener('focus', onFocus);
-    };
-  }, [visibleSession]);
   const projectFiles = fileTabs.filter((file) => file.projectId === project.id);
   const sessionKey = (id: string) => `session:${id}`;
   const fileKey = (id: string) => `file:${id}`;
@@ -436,11 +411,7 @@ function WorkspacePane({ project, ws, visible }: { project: Project; ws?: Worksp
             className={tabTrigger}
             onClick={() => {
               useFileStore.getState().activate(project.id);
-              if (workspaceId) {
-                const ui = useUiStore.getState();
-                ui.selectSession(workspaceId, s.id);
-                if (document.hasFocus()) ui.acknowledgeCompletion(s);
-              }
+              if (workspaceId) useUiStore.getState().selectSession(workspaceId, s.id);
             }}
           >
             <span className="flex size-3 shrink-0 items-center justify-center">
@@ -625,6 +596,16 @@ function SessionTabPanel({ session, ws, id, tabId, visible }: {
   const [opened, setOpened] = useState(visible);
   if (visible && !opened) setOpened(true);
 
+  const chatVisible = visible && mode === 'chat';
+  const status = useUiStore((s) => chatVisible ? s.statuses[session.id] : undefined);
+  useLayoutEffect(() => {
+    if (!chatVisible) return;
+    const acknowledge = () => useUiStore.getState().acknowledgeCompletion(session);
+    if (document.hasFocus()) acknowledge();
+    window.addEventListener('focus', acknowledge);
+    return () => window.removeEventListener('focus', acknowledge);
+  }, [chatVisible, session, status]);
+
   return (
     <div role="tabpanel" id={id} aria-labelledby={tabId}
       aria-hidden={!visible || undefined} {...(!visible && { inert: '' })}
@@ -641,7 +622,7 @@ function SessionTabPanel({ session, ws, id, tabId, visible }: {
             {/* Keep the virtualized chat laid out so hiding a panel preserves its scroll position. */}
             <TabsContent forceMount value="chat" aria-hidden={mode !== 'chat' || undefined}
               {...(mode !== 'chat' && { inert: '' })} className={cn('flex', contentTabFrame, mode !== 'chat' && 'invisible')}>
-              <SessionView session={session} ws={ws} visible={visible && mode === 'chat'} />
+              <SessionView session={session} ws={ws} visible={chatVisible} />
             </TabsContent>
             <TabsContent value="log" className="absolute inset-0 flex min-h-0 min-w-0 flex-col data-[state=inactive]:hidden">
               {visible && mode === 'log' && <SessionLog sessionId={session.id} terminal={session.hc_terminal} />}

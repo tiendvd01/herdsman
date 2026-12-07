@@ -177,11 +177,12 @@ describe('session tab indicators', () => {
     expect(within(screen.getByRole('tab', { name: /Final task/ })).getByLabelText('Working')).toBeTruthy();
   });
 
-  it('acknowledges visible completions, preserves background completions and persists across reload', async () => {
+  it('acknowledges completions when Chat is visible and persists across reload', async () => {
     const hasFocus = vi.spyOn(document, 'hasFocus').mockReturnValue(true);
     try {
       const completionTs = Math.ceil(performance.timeOrigin);
       const { unmount } = renderWorkspace('idle', true);
+      fireEvent.mouseDown(screen.getByRole('tab', { name: 'Log' }), { button: 0 });
       act(() => {
         useUiStore.getState().setStatus('s1', { state: 'idle', kind: 'turn_complete', completionSeq: 10, completionTs });
         useUiStore.getState().setStatus('s2', { state: 'idle', kind: 'turn_complete', completionSeq: 20 });
@@ -191,7 +192,7 @@ describe('session tab indicators', () => {
       fireEvent.focus(first);
       expect(within(first).getByLabelText('Done')).toBeTruthy();
       expect(within(second).getByLabelText('Done')).toBeTruthy();
-      fireEvent.click(first);
+      act(() => useUiStore.getState().selectSession('w1', 's1'));
       expect(within(first).getByLabelText('Idle')).toBeTruthy();
       expect(within(second).getByLabelText('Done')).toBeTruthy();
 
@@ -209,9 +210,15 @@ describe('session tab indicators', () => {
       expect(within(first).getByLabelText('Idle')).toBeTruthy();
       expect(within(second).getByLabelText('Done')).toBeTruthy();
 
-      act(() => useUiStore.getState().setStatus('s1', { state: 'idle', completionSeq: 11, completionTs: performance.timeOrigin - 1 }));
+      fireEvent.mouseDown(screen.getByRole('tab', { name: 'Log' }), { button: 0 });
+      act(() => useUiStore.getState().setStatus('s1', { state: 'idle', completionSeq: 11, completionTs }));
       expect(within(first).getByLabelText('Done')).toBeTruthy();
-      act(() => useUiStore.getState().setStatus('s1', { state: 'idle', completionSeq: 12, completionTs }));
+      fireEvent.click(first);
+      expect(within(first).getByLabelText('Done')).toBeTruthy();
+      fireEvent.mouseDown(screen.getByRole('tab', { name: 'Chat' }), { button: 0 });
+      expect(within(first).getByLabelText('Idle')).toBeTruthy();
+
+      act(() => useUiStore.getState().setStatus('s1', { state: 'idle', completionSeq: 12 }));
       expect(within(first).getByLabelText('Idle')).toBeTruthy();
       expect(within(second).getByLabelText('Done')).toBeTruthy();
 

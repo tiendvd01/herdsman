@@ -115,6 +115,13 @@ export interface McpServerInput {
   headers: { key: string; value?: string }[];
 }
 
+export interface IssueMentionContext {
+  viewer: string;
+  title: string;
+  body: string;
+  comments: { author: { login: string } | null; body: string }[];
+}
+
 export interface IssueMention {
   repository: string;
   number: number;
@@ -239,6 +246,8 @@ export const api = {
 
   appInfo: () => invoke<AppInfo>('app_info'),
   issueMentions: (githubAccount: string | null) => invoke<IssueMention[]>('issue_mentions', { githubAccount }),
+  issueMentionContext: (githubAccount: string | null, repository: string, number: number) =>
+    invoke<IssueMentionContext>('issue_mention_context', { githubAccount, repository, number }),
   issueMentionOpen: (repository: string, number: number) => invoke<void>('issue_mention_open', { repository, number }),
   githubAccounts: () => invoke<string[]>('github_accounts'),
   fontFamilies: () => invoke<string[]>('font_families'),

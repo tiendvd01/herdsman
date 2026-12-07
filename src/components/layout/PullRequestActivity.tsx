@@ -18,7 +18,7 @@ type Workflow = Omit<Job, 'steps'> & { run_attempt: number; html_url: string; jo
 type Review = { id: number; body: string; submitted_at?: string; state?: string; user?: { login?: string } | null };
 type Comment = { id: string; body: string; createdAt?: string; author?: { login?: string } | null };
 type Thread = { id: string; path?: string; line?: number | null; originalLine?: number | null; isResolved: boolean; isOutdated: boolean; comments: Comment[] };
-type Activity = {
+export type PullRequestActivity = {
   headSha: string;
   body: string;
   summary?: {
@@ -50,7 +50,7 @@ export function usePullRequestActivity(repository: string, number: number, accou
   const { data: earlyDescription } = useQuery<string | null>({ queryKey: descriptionKey, queryFn: skipToken });
   const activity = useQuery({
     queryKey: key,
-    queryFn: async ({ signal }): Promise<Part<Activity>> => {
+    queryFn: async ({ signal }): Promise<Part<PullRequestActivity>> => {
       let receivingDescription = true;
       const clearDescription = () => {
         receivingDescription = false;
@@ -61,10 +61,10 @@ export function usePullRequestActivity(repository: string, number: number, accou
         const description = new Channel<string>((body) => {
           if (receivingDescription) client.setQueryData(descriptionKey, body);
         });
-        const fresh = await invoke<Activity>('pull_request_detail', { repository, number, githubAccount, expectedAccount: account, description });
+        const fresh = await invoke<PullRequestActivity>('pull_request_detail', { repository, number, githubAccount, expectedAccount: account, description });
         signal.throwIfAborted();
         if (!fresh) throw { code: 'unavailable', message: 'Details are unavailable.' };
-        const old = client.getQueryData<Part<Activity>>(key)?.data;
+        const old = client.getQueryData<Part<PullRequestActivity>>(key)?.data;
         const previousCi = fresh.headSha === old?.headSha ? old : undefined;
         const workflows = keepWhileOffline(fresh.workflows, previousCi?.workflows);
         if (fresh.workflows.data) {

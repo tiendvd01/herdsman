@@ -54,6 +54,8 @@ struct Notification {
     title: String,
     kind: String,
     read: bool,
+    #[serde(default)]
+    dismissed: bool,
     at: String,
 }
 
@@ -353,6 +355,7 @@ fn notify(snapshot: &mut Snapshot, pr: &PullRequest, key: String, kind: &str, at
             title: pr.title.clone(),
             kind: kind.into(),
             read: false,
+            dismissed: false,
             at: at.into(),
         });
 }
@@ -693,6 +696,7 @@ pub async fn pull_requests_refresh(
         for notification in snapshot
             .iter()
             .flat_map(|state| state.notifications.values())
+            .filter(|notification| !notification.dismissed)
         {
             notifications.push(serde_json::json!({"repository": repo, "event": notification, "projects": destinations}));
         }
@@ -748,11 +752,44 @@ pub async fn pull_requests_set_read(
     set_notifications_read(&mut st.db.lock(), &account, read, events_by_repository)
 }
 
+#[tauri::command]
+pub async fn pull_requests_dismiss(
+    st: State<'_, Arc<AppState>>,
+    tracker: State<'_, PullRequests>,
+    account: String,
+    events_by_repository: BTreeMap<String, BTreeSet<String>>,
+) -> AppResult<()> {
+    let _guard = tracker.0.lock().await;
+    dismiss_notifications(&mut st.db.lock(), &account, events_by_repository)
+}
+
+fn dismiss_notifications(
+    db: &mut rusqlite::Connection,
+    account: &str,
+    events_by_repository: BTreeMap<String, BTreeSet<String>>,
+) -> AppResult<()> {
+    update_notifications(db, account, events_by_repository, |notification| {
+        // Keep the event key so a later refresh cannot recreate the notification.
+        !std::mem::replace(&mut notification.dismissed, true)
+    })
+}
+
 fn set_notifications_read(
     db: &mut rusqlite::Connection,
     account: &str,
     read: bool,
     events_by_repository: BTreeMap<String, BTreeSet<String>>,
+) -> AppResult<()> {
+    update_notifications(db, account, events_by_repository, |notification| {
+        !notification.dismissed && std::mem::replace(&mut notification.read, read) != read
+    })
+}
+
+fn update_notifications(
+    db: &mut rusqlite::Connection,
+    account: &str,
+    events_by_repository: BTreeMap<String, BTreeSet<String>>,
+    update: impl Fn(&mut Notification) -> bool,
 ) -> AppResult<()> {
     let tx = db.transaction()?;
     for (repository, events) in events_by_repository {
@@ -765,8 +802,7 @@ fn set_notifications_read(
         let mut changed = false;
         for event in events {
             if let Some(notification) = snapshot.notifications.get_mut(&event) {
-                changed |= notification.read != read;
-                notification.read = read;
+                changed |= update(notification);
             }
         }
         if changed {
@@ -820,6 +856,7 @@ mod tests {
                     title: "Pull request".into(),
                     kind: "New comment".into(),
                     read: true,
+                    dismissed: false,
                     at: String::new(),
                 },
             );
@@ -982,7 +1019,7 @@ mod tests {
     }
 
     #[test]
-    fn activity_deduplicates_after_reopening_and_preserves_read_status() {
+    fn activity_deduplicates_after_reopening_and_preserves_read_and_dismissed_status() {
         let mut snapshot = Snapshot {
             since: "2026-11-26T00:00:00Z".into(),
             ..Default::default()
@@ -1019,8 +1056,14 @@ mod tests {
         let path = file.path().join("herdsman.sqlite");
         let key_name = snapshot_key("me", "org/repo");
         {
-            let db = store::open(&path).unwrap();
+            let mut db = store::open(&path).unwrap();
             store::setting_set(&db, &key_name, &serde_json::to_string(&snapshot).unwrap()).unwrap();
+            dismiss_notifications(
+                &mut db,
+                "me",
+                BTreeMap::from([("org/repo".into(), BTreeSet::from(["1:commented:1".into()]))]),
+            )
+            .unwrap();
         }
         let db = store::open(&path).unwrap();
         let mut reopened: Snapshot =
@@ -1030,6 +1073,8 @@ mod tests {
         }
         assert_eq!(reopened.notifications.len(), 5);
         assert!(reopened.notifications[key].read);
+        assert!(reopened.notifications["1:commented:1"].dismissed);
+        assert!(!reopened.notifications[key].dismissed);
         add_activity(
             &mut reopened,
             &pr,

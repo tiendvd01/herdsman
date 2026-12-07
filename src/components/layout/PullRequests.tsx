@@ -21,11 +21,18 @@ interface Notification {
   event: { key: string; title: string; number: number; kind: string; read: boolean; at?: string };
 }
 
+type NotificationFilter = 'Unread' | 'Read' | 'All';
+type NotificationAction = 'read' | 'unread' | 'delete';
+
+function notificationKey({ repository, event }: Notification) {
+  return JSON.stringify([repository, event.key]);
+}
+
 const notificationTypes = {
-  warning: { label: 'Warning', variant: 'warn', frame: 'border-warn-border bg-warn-bg', iconColor: 'text-warn-fg', Icon: TriangleAlert },
-  approved: { label: 'Approved', variant: 'success', frame: 'border-st-done/30 bg-diff-add', iconColor: 'text-diff-add-fg', Icon: CircleCheck },
-  info: { label: 'Info', variant: 'info', frame: 'border-st-working/30 bg-st-working/10', iconColor: 'text-git-rename-fg', Icon: Info },
-  error: { label: 'Error', variant: 'danger', frame: 'border-destructive/40 bg-danger-bg', iconColor: 'text-destructive', Icon: CircleX },
+  warning: { label: 'Warning', variant: 'warn', Icon: TriangleAlert },
+  approved: { label: 'Approved', variant: 'success', Icon: CircleCheck },
+  info: { label: 'Info', variant: 'info', Icon: Info },
+  error: { label: 'Error', variant: 'danger', Icon: CircleX },
 } as const;
 
 const notificationTypeByEvent = new Map<string, keyof typeof notificationTypes>([
@@ -85,8 +92,14 @@ function rowId(projectId: string, repository: string, number: number) {
   return `pull-request-${projectId}-${repository}-${number}`;
 }
 
-export function openOriginal(repository: string, number: number) {
-  return invoke('pull_request_open', { repository, number }).catch((error) => toast(errMsg(error), 'error'));
+export async function openOriginal(repository: string, number: number) {
+  try {
+    await invoke('pull_request_open', { repository, number });
+    return true;
+  } catch (error) {
+    toast(errMsg(error), 'error');
+    return false;
+  }
 }
 
 export function usePullRequests() {
@@ -101,7 +114,7 @@ export function usePullRequests() {
   const [view, setView] = useState<ContentView>('overview');
   const [target, setTarget] = useState<Target>();
   const [choice, setChoice] = useState<Notification>();
-  const [updatingReadStatus, setUpdatingReadStatus] = useState(false);
+  const [updatingNotifications, setUpdatingNotifications] = useState(false);
   const client = useQueryClient();
   const previous = useRef<{ account?: string; keys: Set<string> }>();
   const openNotification = useRef<(item: Notification, account?: string) => void>();
@@ -173,45 +186,49 @@ export function usePullRequests() {
   const unread = notifications.filter(({ event }) => !event.read).length;
   const visibleNotifications = notifications.filter((item) =>
     projectId === allProjects || item.projects.some((project) => project.id === projectId));
-  const canMarkUnread = Boolean(data?.account && visibleNotifications.some(({ event }) => event.read));
-
-  const canMarkRead = Boolean(data?.account && visibleNotifications.some(({ event }) => !event.read));
-
-  async function markAllNotifications(read: boolean) {
+  async function updateNotifications(items: Notification[], action: NotificationAction) {
     const account = data?.account;
-    if (!account || updatingReadStatus || !(read ? canMarkRead : canMarkUnread)) return;
+    if (!account || updatingNotifications || !items.length) return false;
     const eventsByRepository = new Map<string, Set<string>>();
-    for (const { repository, event } of visibleNotifications) {
+    for (const { repository, event } of items) {
       const events = eventsByRepository.get(repository) ?? new Set<string>();
       events.add(event.key);
       eventsByRepository.set(repository, events);
     }
 
-    setUpdatingReadStatus(true);
+    setUpdatingNotifications(true);
     try {
-      await invoke('pull_requests_set_read', {
+      const scope = {
         account,
-        read,
         eventsByRepository: Object.fromEntries(
           Array.from(eventsByRepository, ([repository, events]) => [repository, [...events]]),
         ),
-      });
-      if (useUiStore.getState().githubAccount !== githubAccount) return;
+      };
+      const read = action === 'read';
+      if (action === 'delete') await invoke('pull_requests_dismiss', scope);
+      else await invoke('pull_requests_set_read', { ...scope, read });
+      if (useUiStore.getState().githubAccount !== githubAccount) return false;
       await client.cancelQueries({ queryKey: accountQueryKey, exact: true });
       client.setQueryData<Snapshot>(accountQueryKey, (snapshot) => {
         if (!snapshot || snapshot.account !== account) return snapshot;
         return {
           ...snapshot,
-          notifications: snapshot.notifications.map((notification) =>
-            notification.event.read !== read && eventsByRepository.get(notification.repository)?.has(notification.event.key)
-              ? { ...notification, event: { ...notification.event, read } }
-              : notification),
+          notifications: snapshot.notifications.flatMap((notification) => {
+            if (!eventsByRepository.get(notification.repository)?.has(notification.event.key)) return [notification];
+            return action === 'delete' ? [] : [{ ...notification, event: { ...notification.event, read } }];
+          }),
         };
       });
+      if (action === 'delete') {
+        setChoice((current) => current && eventsByRepository.get(current.repository)?.has(current.event.key) ? undefined : current);
+      }
+      return true;
     } catch (error) {
-      toast(`Could not mark notifications as ${read ? 'read' : 'unread'}. Try again. ${errMsg(error)}`, 'error');
+      const message = action === 'delete' ? 'delete notifications' : `mark notifications as ${action}`;
+      toast(`Could not ${message}. Try again. ${errMsg(error)}`, 'error');
+      return false;
     } finally {
-      setUpdatingReadStatus(false);
+      setUpdatingNotifications(false);
     }
   }
 
@@ -229,8 +246,13 @@ export function usePullRequests() {
     }
     setChoice(undefined);
     setProjectFilter(id);
-    const account = data.account;
-    setTarget({ projectId: id, repository: item.repository, number: item.event.number, account, notificationTitle: item.event.title });
+    setTarget({ projectId: id, repository: item.repository, number: item.event.number, account: data.account, notificationTitle: item.event.title });
+    await markNotificationRead(item);
+  }
+
+  async function markNotificationRead(item: Notification) {
+    const account = data?.account;
+    if (!account || item.event.read || useUiStore.getState().githubAccount !== githubAccount) return;
     try {
       await invoke('pull_requests_read', { account, repository: item.repository, eventKey: item.event.key });
       await client.cancelQueries({ queryKey: accountQueryKey, exact: true });
@@ -258,24 +280,26 @@ export function usePullRequests() {
   });
   useEffect(() => {
     if (!data) return;
-    const key = (item: Notification) => `${item.repository}:${item.event.key}`;
     const last = previous.current;
     const keys = last?.account === data.account ? new Set(last?.keys) : new Set<string>();
     for (const item of data.notifications) {
-      if (last && last.account === data.account && !keys.has(key(item)) && !item.event.read) {
+      if (last && last.account === data.account && !keys.has(notificationKey(item)) && !item.event.read) {
         const name = item.projects.map((project) => project.name).join(', ');
         toast(`${name} · #${item.event.number} ${item.event.title} · ${item.event.kind}`, 'info', {
           label: 'View',
           run: () => openNotification.current?.(item, data.account),
         }, <NotificationTypeBadge kind={item.event.kind} />);
       }
-      keys.add(key(item));
+      keys.add(notificationKey(item));
     }
     previous.current = { account: data.account, keys };
   }, [data]);
 
   return { projectQuery, projectId, projectLists, view, unread, detail, choice, showNotification,
-    canMarkRead, canMarkUnread, updatingReadStatus, markAllNotifications,
+    openNotificationOnGitHub: async (item: Notification) => {
+      if (await openOriginal(item.repository, item.event.number)) await markNotificationRead(item);
+    },
+    githubAccount, updatingNotifications, updateNotifications,
     worktreePullsByProject: data?.account && !data.error ? data.projects : undefined,
     selectView: (next: ContentView) => {
       setView(next);
@@ -315,6 +339,20 @@ function messageFor(error: string, stale?: boolean) {
 
 export function PullRequestsView({ tracker }: { tracker: Tracker }) {
   const { detail, projectLists, notifications, choice, view } = tracker;
+  const [notificationFilter, setNotificationFilter] = useState<NotificationFilter>('Unread');
+  const [selection, setSelection] = useState<Set<string>>(new Set());
+  const filteredNotifications = notifications.filter(({ event }) =>
+    notificationFilter === 'All' || event.read === (notificationFilter === 'Read'));
+  const selectedNotifications = filteredNotifications.filter((item) => selection.has(notificationKey(item)));
+  const allSelected = filteredNotifications.length > 0 && selectedNotifications.length === filteredNotifications.length;
+
+  useEffect(() => {
+    setSelection(new Set());
+  }, [tracker.projectId, tracker.githubAccount, view]);
+
+  async function updateSelection(action: NotificationAction) {
+    if (await tracker.updateNotifications(selectedNotifications, action)) setSelection(new Set());
+  }
   const scroll = useRef<HTMLDivElement>(null);
   const title = useRef<HTMLHeadingElement>(null);
   const listTitle = useRef<HTMLHeadingElement>(null);
@@ -401,6 +439,7 @@ export function PullRequestsView({ tracker }: { tracker: Tracker }) {
               <PullRequestDetails
                 key={detailKey + ':' + detail.account}
                 ref={title}
+                projectId={detail.projectId}
                 account={detail.account}
                 summaryUpdatedAt={tracker.summaryUpdatedAt}
                 pull={detail.pull}
@@ -486,59 +525,112 @@ export function PullRequestsView({ tracker }: { tracker: Tracker }) {
                 <section aria-label="PR Notifications" className="flex min-w-0 flex-col gap-2">
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <h3 className="text-sm font-semibold">Notifications</h3>
-                    <div className="flex flex-wrap gap-2">
-                      <Button variant="outline" size="sm" disabled={!tracker.canMarkRead || tracker.updatingReadStatus}
-                        onClick={() => void tracker.markAllNotifications(true)}>
-                        Mark all as read
-                      </Button>
-                      <Button variant="outline" size="sm" disabled={!tracker.canMarkUnread || tracker.updatingReadStatus}
-                        onClick={() => void tracker.markAllNotifications(false)}>
-                        Mark all as unread
-                      </Button>
+                    <div role="group" aria-label="Filter notifications" className="flex gap-1 rounded-md bg-muted p-1">
+                      {(['Unread', 'Read', 'All'] as const).map((filter) => (
+                        <Button key={filter} variant={notificationFilter === filter ? 'outline' : 'ghost'} size="xs"
+                          aria-pressed={notificationFilter === filter}
+                          disabled={tracker.updatingNotifications}
+                          onClick={() => {
+                            if (filter === notificationFilter) return;
+                            setNotificationFilter(filter);
+                            setSelection(new Set());
+                          }}>
+                          {filter}
+                        </Button>
+                      ))}
                     </div>
                   </div>
-                  {notifications.length === 0 && (
+                  {choice && (
+                    <div role="group" aria-label="Choose a project" className="flex flex-wrap items-center gap-2 rounded-md border border-border px-3 py-2">
+                      <span className="text-xs text-muted-foreground">{choice.event.title}</span>
+                      {choice.projects.map((project, i) => (
+                        <Button key={project.id} ref={i === 0 ? destination : undefined} variant="outline" size="xs"
+                          onClick={() => void tracker.showNotification(choice, project.id)}>
+                          {project.name}
+                        </Button>
+                      ))}
+                    </div>
+                  )}
+                  {filteredNotifications.length > 0 && (
+                    <div className="flex flex-wrap items-center justify-between gap-2 px-3">
+                      <label className="flex min-h-7 cursor-pointer items-center gap-2 text-xs text-muted-foreground">
+                        <input type="checkbox" className="size-4 accent-primary"
+                          aria-label="Select all visible notifications"
+                          checked={allSelected}
+                          disabled={tracker.updatingNotifications}
+                          ref={(input) => { if (input) input.indeterminate = selectedNotifications.length > 0 && !allSelected; }}
+                          onChange={(event) => setSelection(new Set(event.target.checked ? filteredNotifications.map(notificationKey) : []))} />
+                        {selectedNotifications.length > 0 ? `${selectedNotifications.length} selected` : 'Select all'}
+                      </label>
+                      {selectedNotifications.length > 0 && (
+                        <div role="group" aria-label="Selected notification actions" className="flex flex-wrap gap-1">
+                          <Button variant="ghost" size="xs" disabled={tracker.updatingNotifications || selectedNotifications.every(({ event }) => event.read)}
+                            onClick={() => void updateSelection('read')}>Mark as read</Button>
+                          <Button variant="ghost" size="xs" disabled={tracker.updatingNotifications || selectedNotifications.every(({ event }) => !event.read)}
+                            onClick={() => void updateSelection('unread')}>Mark as unread</Button>
+                          <Button variant="ghost" size="xs" className="text-destructive" disabled={tracker.updatingNotifications}
+                            onClick={() => void updateSelection('delete')}>Delete</Button>
+                        </div>
+                      )}
+                    </div>
+                  )}
+                  {filteredNotifications.length === 0 && (
                     <Empty>
                       <EmptyMedia><Bell /></EmptyMedia>
-                      <EmptyDescription>{waiting ? 'Loading notifications…' : 'No PR notifications.'}</EmptyDescription>
+                      <EmptyDescription>{waiting ? 'Loading notifications…' : notificationFilter === 'All' ? 'No PR notifications.' : `No ${notificationFilter.toLowerCase()} PR notifications.`}</EmptyDescription>
                     </Empty>
                   )}
-                  {notifications.length > 0 && (
-                    <ul className="min-w-0 grid gap-2">
-                      {notifications.map((item) => {
-                        const { label, frame, iconColor, Icon } = getNotificationType(item.event.kind);
+                  {filteredNotifications.length > 0 && (
+                    <ul className="@container min-w-0 divide-y divide-border overflow-hidden rounded-lg border bg-card">
+                      {filteredNotifications.map((item) => {
+                        const { event, repository } = item;
+                        const { variant, Icon } = getNotificationType(event.kind);
+                        const key = notificationKey(item);
+
                         return (
-                          <li key={`${item.repository}:${item.event.key}`} className={`min-w-0 rounded-lg border ${frame}`}>
-                            <Button variant="ghost" size="sm"
-                              className="grid h-auto w-full min-w-0 cursor-pointer grid-cols-[0.375rem_minmax(0,1fr)_auto] items-start gap-2 whitespace-normal py-3 text-left hover:bg-foreground/5 active:bg-foreground/10 focus-visible:ring-inset focus-visible:ring-offset-0"
-                              onClick={() => {
-                                resume.current = undefined;
-                                void tracker.showNotification(item);
-                              }}>
-                              <span aria-hidden="true" className="mt-1 size-1.5">
-                                {!item.event.read && <span className="block size-full rounded-full bg-st-working" />}
-                              </span>
-                              <span className="flex min-w-0 flex-col gap-0.5 wrap-anywhere">
-                                <span className="font-semibold">{item.event.kind} · #{item.event.number}</span>
-                                <span>{item.event.title}</span>
-                                <span className="text-xs font-normal text-muted-foreground">{item.projects.map((project) => project.name).join(', ')}</span>
-                              </span>
-                              <span className="flex flex-col items-end gap-1 whitespace-nowrap text-xs font-normal text-muted-foreground">
-                                <Icon aria-hidden="true" className={iconColor} />
-                                <span className="sr-only">{label}</span>
-                                <NotificationTime at={item.event.at} />
-                                {!item.event.read && <span className="sr-only">Unread</span>}
-                              </span>
-                            </Button>
-                            {choice?.event.key === item.event.key && choice.repository === item.repository && (
-                              <div role="group" aria-label="Choose a project" className="flex flex-wrap gap-2 px-6 py-2">
-                                {item.projects.map((project, i) => (
-                                  <Button key={project.id} ref={i === 0 ? destination : undefined} variant="outline" size="xs" onClick={() => void tracker.showNotification(item, project.id)}>
-                                    {project.name}
-                                  </Button>
-                                ))}
+                          <li key={key} className={event.read ? undefined : 'bg-primary/5'}>
+                            <div className="flex min-w-0 items-center gap-2 px-3 py-2">
+                              <input type="checkbox" className="size-4 shrink-0 accent-primary"
+                                aria-label={`Select ${event.title} · ${repository}#${event.number}`}
+                                checked={selection.has(key)}
+                                disabled={tracker.updatingNotifications}
+                                onChange={(input) => {
+                                  const checked = input.target.checked;
+                                  setSelection((current) => {
+                                    const next = new Set(current);
+                                    if (checked) next.add(key);
+                                    else next.delete(key);
+                                    return next;
+                                  });
+                                }} />
+                              <span aria-hidden="true" className={`size-1.5 shrink-0 rounded-full ${event.read ? '' : 'bg-primary'}`} />
+                              <div className="flex min-w-0 flex-1 flex-col items-start gap-1 @[42rem]:flex-row @[42rem]:items-center @[42rem]:gap-3">
+                                <button type="button"
+                                  aria-label={`${event.title} · #${event.number} · Open on GitHub${event.read ? '' : ' (Unread)'}`}
+                                  className={`min-h-6 min-w-0 max-w-full cursor-pointer truncate rounded-sm text-left text-sm hover:text-primary hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring @[42rem]:flex-1 ${event.read ? 'font-normal' : 'font-semibold'}`}
+                                  title={event.title}
+                                  onClick={() => void tracker.openNotificationOnGitHub(item)}>
+                                  {event.title}
+                                </button>
+                                <div className="flex max-w-full flex-wrap items-center gap-x-2 gap-y-1 @[42rem]:max-w-[45%] @[42rem]:flex-nowrap">
+                                  <span className="min-w-0 truncate font-mono text-xs text-muted-foreground" title={`${repository}#${event.number}`}>
+                                    {repository}#{event.number}
+                                  </span>
+                                  <Badge variant={variant} className="h-auto min-h-5 max-w-full whitespace-normal">
+                                    <Icon aria-hidden="true" />{event.kind}
+                                  </Badge>
+                                  {event.at && (
+                                    <span className="text-xs text-muted-foreground @[42rem]:hidden"><NotificationTime at={event.at} /></span>
+                                  )}
+                                </div>
+                                {!event.read && <span className="sr-only">Unread</span>}
                               </div>
-                            )}
+                              {event.at && (
+                                <span className="hidden w-28 shrink-0 text-right text-xs tabular-nums text-muted-foreground @[42rem]:block">
+                                  <NotificationTime at={event.at} />
+                                </span>
+                              )}
+                            </div>
                           </li>
                         );
                       })}

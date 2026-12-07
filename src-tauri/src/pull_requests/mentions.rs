@@ -1,4 +1,4 @@
-use super::{api, error, github_cli, open_github_url, repository_name, AppResult};
+use super::{api, error, github_cli, open_github_url, repository_name, verify_viewer, AppResult};
 use serde::Serialize;
 use serde_json::Value;
 
@@ -50,11 +50,77 @@ pub async fn issue_mentions(github_account: Option<String>) -> AppResult<Vec<Iss
     Ok(pages.iter().flatten().filter_map(issue_mention).collect())
 }
 
+const ISSUE_CONTEXT_QUERY: &str = r#"
+query($owner: String!, $name: String!, $number: Int!) {
+  viewer { login }
+  repository(owner: $owner, name: $name) {
+    issue(number: $number) {
+      title
+      body
+      comments(last: 20) { nodes { author { login } body } }
+    }
+  }
+}
+"#;
+
+#[tauri::command]
+pub async fn issue_mention_context(
+    github_account: Option<String>,
+    repository: String,
+    number: u64,
+) -> AppResult<Value> {
+    let repo = issue_repository(&repository, number)?;
+    let (owner, name) = repo.split_once('/').expect("validated repository");
+    let gh = github_cli()
+        .await?
+        .with_account(github_account.as_deref())
+        .await?;
+    let page = api(
+        &gh,
+        &[
+            "graphql",
+            "-f",
+            &format!("query={ISSUE_CONTEXT_QUERY}"),
+            "-f",
+            &format!("owner={owner}"),
+            "-f",
+            &format!("name={name}"),
+            "-F",
+            &format!("number={number}"),
+        ],
+    )
+    .await?;
+    if let Some(account) = github_account.as_deref() {
+        verify_viewer(&page, account)?;
+    }
+    let issue = &page["data"]["repository"]["issue"];
+    let (Some(viewer), Some(title), Some(comments)) = (
+        page["data"]["viewer"]["login"].as_str(),
+        issue["title"].as_str(),
+        issue["comments"]["nodes"].as_array(),
+    ) else {
+        return Err(error(
+            "access",
+            "Could not load the GitHub issue discussion.",
+        ));
+    };
+    Ok(serde_json::json!({
+        "viewer": viewer,
+        "title": title,
+        "body": issue["body"].as_str().unwrap_or_default(),
+        "comments": comments.iter().filter(|comment| comment["body"].is_string()).collect::<Vec<_>>(),
+    }))
+}
+
+fn issue_repository(repository: &str, number: u64) -> AppResult<String> {
+    repository_name(repository)
+        .filter(|_| number > 0)
+        .ok_or_else(|| error("repository", "Invalid issue link."))
+}
+
 #[tauri::command]
 pub async fn issue_mention_open(repository: String, number: u64) -> AppResult<()> {
-    let repo = repository_name(&repository)
-        .filter(|_| number > 0)
-        .ok_or_else(|| error("repository", "Invalid issue link."))?;
+    let repo = issue_repository(&repository, number)?;
     open_github_url(
         format!("https://github.com/{repo}/issues/{number}"),
         "issue",
