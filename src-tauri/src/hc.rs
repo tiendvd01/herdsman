@@ -18,6 +18,11 @@ pub struct HcStatus {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Foreground {
+    pub name: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Terminal {
     pub address: String,
     #[serde(default)]
@@ -41,6 +46,10 @@ pub struct Terminal {
     pub name: Option<String>,
     #[serde(default)]
     pub created_ms: Option<u64>,
+    #[serde(default)]
+    pub pid: Option<u32>,
+    #[serde(default)]
+    pub foreground: Option<Foreground>,
     #[serde(default)]
     pub reason: Option<String>,
 }

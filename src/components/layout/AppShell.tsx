@@ -1,3 +1,4 @@
+import { ProcessManager } from './ProcessManager';
 import { ModuleHeader } from './ModuleHeader';
 import { isTauri, invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
@@ -153,6 +154,7 @@ export function AppShell() {
             <WorkspaceView visible={projectsVisible} />
           </div>
           {screen === 'pull-requests' && <PullRequestsView tracker={pullRequests} />}
+          {screen === 'processes' && <ProcessManager />}
           {screen === 'settings' && <SettingsView section={settingsSection} />}
           {skillsVisible && (
             <section aria-labelledby="skills-title" className="flex min-h-0 flex-1 flex-col">

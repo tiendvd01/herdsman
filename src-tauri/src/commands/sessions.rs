@@ -580,7 +580,7 @@ pub async fn close_session(st: &AppState, id: &str) -> AppResult<()> {
     }
     let _session_lock = agent::lock_session_lifecycle(st, &s)?;
     let discard = s.title.is_none();
-    let terminal = stop_session_runtime(st, &s).await?;
+    let terminal = stop_session_runtime(st, &s, None).await?;
     agent::close_view(st, &id);
     if discard {
         if let (Some(address), Some(hc)) = (terminal.as_ref().or(s.hc_terminal.as_ref()), &st.hc) {
@@ -598,11 +598,15 @@ pub async fn session_kill(st: St<'_>, id: String) -> AppResult<()> {
     let _lifecycle = crate::workspace_terminal::LIFECYCLE.lock().await;
     let s = store::session_get(&st.db.lock(), &id)?;
     let _session_lock = agent::lock_session_lifecycle(&st, &s)?;
-    stop_session_runtime(&st, &s).await?;
+    stop_session_runtime(&st, &s, None).await?;
     Ok(())
 }
 
-async fn stop_session_runtime(st: &AppState, session: &Session) -> AppResult<Option<String>> {
+pub(crate) async fn stop_session_runtime(
+    st: &AppState,
+    session: &Session,
+    expected: Option<(&str, Option<u64>)>,
+) -> AppResult<Option<String>> {
     if st.hc.is_none() && session.hc_terminal.is_none() {
         return Ok(None);
     }
@@ -610,6 +614,9 @@ async fn stop_session_runtime(st: &AppState, session: &Session) -> AppResult<Opt
     let Some(owner) = live_session_terminal(&terms)? else { return Ok(None) };
     let hc = st.hc()?;
     let address = &owner.address;
+    if expected.is_some_and(|identity| identity != (address.as_str(), owner.created_ms)) {
+        return Err(AppError::new("process_changed", "This session has restarted. Refresh and try again."));
+    }
     let graceful = agent::command(st, &session.id, json!({"cmd": "shutdown"})).await.is_ok();
     for forced in [false, true] {
         if forced || graceful {

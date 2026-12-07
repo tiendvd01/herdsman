@@ -152,7 +152,40 @@ export interface WorkspaceTerminalRef {
   state: string;
 }
 
+export interface ProcessUsage {
+  pid: number;
+  name: string;
+  command: string | null;
+  cpu_percent: number | null;
+  memory_bytes: number;
+}
+
+interface ProcessSnapshot {
+  processes: ManagedProcess[];
+  logical_cpus: number;
+  total_memory_bytes: number;
+}
+
+export interface ManagedProcess {
+  address: string;
+  kind: 'session' | 'terminal' | 'floating-terminal';
+  leftover: boolean;
+  name: string;
+  project: string | null;
+  workspace: Workspace | null;
+  session: Session | null;
+  cwd: string;
+  pid: number | null;
+  command: string | null;
+  launch_command: string | null;
+  created_ms: number | null;
+  usage: ProcessUsage[];
+}
+
 export const api = {
+  managedProcessList: () => invoke<ProcessSnapshot>('managed_process_list'),
+  managedProcessStop: (address: string, createdMs: number | null) =>
+    invoke<void>('managed_process_stop', { address, createdMs }),
   openWebUrl: (url: string) => invoke<void>('open_web_url', { url }),
   openTerminalWindow: (workspaceId: string | null, projectId: string | null) =>
     invoke<void>('open_terminal_window', { workspaceId, projectId }),

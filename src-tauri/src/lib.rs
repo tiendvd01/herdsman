@@ -8,6 +8,7 @@ mod diagnostics;
 pub mod secrets;
 mod editor_lsp;
 mod workspace_terminal;
+mod process_manager;
 mod worktree_postscript;
 mod hc_output;
 pub mod error;
@@ -323,6 +324,8 @@ pub fn run() {
             workspace_terminal::floating_terminal_attach,
             workspace_terminal::floating_terminal_stop,
             workspace_terminal::workspace_terminal_create,
+            process_manager::managed_process_list,
+            process_manager::managed_process_stop,
             workspace_terminal::workspace_terminal_list,
             workspace_terminal::workspace_terminal_stop,
             workspace_terminal::workspace_terminal_attach,

@@ -2,7 +2,7 @@ import { motion } from 'motion/react';
 import { interfaceTransition, useReduceInterfaceMotion } from '@/lib/interfaceMotion';
 import { SidebarLayout } from './SidebarLayout';
 import { useEffect, useRef, useState } from 'react';
-import { Folders, GitPullRequest, Layers, PanelLeftClose, PanelLeftOpen, Plug, Settings } from 'lucide-react';
+import { Activity, Folders, GitPullRequest, Layers, PanelLeftClose, PanelLeftOpen, Plug, Settings } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Tooltip } from '@/components/ui/tooltip';
 import { effectiveShortcut, shortcutLabel, useShortcutBindings } from '@/lib/keyboardShortcuts';
@@ -29,6 +29,7 @@ export function NavigationRail({ unread }: { unread: number }) {
     { id: 'pull-requests', name: 'Pull Requests', Icon: GitPullRequest },
     { id: 'skills', name: 'Skills', Icon: Layers },
     { id: 'mcp', name: 'MCP', Icon: Plug },
+    { id: 'processes', name: 'Process Manager', Icon: Activity },
     { id: 'settings', name: 'Settings', Icon: Settings },
   ] satisfies { id: Screen; name: string; Icon: typeof Folders }[];
   return (

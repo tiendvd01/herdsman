@@ -96,7 +96,7 @@ async fn create(hc: &Hc, ws: &Workspace) -> AppResult<Terminal> {
     .await
 }
 
-async fn stop(hc: &Hc, terminal: Terminal) -> AppResult<()> {
+pub(crate) async fn stop(hc: &Hc, terminal: Terminal) -> AppResult<()> {
     if terminal.state == "live" {
         if let Err(error) = hc.kill(&terminal.address).await {
             if hc.get(&terminal.address).await?.state == "live" {
