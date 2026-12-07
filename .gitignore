@@ -11,3 +11,7 @@ src-tauri/target/
 *.swp
 .playwright-cli
 release/
+
+# Local agent skills
+/.agents/skills/
+/.claude/skills/
