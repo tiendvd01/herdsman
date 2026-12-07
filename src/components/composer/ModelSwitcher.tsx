@@ -16,9 +16,10 @@ import { toast } from '@/components/ui/toast';
 
 export const modelsKey = (sessionId: string) => ['models', sessionId] as const;
 
-export function useModelList(sessionId: string) {
+export function useModelList(sessionId: string, enabled = true) {
   return useQuery({
     queryKey: modelsKey(sessionId),
+    enabled,
     queryFn: () => api.sessionListModels(sessionId),
     staleTime: Infinity,
     retry: (n, e) => errCode(e) !== 'unsupported' && n < 1,

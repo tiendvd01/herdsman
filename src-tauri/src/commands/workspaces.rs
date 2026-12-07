@@ -105,14 +105,51 @@ pub enum DirChoice {
 
 #[derive(Serialize)]
 pub struct CreatedWorkspace {
-    pub(super) workspace: Workspace,
-    pub(super) session: Session,
+    pub(crate) workspace: Workspace,
+    pub(crate) session: Session,
+}
+
+#[tauri::command]
+pub async fn workspace_model_catalog(st: St<'_>, project_id: String, engine: String) -> AppResult<serde_json::Value> {
+    let project = store::project_get(&st.db.lock(), &project_id)?;
+    let mut catalog = match engine.as_str() {
+        "codex" => agent::codex_probe(&st, &project.path, &["models"]).await?,
+        "claude" => {
+            let node = st.node.as_ref().ok_or_else(|| AppError::new("node_missing", "Node.js is unavailable."))?;
+            let mut command = tokio::process::Command::new(node);
+            command.arg(st.sidecar.with_file_name("model-catalog.mjs"))
+                .current_dir(&project.path)
+                .kill_on_drop(true);
+            let output = tokio::time::timeout(std::time::Duration::from_secs(20), command.output())
+                .await
+                .map_err(|_| AppError::new("timeout", "Model discovery timed out."))??;
+            if !output.status.success() {
+                return Err(AppError::new("models_unavailable", "Could not load Claude models."));
+            }
+            serde_json::from_slice(&output.stdout)?
+        }
+        _ => return Err(AppError::new("unsupported", "This engine does not have a model catalog.")),
+    };
+    let preferred = store::setting_get(&st.db.lock(), &format!("{engine}_model_preference"))?;
+    catalog["current"] = json!(preferred);
+    Ok(catalog)
 }
 
 #[tauri::command]
 #[allow(clippy::too_many_arguments)]
 pub async fn workspace_create(
     st: St<'_>,
+    project_id: String,
+    name: Option<String>,
+    dir: DirChoice,
+    engine: Option<String>,
+    permission_mode: Option<String>,
+) -> AppResult<CreatedWorkspace> {
+    create_workspace(st.inner(), project_id, name, dir, engine, permission_mode).await
+}
+
+pub(crate) async fn create_workspace(
+    st: &std::sync::Arc<AppState>,
     project_id: String,
     name: Option<String>,
     dir: DirChoice,
@@ -182,15 +219,15 @@ pub async fn workspace_create(
     let (ws, session) = match created {
         Ok(x) => x,
         Err(e) => {
-            rollback(&st);
+            rollback(st);
             if dir_kind == "worktree" {
                 let _ = git::worktree_remove(Path::new(&project.path), Path::new(&work_dir), true).await;
             }
             return Err(e);
         }
     };
-    if let Err(e) = agent::spawn_new_sidecar(&st, &session, &ws).await {
-        rollback(&st);
+    if let Err(e) = agent::spawn_new_sidecar(st, &session, &ws).await {
+        rollback(st);
         let _ = std::fs::remove_dir_all(crate::project_skills::plugin_path(&st.session_dir(&session.id)));
         if dir_kind == "worktree" {
             let _ = git::worktree_remove(Path::new(&project.path), Path::new(&work_dir), true).await;
@@ -200,7 +237,7 @@ pub async fn workspace_create(
     let session = store::session_get(&st.db.lock(), &session.id)?;
     if dir_kind == "worktree" {
         let _lifecycle = crate::workspace_terminal::LIFECYCLE.lock().await;
-        if let Err(error) = crate::worktree_postscript::start(st.inner().clone(), &ws) {
+        if let Err(error) = crate::worktree_postscript::start(st.clone(), &ws) {
             eprintln!("Could not reserve worktree postscript: {error}");
         }
     }
@@ -367,8 +404,12 @@ pub async fn project_switch_branch(st: St<'_>, project_id: String, branch: Strin
 
 #[tauri::command]
 pub async fn git_branches(st: St<'_>, project_id: String) -> AppResult<BranchInfo> {
-    let p = store::project_get(&st.db.lock(), &project_id)?;
-    let dir = Path::new(&p.path);
+    let project = store::project_get(&st.db.lock(), &project_id)?;
+    project_branches(&project).await
+}
+
+pub(crate) async fn project_branches(project: &Project) -> AppResult<BranchInfo> {
+    let dir = Path::new(&project.path);
     if !git::is_repo(dir).await {
         return Ok(BranchInfo { is_repo: false, branches: vec![], checked_out: vec![], default_branch: None, current: None });
     }

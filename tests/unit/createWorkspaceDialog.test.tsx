@@ -3,11 +3,17 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { beforeAll, beforeEach, expect, it, vi } from 'vitest';
 import { CreateWorkspaceDialog } from '@/components/workspace/CreateWorkspaceDialog';
 import { api } from '@/lib/api';
+import { TooltipProvider } from '@/components/ui/tooltip';
+import { useUiStore } from '@/stores/useUiStore';
 
 vi.mock('@/lib/api', () => ({
   api: {
     gitBranches: vi.fn(),
     workspaceCreate: vi.fn(),
+    workspaceModelCatalog: vi.fn(),
+    sessionSetModel: vi.fn(),
+    sessionSetReasoningEffort: vi.fn(),
+    sessionPromptQueue: vi.fn(),
   },
   errMsg: (error: Error) => error.message,
 }));
@@ -22,16 +28,30 @@ const branchInfo = {
 
 function openDialog() {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const onOpenChange = vi.fn();
   render(
     <QueryClientProvider client={client}>
-      <CreateWorkspaceDialog project={{ id: 'p1', name: 'Project', path: '/repo', sort: 0, created_at: 0, missing: false }} open onOpenChange={vi.fn()} />
+      <TooltipProvider>
+        <CreateWorkspaceDialog project={{ id: 'p1', name: 'Project', path: '/repo', sort: 0, created_at: 0, missing: false }} open onOpenChange={onOpenChange} />
+      </TooltipProvider>
     </QueryClientProvider>,
   );
+  return onOpenChange;
 }
 
 const createButton = () => screen.getByRole<HTMLButtonElement>('button', { name: 'Create workspace' });
+const prompt = () => screen.getByRole<HTMLTextAreaElement>('textbox', { name: 'First prompt' });
+const enterPrompt = () => fireEvent.change(prompt(), { target: { value: 'Continue login\nAdd a regression test' } });
+
+async function enterBranch() {
+  fireEvent.click(screen.getByRole('button', { name: 'Project folder' }));
+  const input = await screen.findByRole('combobox', { name: 'Worktree branch' });
+  fireEvent.focus(input);
+  return input;
+}
 
 beforeAll(() => {
+  HTMLElement.prototype.scrollIntoView ??= () => {};
   globalThis.ResizeObserver ??= class {
     observe() {}
     unobserve() {}
@@ -42,24 +62,72 @@ beforeAll(() => {
 beforeEach(() => {
   vi.resetAllMocks();
   vi.mocked(api.gitBranches).mockResolvedValue(branchInfo);
-  vi.mocked(api.workspaceCreate).mockRejectedValue(new Error('Branch is already checked out'));
+  vi.mocked(api.workspaceModelCatalog).mockResolvedValue({
+    current: null, default_model: 'baseline', models: [
+      { value: 'advanced', display_name: 'Advanced', description: '', reasoning_efforts: [{ value: 'high' }] },
+    ],
+  });
+  vi.mocked(api.workspaceCreate).mockResolvedValue({
+    workspace: { id: 'ws1', project_id: 'p1', name: 'Continue login', dir_kind: 'project',
+      work_dir: '/repo', branch: null, base_branch: null, archived_at: null, worktree_removed: false, created_at: 0 },
+    session: { id: 's1', workspace_id: 'ws1', engine: 'claude', model: null, permission_mode: 'ask',
+      status: 'idle', hc_terminal: null, title: null, engine_session_id: null, last_seen_seq: 0,
+      pinned_tab: false, created_at: 0, updated_at: 0, ended_at: null },
+  });
 });
 
-it('submits the available local branch and refreshes its availability on failure', async () => {
-  vi.mocked(api.gitBranches).mockResolvedValueOnce(branchInfo).mockResolvedValue({
-    ...branchInfo,
-    checked_out: [...branchInfo.checked_out, 'feature/login'],
+it('creates in the project folder and sends the first prompt after configuring the session', async () => {
+  const onOpenChange = openDialog();
+  expect(createButton().disabled).toBe(true);
+  const footer = createButton().closest('[data-slot="input-group-addon"]');
+  expect(footer?.classList.contains('flex')).toBe(true);
+  expect(footer?.contains(screen.getByRole('button', { name: 'Attach files' }))).toBe(true);
+  const choose = async (name: string, option: string) => {
+    const trigger = screen.getByRole<HTMLButtonElement>('combobox', { name });
+    await waitFor(() => expect(trigger.disabled).toBe(false));
+    fireEvent.keyDown(trigger, { key: 'ArrowDown' });
+    fireEvent.click(await screen.findByRole('option', { name: option }));
+  };
+  await choose('Agent', 'Codex');
+  await choose('Model', 'Advanced');
+  await choose('Reasoning effort', 'High');
+  await choose('Permission mode', 'Auto');
+  enterPrompt();
+  const attachment = new File(['notes'], 'notes.txt', { type: 'text/plain' });
+  Object.defineProperty(attachment, 'arrayBuffer', { value: async () => new Uint8Array([110, 111, 116, 101, 115]).buffer });
+  fireEvent.drop(prompt(), { dataTransfer: { files: [attachment], types: ['Files'] } });
+  await screen.findByRole('button', { name: 'Remove notes.txt' });
+  fireEvent.keyDown(prompt(), { key: 'Enter', shiftKey: true });
+  expect(api.workspaceCreate).not.toHaveBeenCalled();
+  fireEvent.keyDown(prompt(), { key: 'Enter' });
+  await waitFor(() => expect(onOpenChange).toHaveBeenCalledWith(false));
+  expect(api.workspaceCreate).toHaveBeenCalledWith({
+    projectId: 'p1', dir: { kind: 'project' }, engine: 'codex', name: 'Continue login Add a regression test',
+    permissionMode: 'accept_edits',
   });
+  expect(api.sessionSetModel).toHaveBeenCalledWith('s1', 'advanced');
+  expect(api.sessionSetReasoningEffort).toHaveBeenCalledWith('s1', 'high', 'advanced', null);
+  expect(api.sessionPromptQueue).toHaveBeenCalledWith('s1', expect.objectContaining({
+    kind: 'enqueue', text: 'Continue login\nAdd a regression test',
+    files: [{ name: 'notes.txt', data_b64: 'bm90ZXM=' }],
+  }));
+  expect(vi.mocked(api.sessionSetModel).mock.invocationCallOrder[0]).toBeLessThan(vi.mocked(api.sessionSetReasoningEffort).mock.invocationCallOrder[0]);
+  expect(vi.mocked(api.sessionSetReasoningEffort).mock.invocationCallOrder[0]).toBeLessThan(vi.mocked(api.sessionPromptQueue).mock.invocationCallOrder[0]);
+  expect(useUiStore.getState().sessionByWorkspace.ws1).toBe('s1');
+});
+
+it('uses a local branch and refreshes its availability on failure', async () => {
+  vi.mocked(api.gitBranches).mockResolvedValueOnce(branchInfo).mockResolvedValue({
+    ...branchInfo, checked_out: [...branchInfo.checked_out, 'feature/login'],
+  });
+  vi.mocked(api.workspaceCreate).mockRejectedValueOnce(new Error('Could not create worktree'));
   openDialog();
-  await screen.findByText('New branches start from main.');
-  const input = screen.getByLabelText('Branch');
-  fireEvent.focus(input);
+  enterPrompt();
+  const input = await enterBranch();
   expect(screen.getByRole('option', { name: 'feature/login' })).toBeTruthy();
   expect(screen.queryByRole('option', { name: 'develop' })).toBeNull();
-  expect(createButton().disabled).toBe(true);
   fireEvent.change(input, { target: { value: 'develop' } });
   expect(createButton().disabled).toBe(true);
-  fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'Continue login' } });
   fireEvent.change(input, { target: { value: 'login' } });
   fireEvent.keyDown(input, { key: 'ArrowDown' });
   expect(screen.getByRole('option', { name: 'feature/login', selected: true })).toBeTruthy();
@@ -68,47 +136,49 @@ it('submits the available local branch and refreshes its availability on failure
   fireEvent.click(createButton());
   expect(api.workspaceCreate).toHaveBeenCalledWith(expect.objectContaining({
     dir: { kind: 'existing_worktree', branch: 'feature/login' },
-    name: 'Continue login',
   }));
-  await screen.findByText('Branch is already checked out');
+  await screen.findByText('Could not create worktree');
   await screen.findByText('This branch is already checked out.');
   expect(createButton().disabled).toBe(true);
-  expect(screen.getByLabelText<HTMLInputElement>('Name').value).toBe('Continue login');
+  expect(prompt().value).toContain('Continue login');
 });
 
-it('uses the default base for a typed branch and keeps the project folder option', async () => {
+it('creates a new worktree from the default base for a typed branch', async () => {
   openDialog();
+  enterPrompt();
+  fireEvent.change(await enterBranch(), { target: { value: 'feature/new' } });
   await screen.findByText('New branches start from main.');
-  fireEvent.change(screen.getByLabelText('Branch'), { target: { value: 'feature/new' } });
-  expect(screen.getByLabelText<HTMLInputElement>('Name').value).toBe('feature/new');
+  fireEvent.click(screen.getByRole('button', { name: 'Use branch' }));
   fireEvent.click(createButton());
   expect(api.workspaceCreate).toHaveBeenCalledWith(expect.objectContaining({
     dir: { kind: 'worktree', branch: 'feature/new' },
-    name: 'feature/new',
   }));
-  await waitFor(() => expect(createButton().disabled).toBe(false));
-  fireEvent.click(screen.getByRole('radio', { name: /Project folder/ }));
-  fireEvent.click(createButton());
-  await waitFor(() => expect(createButton().disabled).toBe(false));
-  expect(api.workspaceCreate).toHaveBeenLastCalledWith(expect.objectContaining({ dir: { kind: 'project' }, name: undefined }));
+  await waitFor(() => expect(api.sessionPromptQueue).toHaveBeenCalled());
 });
 
 it('does not turn a removed existing branch into a new branch on retry', async () => {
   vi.mocked(api.gitBranches).mockResolvedValueOnce(branchInfo).mockResolvedValue({
-    ...branchInfo,
-    branches: ['develop', 'main'],
+    ...branchInfo, branches: ['develop', 'main'],
   });
   vi.mocked(api.workspaceCreate).mockRejectedValueOnce(new Error('Branch was removed'));
   openDialog();
-  await screen.findByText('New branches start from main.');
-  fireEvent.focus(screen.getByLabelText('Branch'));
+  enterPrompt();
+  await enterBranch();
   fireEvent.click(screen.getByRole('option', { name: 'feature/login' }));
-  expect(screen.getByLabelText<HTMLInputElement>('Name').value).toBe('feature/login');
   fireEvent.click(createButton());
-  expect(api.workspaceCreate).toHaveBeenCalledWith(expect.objectContaining({
-    dir: { kind: 'existing_worktree', branch: 'feature/login' },
-    name: 'feature/login',
-  }));
   await screen.findByText('This branch is no longer available.');
   expect(createButton().disabled).toBe(true);
+});
+
+it('retries a failed first prompt in the same workspace with the same message ID', async () => {
+  vi.mocked(api.sessionPromptQueue).mockRejectedValueOnce(new Error('Send failed'));
+  const onOpenChange = openDialog();
+  enterPrompt();
+  fireEvent.click(createButton());
+  await screen.findByRole('alert');
+  fireEvent.click(createButton());
+  await waitFor(() => expect(onOpenChange).toHaveBeenCalledWith(false));
+  expect(api.workspaceCreate).toHaveBeenCalledTimes(1);
+  expect(api.sessionPromptQueue).toHaveBeenCalledTimes(2);
+  expect(vi.mocked(api.sessionPromptQueue).mock.calls[0]).toEqual(vi.mocked(api.sessionPromptQueue).mock.calls[1]);
 });

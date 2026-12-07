@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 import { join } from 'node:path';
-import { createClaudeEngine, probeClaudeUsage } from '../src/engines/claude.mjs';
+import { createClaudeEngine, probeClaudeModels, probeClaudeUsage } from '../src/engines/claude.mjs';
 import { Client, startSidecar, tmpDataDir } from './helpers.mjs';
 
 const result = (is_error = false) => ({ type: 'result', subtype: is_error ? 'error_during_execution' : 'success', is_error });
@@ -233,6 +233,29 @@ test('Claude reads the context window after applying the selected model and effo
     { used: 100_000, max: 1_000_000 });
   await s.engine.setModel('sonnet');
   assert.equal(await s.engine.getContextWindow(null), 200_000);
+});
+
+test('Claude discovers model capabilities without submitting or persisting a conversation', async () => {
+  let closedPrompt;
+  const catalog = await probeClaudeModels('/tmp', ({ prompt, options }) => {
+    assert.equal(options.cwd, '/tmp');
+    assert.equal(options.persistSession, false);
+    return {
+      async supportedModels() {
+        return [
+          { value: 'default', resolvedModel: 'test-model', supportedEffortLevels: ['medium'] },
+          { value: 'sonnet', displayName: 'Sonnet', supportedEffortLevels: ['medium', 'high'] },
+        ];
+      },
+      close() { closedPrompt = prompt[Symbol.asyncIterator]().next(); },
+    };
+  });
+  assert.equal(catalog.default_model, 'test-model');
+  assert.deepEqual(catalog.default_reasoning_efforts, [{ value: 'medium' }]);
+  assert.deepEqual(catalog.models, [{
+    value: 'sonnet', display_name: 'Sonnet', description: '', reasoning_efforts: [{ value: 'medium' }, { value: 'high' }],
+  }]);
+  assert.deepEqual(await closedPrompt, { value: undefined, done: true });
 });
 
 test('Claude probes account limits without submitting or persisting a conversation', async () => {

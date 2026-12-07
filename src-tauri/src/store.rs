@@ -371,11 +371,11 @@ pub fn session_all(c: &Connection) -> AppResult<Vec<Session>> {
     Ok(rows)
 }
 
-pub fn fill_conversation_title(c: &mut Connection, id: &str, workspace_id: &str, title: &str) -> AppResult<bool> {
+pub fn update_conversation_title(c: &mut Connection, id: &str, workspace_id: &str, previous: Option<&str>, title: &str) -> AppResult<bool> {
     let tx = c.transaction()?;
-    let changed = tx.execute("UPDATE sessions SET title = ?2 WHERE id = ?1 AND title IS NULL", params![id, title])?;
+    let changed = tx.execute("UPDATE sessions SET title = ?2 WHERE id = ?1 AND title IS ?3", params![id, title, previous])?;
     if changed > 0 {
-        tx.execute("UPDATE workspaces SET name = ?2 WHERE id = ?1 AND name IS NULL", params![workspace_id, title])?;
+        tx.execute("UPDATE workspaces SET name = ?2 WHERE id = ?1 AND name IS ?3", params![workspace_id, title, previous])?;
     }
     tx.commit()?;
     Ok(changed > 0)

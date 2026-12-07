@@ -5,6 +5,7 @@ import type {
   AgentEvent,
   UsageProvider,
   ModelList,
+  ModelOption,
   SlashCommandInfo,
   AgentNode,
   AppInfo,
@@ -285,6 +286,8 @@ export const api = {
   projectPostscriptGet: (projectId: string) => invoke<string | null>('project_postscript_get', { projectId }),
   projectPostscriptSet: (projectId: string, command: string) => invoke<void>('project_postscript_set', { projectId, command }),
   workspacePostscriptGet: (workspaceId: string) => invoke<WorktreePostscriptRun | null>('workspace_postscript_get', { workspaceId }),
+  workspaceModelCatalog: (projectId: string, engine: Engine) =>
+    invoke<ModelList & { default_reasoning_efforts?: ModelOption['reasoning_efforts'] }>('workspace_model_catalog', { projectId, engine }),
   workspaceCreate: (args: {
     projectId: string;
     name?: string;

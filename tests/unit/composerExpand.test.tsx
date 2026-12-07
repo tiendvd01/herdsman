@@ -80,6 +80,13 @@ beforeEach(() => {
   vi.mocked(api.sessionListCommands).mockReset().mockResolvedValue({ commands: [] });
 });
 
+it('keeps Send and attachment controls in the same flex toolbar', () => {
+  renderComposer();
+  const footer = screen.getByRole('button', { name: 'Send' }).closest('[data-slot="input-group-addon"]');
+  expect(footer?.classList.contains('flex')).toBe(true);
+  expect(footer?.contains(screen.getByRole('button', { name: 'Attach files' }))).toBe(true);
+});
+
 it('shows context usage above the message field', () => {
   renderComposer();
   const context = screen.getByRole('status', { name: /^Context used/ });

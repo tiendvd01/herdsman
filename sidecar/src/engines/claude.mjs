@@ -58,6 +58,39 @@ class InputQueue {
   }
 }
 
+function modelOptions(list) {
+  return list.map((m) => ({
+    value: m.value,
+    display_name: m.displayName,
+    description: m.description ?? '',
+    reasoning_efforts: (m.supportedEffortLevels ?? []).map((value) => ({ value })),
+    ...(m.resolvedModel ? { resolved_model: m.resolvedModel } : {}),
+  }));
+}
+
+export async function probeClaudeModels(cwd, runQuery = query) {
+  const prompt = new InputQueue();
+  const abortController = new AbortController();
+  const stream = runQuery({
+    prompt,
+    options: {
+      cwd, persistSession: false, abortController,
+      pathToClaudeCodeExecutable: resolveClaudeCodeExecutable(),
+    },
+  });
+  const timeout = setTimeout(() => abortController.abort(), 15_000);
+  try {
+    const models = modelOptions(await stream.supportedModels());
+    const defaultModel = models.find(({ value }) => value === 'default');
+    return { models: models.filter(({ value }) => value !== 'default'), current: null,
+      default_model: defaultModel?.resolved_model ?? null, default_reasoning_efforts: defaultModel?.reasoning_efforts };
+  } finally {
+    clearTimeout(timeout);
+    prompt.close();
+    stream.close();
+  }
+}
+
 export async function probeClaudeUsage(cwd, runQuery = query) {
   const ts = Date.now();
   const prompt = new InputQueue();
@@ -586,13 +619,7 @@ export function createClaudeEngine(ctx, runQuery = query) {
       if (models) return models;
       if (!running) start();
       const list = await q.supportedModels();
-      models = list.map((m) => ({
-        value: m.value,
-        display_name: m.displayName,
-        description: m.description ?? '',
-        reasoning_efforts: (m.supportedEffortLevels ?? []).map((value) => ({ value })),
-        ...(m.resolvedModel ? { resolved_model: m.resolvedModel } : {}),
-      }));
+      models = modelOptions(list);
       return models;
     },
     async askSideQuestion(question) {

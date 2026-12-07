@@ -4,6 +4,7 @@ mod project_files;
 mod project_codegraph;
 mod project_skills;
 mod mcp;
+mod workspace_mcp;
 mod diagnostics;
 pub mod secrets;
 mod editor_lsp;
@@ -296,6 +297,9 @@ pub fn run() {
             install_shortcut_menu(app)?;
             #[cfg(target_os = "macos")]
             request_notification_permission();
+            if let Err(error) = tauri::async_runtime::block_on(workspace_mcp::start(st.clone())) {
+                eprintln!("Could not start the workspace MCP bridge: {error}");
+            }
             app.manage(st.clone());
             let st_watch = st.clone();
             tauri::async_runtime::spawn(async move { agent::watch_hc(st_watch).await });
@@ -356,6 +360,7 @@ pub fn run() {
             commands::workspaces::project_delete,
             commands::workspaces::workspace_list,
             commands::workspaces::workspace_create,
+            commands::workspaces::workspace_model_catalog,
             project_codegraph::project_codegraph_status,
             project_codegraph::project_codegraph_run,
             worktree_postscript::project_postscript_get,

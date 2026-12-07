@@ -5,6 +5,8 @@ use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
+pub(crate) const TASK_NOTIFICATION_PREFIX: &str = "<task-notification>";
+
 #[derive(Debug, Clone, Serialize)]
 pub struct ClaudeHit {
     /// Id conversation của Claude (tên file .jsonl), dùng để resume.
@@ -80,7 +82,7 @@ fn message_text(v: &Value) -> Option<String> {
         || t.starts_with("<local-command")
         || t.starts_with("<system-reminder")
         || (v["type"].as_str() == Some("user")
-            && t.starts_with("<task-notification>")
+            && t.starts_with(TASK_NOTIFICATION_PREFIX)
             && t.ends_with("</task-notification>"))
     {
         None
@@ -110,7 +112,9 @@ impl TranscriptTitle {
             Some("ai-title") => (&mut self.generated, "aiTitle"),
             _ => return,
         };
-        *slot = entry[field].as_str().map(str::trim).filter(|title| !title.is_empty()).map(str::to_owned);
+        *slot = entry[field].as_str().map(str::trim).filter(|title| {
+            !title.is_empty() && (field == "customTitle" || !title.starts_with(TASK_NOTIFICATION_PREFIX))
+        }).map(str::to_owned);
     }
 
     fn preferred(self) -> Option<String> {
@@ -136,8 +140,8 @@ fn valid_session_id(id: &str) -> bool {
     id.len() == 36 && id.bytes().all(|c| c.is_ascii_hexdigit() || c == b'-')
 }
 
-pub fn session_title(path: &Path) -> Option<String> {
-    read_title(path, false).0
+pub fn session_title(path: &Path, use_first_prompt: bool) -> Option<String> {
+    read_title(path, use_first_prompt).0
 }
 
 fn read_title(path: &Path, use_first_prompt: bool) -> (Option<String>, bool) {

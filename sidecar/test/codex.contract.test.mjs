@@ -326,6 +326,13 @@ test('Codex can list and read CLI history without opening a thread', async (t) =
   const log = path.join(cwd, 'record-probe');
   fs.writeFileSync(log, '');
 
+  const catalog = await probeCodex(binary, cwd, 'models');
+  assert.equal(catalog.default_model, 'test-model');
+  assert.deepEqual(catalog.models.map(({ value, reasoning_efforts }) =>
+    [value, reasoning_efforts.map(({ value }) => value)]), [
+    ['test-model', ['medium', 'high']], ['limited-model', []],
+  ]);
+
   assert.deepEqual(await probeCodex(binary, cwd, 'history'), [
     { id: 'thread-from-cli', cwd, name: 'CLI conversation', preview: 'Old prompt', updated_at: 1700000000000 },
     { id: 'other', cwd: '/', name: '', preview: 'Outside prompt', updated_at: 1700000001000 },

@@ -1,39 +1,58 @@
-import { RadioGroup, RadioGroupItem } from '@/components/ui/radio-group';
-// create a workspace (project folder or new worktree) with one empty session.
-import { useEffect, useId, useState } from 'react';
-import { GitBranch } from 'lucide-react';
+import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
+import { ChevronDown, Folder, GitBranch, X } from 'lucide-react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { Dialog, DialogContent, DialogFooter, DialogHeader } from '@/components/ui/dialog';
-import { Alert, AlertDescription } from '@/components/ui/alert';
+import { Composer } from '@/components/composer/Composer';
+import { Dialog, DialogClose, DialogContent, DialogHeader } from '@/components/ui/dialog';
 import { Button } from '@/components/ui/button';
-import { Input, Label, NativeSelect } from '@/components/ui/input';
-import { api, errMsg, type DirChoice } from '@/lib/api';
-import type { Engine, Project } from '@/lib/types';
-import { cn } from '@/lib/utils';
+import { Input, Label } from '@/components/ui/input';
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
+import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
+import { api, errMsg, type DirChoice, type PromptQueueAction } from '@/lib/api';
+import { openStoredSession } from '@/lib/actions';
+import { findModel, modelLabel } from '@/lib/model';
 import { useUiStore } from '@/stores/useUiStore';
+import type { Engine, PermissionMode, Project } from '@/lib/types';
 
-export function CreateWorkspaceDialog({ project, open, onOpenChange }: { project: Project; open: boolean; onOpenChange: (o: boolean) => void }) {
+type Created = Awaited<ReturnType<typeof api.workspaceCreate>>;
+
+export function CreateWorkspaceDialog({ project, open, onOpenChange }: {
+  project: Project; open: boolean; onOpenChange: (open: boolean) => void;
+}) {
   const qc = useQueryClient();
-  const [name, setName] = useState<string | null>(null);
-  const [kind, setKind] = useState<'project' | 'worktree'>('worktree');
   const [branchInput, setBranchInput] = useState('');
+  const [branchOpen, setBranchOpen] = useState(false);
   const [suggesting, setSuggesting] = useState(false);
   const [activeIndex, setActiveIndex] = useState(-1);
   const branchListId = useId();
   const [wasExisting, setWasExisting] = useState(false);
   const [engine, setEngine] = useState<Engine>('claude');
+  const [model, setModel] = useState('');
+  const [effort, setEffort] = useState('');
+  const [mode, setMode] = useState<PermissionMode | ''>('');
   const [busy, setBusy] = useState(false);
+  const [created, setCreated] = useState<Created>();
   const [err, setErr] = useState<string | null>(null);
+  const applied = useRef({ model: false, effort: false });
   const branchKey = ['branches', project.id];
-  const { data: info, isError: branchListFailed } = useQuery({
+  const { data: info, isError: branchListFailed, refetch: refetchBranches } = useQuery({
     queryKey: branchKey,
     queryFn: () => api.gitBranches(project.id),
     enabled: open,
   });
-  const notRepo = info ? !info.is_repo : false;
+  const catalog = useQuery({
+    queryKey: ['workspace-model-catalog', project.id, engine],
+    queryFn: () => api.workspaceModelCatalog(project.id, engine),
+    enabled: open && engine !== 'echo',
+    staleTime: 60_000,
+    retry: false,
+  });
+  const models = catalog.data?.models;
+  const preferredModel = catalog.data?.current;
+  const defaultModel = preferredModel ?? catalog.data?.default_model;
+  const efforts = (!model && !preferredModel && catalog.data?.default_reasoning_efforts)
+    || findModel(model || defaultModel, models)?.reasoning_efforts || [];
   const branches = info?.branches ?? [];
   const branch = branchInput.trim();
-  const defaultName = kind === 'worktree' ? branch : '';
   const suggestions = suggesting
     ? branches.filter((name) => !info?.checked_out.includes(name) && name.toLowerCase().includes(branch.toLowerCase()))
     : [];
@@ -43,21 +62,17 @@ export function CreateWorkspaceDialog({ project, open, onOpenChange }: { project
   const unavailable = info?.checked_out.includes(branch);
   const missing = wasExisting && !existing;
   const defaultBase = info?.default_branch;
-  const canCreateWorktree = !branchListFailed && !!branch && !unavailable && !missing && (existing || !!defaultBase);
+  const canCreate = !branch || (!branchListFailed && !!info?.is_repo && !unavailable && !missing && (existing || !!defaultBase));
   const branchHint = unavailable ? 'This branch is already checked out.'
     : missing ? 'This branch is no longer available.'
+    : !branch ? 'Leave blank to work in the project folder.'
     : existing ? 'Use this existing branch.'
     : defaultBase ? `New branches start from ${defaultBase}.`
-    : info ? 'No default branch is available.' : 'Loading branches…';
+    : 'No default branch is available.';
 
   useEffect(() => {
-    if (notRepo) setKind('project');
-  }, [notRepo]);
-
-  useEffect(() => {
-    if (!showSuggestions) return;
-    document.getElementById(activeId ?? branchListId)?.scrollIntoView?.({ block: 'nearest' });
-  }, [activeId, branchListId, showSuggestions]);
+    if (branchOpen && showSuggestions) document.getElementById(activeId ?? branchListId)?.scrollIntoView?.({ block: 'nearest' });
+  }, [activeId, branchListId, branchOpen, showSuggestions]);
 
   function closeSuggestions() {
     setSuggesting(false);
@@ -74,182 +89,228 @@ export function CreateWorkspaceDialog({ project, open, onOpenChange }: { project
   function pickBranch(value: string) {
     updateBranch(value);
     closeSuggestions();
+    setBranchOpen(false);
   }
 
-  async function submit(e: React.FormEvent) {
-    e.preventDefault();
-    if (busy || (kind === 'worktree' && !canCreateWorktree)) return;
+  function showWorkspace(workspace: Created) {
+    useUiStore.getState().setCollapsed(project.id, false);
+    const session = { ...workspace.session,
+      ...(applied.current.model && { model }),
+      ...(applied.current.effort && { reasoning_effort: effort }),
+    };
+    void openStoredSession(qc, { ...workspace, session });
+    onOpenChange(false);
+  }
+
+  async function submit(prompt: Extract<PromptQueueAction, { kind: 'enqueue' }>) {
+    if (busy || (!created && !canCreate)) return;
     setBusy(true);
     setErr(null);
-    let dir: DirChoice = { kind: 'project' };
-    if (kind === 'worktree') {
-      dir = existing ? { kind: 'existing_worktree', branch } : { kind: 'worktree', branch };
-      if (existing) setWasExisting(true);
-    }
+    const dir: DirChoice = !branch ? { kind: 'project' }
+      : existing ? { kind: 'existing_worktree', branch } : { kind: 'worktree', branch };
+    const name = Array.from(prompt.text.replace(/\s+/g, ' ')).slice(0, 80).join('').trimEnd();
     try {
-      const { workspace, session } = await api.workspaceCreate({
-        projectId: project.id,
-        name: name?.trim() || defaultName || undefined,
-        dir,
-        engine,
+      const result = created ?? await api.workspaceCreate({
+        projectId: project.id, name, dir, engine, permissionMode: mode || undefined,
       });
-      qc.invalidateQueries({ queryKey: ['workspaces', project.id] });
-      const ui = useUiStore.getState();
-      ui.setCollapsed(project.id, false);
-      ui.selectWorkspace(project.id, workspace.id);
-      ui.selectSession(workspace.id, session.id);
-      onOpenChange(false);
-    } catch (x) {
-      setErr(errMsg(x));
+      setCreated(result);
+      const { session } = result;
+      if (model && !applied.current.model) {
+        await api.sessionSetModel(session.id, model);
+        applied.current.model = true;
+      }
+      if (effort && !applied.current.effort) {
+        await api.sessionSetReasoningEffort(session.id, effort, model || session.model, session.reasoning_effort ?? null);
+        applied.current.effort = true;
+      }
+      await api.sessionPromptQueue(session.id, prompt);
+      showWorkspace(result);
+    } catch (error) {
+      setErr(errMsg(error));
+      void qc.invalidateQueries({ queryKey: ['workspaces', project.id] });
     } finally {
       if (dir.kind !== 'project') void qc.invalidateQueries({ queryKey: branchKey });
       setBusy(false);
     }
   }
 
+  const locked = busy || !!created;
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent onEscapeKeyDown={(e) => {
-        if (showSuggestions) {
-          e.preventDefault();
-          closeSuggestions();
-        }
-      }}>
-        <DialogHeader title={`New workspace · ${project.name}`} description="The workspace comes with an empty session. Write your first prompt there." />
-        <form onSubmit={submit} className="flex flex-col gap-4">
-          <div className="flex flex-col gap-2">
-            <Label htmlFor="ws-name">Name</Label>
-            <Input id="ws-name" value={name ?? defaultName} onChange={(e) => setName(e.target.value)} placeholder={defaultName || 'Leave empty to name it after the first prompt'} autoFocus />
+    <Dialog open={open} onOpenChange={(next) => {
+      if (busy) return;
+      if (!next && created) showWorkspace(created);
+      else onOpenChange(next);
+    }}>
+      <DialogContent hideClose className="w-[min(760px,calc(100%-32px))]" bodyClassName="gap-0 overflow-x-hidden p-0">
+        <div className="sr-only"><DialogHeader title="New workspace" description="Write the first prompt and choose how to run it." /></div>
+        <div className="flex min-w-0 items-center justify-between gap-3 border-b border-border px-4 py-2">
+          <span className="flex min-w-0 items-center gap-2 text-sm font-medium">
+            <Folder aria-hidden="true" className="size-4 shrink-0 text-muted-foreground" />
+            <span className="truncate">{project.name}</span>
+          </span>
+          <div className="ml-auto flex min-w-0 items-center gap-2">
+            <Popover open={branchOpen} onOpenChange={setBranchOpen}>
+              <PopoverTrigger asChild>
+                <Button variant="outline" size="sm" className="min-w-0" disabled={locked}>
+                  <GitBranch aria-hidden="true" />
+                  <span className="truncate">{branch || 'Project folder'}</span>
+                  <ChevronDown aria-hidden="true" />
+                </Button>
+              </PopoverTrigger>
+              <PopoverContent className="flex w-72 flex-col gap-2 p-3" aria-label="Working directory"
+                onEscapeKeyDown={(event) => {
+                  if (showSuggestions) {
+                    event.preventDefault();
+                    closeSuggestions();
+                  }
+                }}>
+                {branchListFailed ? (
+                  <div className="flex items-center justify-between gap-2 text-xs">
+                    <span role="alert">Could not load branches.</span>
+                    <Button variant="ghost" size="xs" onClick={() => void refetchBranches()}>Retry</Button>
+                  </div>
+                ) : !info ? <p role="status" className="text-sm">Loading branches…</p>
+                  : !info.is_repo ? <p className="text-sm">This project is not a Git repository.</p>
+                  : <>
+                    <Label htmlFor={`${branchListId}-input`}>Worktree branch</Label>
+                    <div className="flex flex-col gap-1">
+                      <Input
+                        id={`${branchListId}-input`}
+                        role="combobox"
+                        aria-autocomplete="list"
+                        aria-expanded={showSuggestions}
+                        aria-controls={showSuggestions ? branchListId : undefined}
+                        aria-activedescendant={activeId}
+                        value={branchInput}
+                        onFocus={() => setSuggesting(true)}
+                        onClick={() => setSuggesting(true)}
+                        onBlur={closeSuggestions}
+                        onChange={(e) => {
+                          updateBranch(e.target.value);
+                          setSuggesting(true);
+                        }}
+                        onKeyDown={(e) => {
+                          if (e.nativeEvent.isComposing) return;
+                          if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+                            e.preventDefault();
+                            setSuggesting(true);
+                            const step = e.key === 'ArrowDown' ? 1 : -1;
+                            setActiveIndex(showSuggestions ? Math.max(0, Math.min(suggestions.length - 1, activeIndex + step)) : 0);
+                          } else if (e.key === 'Enter' && suggestions[activeIndex]) {
+                            e.preventDefault();
+                            pickBranch(suggestions[activeIndex]);
+                          }
+                        }}
+                        placeholder="Select or enter a branch"
+                        aria-describedby={`${branchListId}-hint`}
+                        aria-invalid={!!unavailable || missing}
+                        autoComplete="off"
+                        autoFocus
+                      />
+                      {showSuggestions && (
+                        <ul
+                          id={branchListId}
+                          role="listbox"
+                          aria-label="Available branches"
+                          className="max-h-32 overflow-y-auto overscroll-contain rounded-lg border border-border bg-code p-1"
+                        >
+                          {suggestions.map((name, index) => (
+                            <li
+                              key={name}
+                              id={`${branchListId}-${index}`}
+                              role="option"
+                              aria-selected={index === activeIndex}
+                              title={name}
+                              onMouseDown={(e) => e.preventDefault()}
+                              onClick={() => pickBranch(name)}
+                              className="flex cursor-pointer items-center gap-2 rounded-md px-2 py-1.5 text-sm hover:bg-accent aria-selected:bg-accent"
+                            >
+                              <GitBranch aria-hidden="true" className="size-4 shrink-0 text-muted-foreground" />
+                              <span className="truncate">{name}</span>
+                            </li>
+                          ))}
+                        </ul>
+                      )}
+                    </div>
+                    <p id={`${branchListId}-hint`} className="text-xs text-muted-foreground">{branchHint}</p>
+                  </>}
+                {branch && <div className="flex justify-between gap-2">
+                  <Button variant="ghost" size="xs" onClick={() => pickBranch('')}>Use project folder</Button>
+                  <Button size="xs" disabled={!canCreate} onClick={() => pickBranch(branch)}>Use branch</Button>
+                </div>}
+              </PopoverContent>
+            </Popover>
+            <DialogClose asChild>
+              <Button variant="ghost" size="icon-sm" aria-label="Close" disabled={busy}><X aria-hidden="true" /></Button>
+            </DialogClose>
           </div>
-          <RadioGroup orientation="vertical" value={kind} onValueChange={(value) => setKind(value as typeof kind)} aria-label="Working directory" className="flex flex-col gap-2">
-            <span className="text-sm font-medium">Working directory</span>
-            <DirOption
-              active={kind === 'worktree'}
-              value="worktree"
-              disabled={notRepo}
-              title="New worktree"
-              desc={
-                notRepo
-                  ? 'The project is not a git repo.'
-                  : 'Use a separate checkout for this workspace.'
-              }
-            />
-            <DirOption
-              active={kind === 'project'}
-              value="project"
-              title="Project folder"
-              desc="Work directly in the project folder, on the currently checked-out branch."
-            />
-          </RadioGroup>
-          {kind === 'worktree' && (branchListFailed ? (
-            <Alert variant="destructive"><AlertDescription>Could not load branches.</AlertDescription></Alert>
-          ) : (
-            <div className="flex flex-col gap-2">
-              <Label htmlFor="ws-branch">Branch</Label>
-              <div className="flex flex-col gap-1">
-                <Input
-                  id="ws-branch"
-                  role="combobox"
-                  aria-autocomplete="list"
-                  aria-expanded={showSuggestions}
-                  aria-controls={showSuggestions ? branchListId : undefined}
-                  aria-activedescendant={activeId}
-                  value={branchInput}
-                  onFocus={() => setSuggesting(true)}
-                  onClick={() => setSuggesting(true)}
-                  onBlur={closeSuggestions}
-                  onChange={(e) => {
-                    updateBranch(e.target.value);
-                    setSuggesting(true);
-                  }}
-                  onKeyDown={(e) => {
-                    if (e.nativeEvent.isComposing) return;
-                    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
-                      e.preventDefault();
-                      setSuggesting(true);
-                      const step = e.key === 'ArrowDown' ? 1 : -1;
-                      setActiveIndex(showSuggestions ? Math.max(0, Math.min(suggestions.length - 1, activeIndex + step)) : 0);
-                    } else if (e.key === 'Enter' && suggestions[activeIndex]) {
-                      e.preventDefault();
-                      pickBranch(suggestions[activeIndex]);
-                    }
-                  }}
-                  placeholder="Select or enter a branch"
-                  aria-describedby="ws-branch-hint"
-                  aria-invalid={!!unavailable || missing}
-                  autoComplete="off"
-                />
-                {showSuggestions && (
-                  <ul
-                    id={branchListId}
-                    role="listbox"
-                    aria-label="Available branches"
-                    className="max-h-32 overflow-y-auto overscroll-contain rounded-lg border border-border bg-code p-1"
-                  >
-                    {suggestions.map((name, index) => (
-                      <li
-                        key={name}
-                        id={`${branchListId}-${index}`}
-                        role="option"
-                        aria-selected={index === activeIndex}
-                        title={name}
-                        onMouseDown={(e) => e.preventDefault()}
-                        onClick={() => pickBranch(name)}
-                        className="flex cursor-pointer items-center gap-2 rounded-md px-2 py-1.5 text-sm hover:bg-accent aria-selected:bg-accent"
-                      >
-                        <GitBranch aria-hidden="true" className="size-4 shrink-0 text-muted-foreground" />
-                        <span className="truncate">{name}</span>
-                      </li>
-                    ))}
-                  </ul>
-                )}
-              </div>
-              <p id="ws-branch-hint" className="text-xs text-muted-foreground">{branchHint}</p>
-            </div>
-          ))}
-          <div className="flex flex-col gap-2">
-            <Label htmlFor="ws-engine">Agent</Label>
-            <NativeSelect id="ws-engine" value={engine} onChange={(e) => setEngine(e.target.value as Engine)}>
-              <option value="claude">Claude (Agent SDK)</option>
-              <option value="codex">Codex</option>
-              <option value="echo">Echo — simulated, no model calls</option>
-            </NativeSelect>
-          </div>
-          {err ? <p className="rounded-md border border-destructive/40 bg-danger-bg px-3 py-2 text-xs text-destructive">{err}</p> : null}
-          <DialogFooter>
-            <Button variant="outline" onClick={() => onOpenChange(false)}>
-              Cancel
-            </Button>
-            <Button type="submit" disabled={busy || (kind === 'worktree' && !canCreateWorktree)}>
-              {busy ? 'Creating…' : 'Create workspace'}
-            </Button>
-          </DialogFooter>
-        </form>
+        </div>
+        <div className="px-4 py-3">
+          <Composer
+            launch={{
+              canCreate: !!created || canCreate,
+              onCreate: submit,
+              controls: <>
+                <ToolbarSelect aria-label="Agent" value={engine} disabled={locked} onChange={(value) => {
+                  setEngine(value as Engine);
+                  setModel('');
+                  setEffort('');
+                  setMode('');
+                }}>
+                  <SelectItem value="claude">Claude</SelectItem>
+                  <SelectItem value="codex">Codex</SelectItem>
+                  <SelectItem value="echo">Echo</SelectItem>
+                </ToolbarSelect>
+                {engine !== 'echo' && <>
+                  <ToolbarSelect aria-label="Model" value={model} disabled={locked || !models?.length}
+                    onChange={(value) => { setModel(value); setEffort(''); }}>
+                    <SelectItem value="default">{catalog.isPending ? 'Loading models…' : defaultModel ? modelLabel(defaultModel, models) + (preferredModel ? ' (saved)' : ' (default)') : 'Default model'}</SelectItem>
+                    {models?.map((option) => <SelectItem key={option.value} value={option.value}>{option.display_name}</SelectItem>)}
+                  </ToolbarSelect>
+                  <ToolbarSelect aria-label="Reasoning effort" value={effort} disabled={locked || !efforts.length}
+                    onChange={setEffort}>
+                    <SelectItem value="default">Default effort</SelectItem>
+                    {efforts.map(({ value }) => <SelectItem key={value} value={value}>{value[0].toUpperCase() + value.slice(1)}</SelectItem>)}
+                  </ToolbarSelect>
+                  <ToolbarSelect aria-label="Permission mode" value={mode} disabled={locked}
+                    onChange={(value) => setMode(value as PermissionMode | '')}>
+                    <SelectItem value="default">Default permissions</SelectItem>
+                    <SelectItem value="ask">{engine === 'codex' ? 'Read-only' : 'Ask'}</SelectItem>
+                    <SelectItem value="accept_edits">{engine === 'codex' ? 'Auto' : 'Edit'}</SelectItem>
+                    <SelectItem value="auto">{engine === 'codex' ? 'Ask' : 'Auto'}</SelectItem>
+                    {engine === 'codex' && <SelectItem value="custom">Custom</SelectItem>}
+                  </ToolbarSelect>
+                </>}
+              </>,
+            }}
+          />
+        </div>
+        {catalog.isError && <div className="flex items-center gap-2 px-4 pb-2 text-xs text-muted-foreground">
+          <span role="status">Could not load models. You can use the agent default.</span>
+          <Button variant="ghost" size="xs" disabled={locked} onClick={() => void catalog.refetch()}>Retry</Button>
+        </div>}
+        {!canCreate && !created && !branchOpen && <p role="status" className="px-4 pb-3 text-xs text-destructive">{branchListFailed ? 'Could not load branches.' : branchHint}</p>}
+        {err && <p role="alert" className="px-4 pb-3 text-sm text-destructive">
+          {created ? `Workspace created. Could not start the first prompt: ${err}` : err}
+        </p>}
       </DialogContent>
     </Dialog>
   );
 }
 
-function DirOption(props: { active: boolean; disabled?: boolean; value: string; title: string; desc: string }) {
+function ToolbarSelect({ 'aria-label': label, value, disabled, onChange, children }: {
+  'aria-label': string;
+  value: string;
+  disabled: boolean;
+  onChange: (value: string) => void;
+  children: ReactNode;
+}) {
   return (
-    <RadioGroupItem
-      value={props.value}
-      disabled={props.disabled}
-      className={cn(
-        'flex items-start gap-3 rounded-lg border bg-background p-3 text-left transition-colors disabled:cursor-not-allowed disabled:opacity-50',
-        props.active ? 'border-foreground' : 'border-border hover:bg-accent',
-      )}
-    >
-      <span
-        aria-hidden="true"
-        className={cn('mt-0.5 flex size-4 shrink-0 items-center justify-center rounded-full border', props.active ? 'border-foreground' : 'border-input')}
-      >
-        <span className={cn('size-2 rounded-full', props.active ? 'bg-foreground' : 'bg-transparent')} />
-      </span>
-      <span className="flex min-w-0 flex-1 flex-col gap-0.5">
-        <span className="text-sm font-medium">{props.title}</span>
-        <span className="text-xs text-muted-foreground">{props.desc}</span>
-      </span>
-    </RadioGroupItem>
+    <Select value={value || 'default'} disabled={disabled} onValueChange={(next) => onChange(next === 'default' ? '' : next)}>
+      <SelectTrigger aria-label={label} className="h-7 min-w-0 max-w-40 justify-start gap-1.5 border-0 bg-transparent px-1.5 text-xs disabled:opacity-50 [&>span:last-child]:shrink-0">
+        <span className="min-w-0 truncate"><SelectValue /></span>
+      </SelectTrigger>
+      <SelectContent side="top" aria-label={label}>{children}</SelectContent>
+    </Select>
   );
 }

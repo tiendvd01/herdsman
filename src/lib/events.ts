@@ -108,6 +108,7 @@ export function useBackendEvents() {
       listen('workspace:changed', () => {
         qc.invalidateQueries({ queryKey: qk.allWorkspaces });
         qc.invalidateQueries({ queryKey: qk.allSessions });
+        qc.invalidateQueries({ queryKey: qk.historySessions });
       }),
       listen('hc:connection', () => {
         qc.invalidateQueries({ queryKey: qk.appInfo });

@@ -1,6 +1,6 @@
 import { TruncatedText } from '@/components/ui/truncated-text';
 // Message box: send, paste/attach images, slash commands, interrupt a turn; permission mode.
-import { useEffect, useImperativeHandle, useRef, useState, type ReactNode, type Ref } from 'react';
+import { useEffect, useId, useImperativeHandle, useRef, useState, type ReactNode, type Ref } from 'react';
 import { ArrowUp, FileIcon, Gauge, ImageIcon, Maximize2, Minimize2, Paperclip, Square, X } from 'lucide-react';
 import { create } from 'zustand';
 import { skipToken, useIsMutating, useQuery, useQueryClient } from '@tanstack/react-query';
@@ -189,20 +189,42 @@ function UsageLimitBanner({ text, blocked, resetsAt }: { text: string; blocked: 
   );
 }
 
+type WorkspaceLaunch = {
+  controls: ReactNode;
+  canCreate: boolean;
+  onCreate: (prompt: Extract<PromptQueueAction, { kind: 'enqueue' }>) => Promise<void>;
+};
+
+function promptAttachments(images: DraftAttachment[]) {
+  const files = images.filter((file) => !file.url).map(({ name, data_b64 }) => ({ name, data_b64 }));
+  return {
+    images: images.filter((file) => file.url).map(({ name, media_type, data_b64 }) => ({ name, media_type, data_b64 })),
+    ...(files.length > 0 && { files }),
+  };
+}
+
 export function Composer({
   session,
-  status,
-  mode,
+  status = 'idle',
+  mode = 'ask',
   disabled,
   onNeedResume,
   agentName = 'Agent',
   firstPrompt,
   branch,
   forkRef,
-}: {
+  launch,
+}: ({
   session: Session;
   status: SessionStatus;
   mode: PermissionMode;
+  launch?: never;
+} | {
+  session?: never;
+  status?: never;
+  mode?: never;
+  launch: WorkspaceLaunch;
+}) & {
   disabled?: boolean;
   onNeedResume?: () => Promise<void>;
   agentName?: string;
@@ -210,25 +232,35 @@ export function Composer({
   branch?: ReactNode;
   forkRef?: Ref<(throughSeq: number) => Promise<void>>;
 }) {
-  const modelList = useModelList(session.id).data;
-  const reportedModel = useSessionStore((s) => s.sessions[session.id]?.model);
-  const model = (reportedModel === undefined ? session.model : reportedModel) ?? modelList?.current ?? modelList?.default_model;
+  const draftId = useId();
+  const sessionId = session?.id ?? draftId;
+  const engine = session?.engine;
+  const modelList = useModelList(sessionId, !!session).data;
+  const reportedModel = useSessionStore((s) => s.sessions[sessionId]?.model);
+  const model = (reportedModel === undefined ? session?.model : reportedModel) ?? modelList?.current ?? modelList?.default_model;
   const modelOption = findModel(model, modelList?.models);
   const listedModel = modelList?.current ?? modelList?.default_model ?? null;
   const currentWindow = model === listedModel || (modelOption && modelOption === findModel(listedModel, modelList?.models))
     ? modelList?.context_window : undefined;
   const contextWindow = currentWindow ?? modelOption?.context_window;
   const qc = useQueryClient();
-  const draft = useDrafts((drafts) => drafts.get(session.id) ?? emptyDraft);
+  const sessionDraft = useDrafts((drafts) => drafts.get(sessionId) ?? emptyDraft);
+  const [launchDraft, setLaunchDraft] = useState(emptyDraft);
+  const draft = launch ? launchDraft : sessionDraft;
   const { text, images } = draft;
-  const setText = (text: string) => setComposerDraft(session.id, text);
+  function editDraft(update: (current: Draft) => Draft) {
+    if (launch) setLaunchDraft(update);
+    else updateDraft(sessionId, update);
+  }
+  const setText = (text: string) => editDraft((current) => ({ ...current, text }));
   const setImages = (update: (images: DraftAttachment[]) => DraftAttachment[]) =>
-    updateDraft(session.id, (current) => ({ ...current, images: update(current.images) }));
+    editDraft((current) => ({ ...current, images: update(current.images) }));
   const [preview, setPreview] = useState<ImageSelection | null>(null);
   const [sending, setSending] = useState(false);
   const [readingAttachments, setReadingAttachments] = useState(0);
   const [stopping, setStopping] = useState(false);
   const sendInFlight = useRef(false);
+  const launchSubmission = useRef<{ draft: Draft; id: string } | null>(null);
   const [slashOpen, setSlashOpen] = useState(false);
   const [slashIdx, setSlashIdx] = useState(0);
   // taller editor for long prompts; UI-only, back to normal on session switch.
@@ -242,41 +274,42 @@ export function Composer({
   const ta = useRef<HTMLTextAreaElement>(null);
   const fileRef = useRef<HTMLInputElement>(null);
   const working = status === 'working' || status === 'blocked';
-  const queue = useSessionStore((state) => state.sessions[session.id]?.promptQueue);
-  const usageLimit = useSessionStore((state) => state.sessions[session.id]?.usageLimit);
+  const queue = useSessionStore((state) => state.sessions[sessionId]?.promptQueue);
+  const usageLimit = useSessionStore((state) => state.sessions[sessionId]?.usageLimit);
   const queueOnSend = working || !!queue?.entries.length;
   const [queueUpdating, setQueueUpdating] = useState(false);
-  const outcomes = useSessionStore((state) => state.sessions[session.id]?.submissions);
-  const changingReasoning = useIsMutating({ mutationKey: ['reasoning-effort', session.id] }) > 0;
-  const typedSlash = text.startsWith('/') && !/\s/.test(text);
-  const typedSkill = session.engine === 'codex' && text.startsWith('$') && !/\s/.test(text);
-  const clearCommand = images.length === 0 && !/[\r\n]/.test(text)
+  const outcomes = useSessionStore((state) => state.sessions[sessionId]?.submissions);
+  const changingReasoning = useIsMutating({ mutationKey: ['reasoning-effort', sessionId] }) > 0;
+  const typedSlash = !launch && text.startsWith('/') && !/\s/.test(text);
+  const typedSkill = !launch && engine === 'codex' && text.startsWith('$') && !/\s/.test(text);
+  const clearCommand = !launch && images.length === 0 && !/[\r\n]/.test(text)
     ? /^\/clear(?:\s+(.+))?$/.exec(text.trim())
     : null;
   useEffect(() => {
     setExpanded(false);
     setPreview(null);
-  }, [session.id]);
+  }, [sessionId]);
   useEffect(() => {
-    const submitted = queuedDrafts.get(session.id);
+    const submitted = queuedDrafts.get(sessionId);
     if (sending || !submitted) return;
     if (!queue?.entries.some(({ id }) => id === submitted.id) && outcomes?.[submitted.id]?.status !== 'accepted') return;
-    queuedDrafts.delete(session.id);
+    queuedDrafts.delete(sessionId);
     if (text.trim() === submitted.text && images === submitted.images) {
-      updateDraft(session.id, (current) => current === draft ? emptyDraft : current);
+      updateDraft(sessionId, (current) => current === draft ? emptyDraft : current);
       setExpanded(false);
     }
-  }, [draft, images, outcomes, queue, sending, session.id, text]);
+  }, [draft, images, outcomes, queue, sending, sessionId, text]);
   // Engine-reported commands: built-ins plus the project's/user's skills and custom commands.
   const commands = useQuery({
-    queryKey: commandsKey(session.id),
-    queryFn: () => api.sessionListCommands(session.id),
+    queryKey: commandsKey(sessionId),
+    queryFn: () => api.sessionListCommands(sessionId),
+    enabled: !!session,
     staleTime: 30_000,
     retry: (n, e) => errCode(e) !== 'unsupported' && n < 1,
   });
   const engineCommands = commands.data?.commands;
-  const sessionCommand = SESSION_COMMAND.exec(text.trim());
-  const sideQuestionKey = ['side-question', session.id] as const;
+  const sessionCommand = launch ? null : SESSION_COMMAND.exec(text.trim());
+  const sideQuestionKey = ['side-question', sessionId] as const;
   const { data: sideQuestion } = useQuery<SideQuestion>({
     queryKey: sideQuestionKey,
     queryFn: skipToken,
@@ -286,11 +319,11 @@ export function Composer({
     ? [
         ...engineCommands
           // Project/user skills first: they're what people come to the menu for.
-          .filter((c) => !['btw', 'fork'].includes(c.name) || (session.engine === 'codex' && !c.builtin))
-          .filter((c) => c.name !== 'clear' || (session.engine === 'codex' && !c.builtin))
+          .filter((c) => !['btw', 'fork'].includes(c.name) || (engine === 'codex' && !c.builtin))
+          .filter((c) => c.name !== 'clear' || (engine === 'codex' && !c.builtin))
           .sort((a, b) => Number(a.builtin) - Number(b.builtin) || shortName(a).localeCompare(shortName(b)))
           .map((c) => ({
-            cmd: (session.engine === 'codex' && !c.builtin ? '$' : '/') + c.name,
+            cmd: (engine === 'codex' && !c.builtin ? '$' : '/') + c.name,
             label: namespaceOf(c) ? '/' + shortName(c) : undefined,
             // Claude prefixes plugin skill descriptions with "(plugin) "; the badge already says where it comes from.
             desc: namespaceOf(c) ? c.description.replace(`(${namespaceOf(c)}) `, '') : c.description,
@@ -300,7 +333,7 @@ export function Composer({
         CLEAR,
       ]
     : SLASH;
-  const all = session.engine === 'claude'
+  const all = engine === 'claude'
     ? [...available, ...CLAUDE_COMMANDS.filter(({ cmd }) => cmd !== '/fork' || !queueOnSend)]
     : available;
   const menuShown = typedSlash || typedSkill || slashOpen;
@@ -333,9 +366,9 @@ export function Composer({
     qc.setQueryData<SideQuestion>(sideQuestionKey, { pending: true });
     try {
       if (onNeedResume) await onNeedResume();
-      const answer = await api.sessionSideQuestion(session.id, question);
+      const answer = await api.sessionSideQuestion(sessionId, question);
       qc.setQueryData<SideQuestion>(sideQuestionKey, (current) => ({ ...current, answer, pending: false }));
-      updateDraft(session.id, (current) => current === draft ? emptyDraft : current);
+      updateDraft(sessionId, (current) => current === draft ? emptyDraft : current);
     } catch (error) {
       qc.setQueryData<SideQuestion>(sideQuestionKey, (current) => ({ ...current, error: errMsg(error), pending: false }));
     }
@@ -345,8 +378,8 @@ export function Composer({
     const forkFromMessage = throughSeq !== undefined;
     const body = forkFromMessage ? '/fork' : compact ? '/compact' : text.trim();
     const command = forkFromMessage ? SESSION_COMMAND.exec(body) : sessionCommand;
-    if (!body || disabled || sendInFlight.current || (!compact && (changingReasoning || readingAttachments))) return;
-    if (!compact && command && session.engine !== 'claude') {
+    if (!body || disabled || launch?.canCreate === false || sendInFlight.current || (!compact && (changingReasoning || readingAttachments))) return;
+    if (!compact && command && engine !== 'claude') {
       toast('This command is only available for Claude sessions.', 'error');
       return;
     }
@@ -369,15 +402,27 @@ export function Composer({
     }
     sendInFlight.current = true;
     setSending(true);
+    if (launch) {
+      try {
+        const id = launchSubmission.current?.draft === draft ? launchSubmission.current.id : crypto.randomUUID();
+        launchSubmission.current = { draft, id };
+        await launch.onCreate({ kind: 'enqueue', message_id: id, text: body, ...promptAttachments(images) });
+      } finally {
+        sendInFlight.current = false;
+        setSending(false);
+        ta.current?.focus();
+      }
+      return;
+    }
     const directCompact = body === '/compact' && (compact || images.length === 0);
     const queued = !forking && !(clearCommand && !compact) && !directCompact;
-    const previous = queuedDrafts.get(session.id);
+    const previous = queuedDrafts.get(sessionId);
     const id = queued
       ? previous?.text === body && previous.images === images ? previous.id : crypto.randomUUID()
       : undefined;
     const { startSendingPrompt, finishSendingPrompt } = useSessionStore.getState();
-    if (id && !queueOnSend && !useSessionStore.getState().sendingPrompts[session.id]) {
-      startSendingPrompt(session.id, {
+    if (id && !queueOnSend && !useSessionStore.getState().sendingPrompts[sessionId]) {
+      startSendingPrompt(sessionId, {
         id, text: body, attachments: images.map(({ name, media_type, url }) => ({
           name, media_type, ...(url ? {} : { kind: 'file' }),
         })),
@@ -386,53 +431,49 @@ export function Composer({
     try {
       if (forking) {
         if (onNeedResume) await onNeedResume();
-        const forkKey = throughSeq === undefined ? session.id : `${session.id}:${throughSeq}`;
+        const forkKey = throughSeq === undefined ? sessionId : `${sessionId}:${throughSeq}`;
         const requestId = forkRequests.get(forkKey) ?? crypto.randomUUID();
         forkRequests.set(forkKey, requestId);
         const next = throughSeq === undefined
-          ? await api.sessionFork(session.id, requestId)
-          : await api.sessionFork(session.id, requestId, throughSeq);
+          ? await api.sessionFork(sessionId, requestId)
+          : await api.sessionFork(sessionId, requestId, throughSeq);
         forkRequests.delete(forkKey);
         qc.setQueryData<Session[]>(qk.sessions(session.workspace_id), (old) =>
           [next, ...(old ?? []).filter((item) => item.id !== next.id)]);
         void qc.invalidateQueries({ queryKey: qk.sessions(session.workspace_id) });
         const ui = useUiStore.getState();
-        if (ui.workspaceId === session.workspace_id && ui.sessionByWorkspace[session.workspace_id] === session.id) {
+        if (ui.workspaceId === session.workspace_id && ui.sessionByWorkspace[session.workspace_id] === sessionId) {
           ui.addTempTab(session.workspace_id, next.id);
           ui.selectSession(session.workspace_id, next.id);
         }
       } else if (clearCommand && !compact) {
         const next = await createWorkspaceSession(qc, session.workspace_id, session.engine, clearCommand[1]);
         const ui = useUiStore.getState();
-        if (ui.workspaceId === session.workspace_id && ui.sessionByWorkspace[session.workspace_id] === session.id) {
+        if (ui.workspaceId === session.workspace_id && ui.sessionByWorkspace[session.workspace_id] === sessionId) {
           ui.selectSession(session.workspace_id, next.id);
         }
       } else {
         if (onNeedResume) await onNeedResume();
-        const imageInputs = compact ? [] : images.filter((file) => file.url)
-          .map(({ name, media_type, data_b64 }) => ({ name, media_type, data_b64 }));
-        const files = compact ? [] : images.filter((file) => !file.url)
-          .map(({ name, data_b64 }) => ({ name, data_b64 }));
+        const attachments = promptAttachments(compact ? [] : images);
         if (directCompact) {
-          await api.sessionPrompt(session.id, body, imageInputs);
+          await api.sessionPrompt(sessionId, body, attachments.images);
         } else if (id) {
-          queuedDrafts.set(session.id, { text: body, images, id });
-          await api.sessionPromptQueue(session.id, {
-            kind: 'enqueue', message_id: id, text: body, images: imageInputs,
-            ...(files.length > 0 && { files }),
+          queuedDrafts.set(sessionId, { text: body, images, id });
+          await api.sessionPromptQueue(sessionId, {
+            kind: 'enqueue', message_id: id, text: body, ...attachments,
           });
-          queuedDrafts.delete(session.id);
-          if (!useSessionStore.getState().sessions[session.id]) finishSendingPrompt(session.id, id);
+          queuedDrafts.delete(sessionId);
+          if (!useSessionStore.getState().sessions[sessionId]) finishSendingPrompt(sessionId, id);
         }
         qc.invalidateQueries({ queryKey: qk.sessions(session.workspace_id) });
         qc.invalidateQueries({ queryKey: ['workspaces'] });
       }
-      if (!forkFromMessage && !compact && useDrafts.getState().get(session.id) === draft) {
-        updateDraft(session.id, () => emptyDraft);
-        if (ta.current?.id === `composer-${session.id}`) setExpanded(false);
+      if (!forkFromMessage && !compact && useDrafts.getState().get(sessionId) === draft) {
+        updateDraft(sessionId, () => emptyDraft);
+        if (ta.current?.id === `composer-${sessionId}`) setExpanded(false);
       }
     } catch (e) {
-      if (id) finishSendingPrompt(session.id, id);
+      if (id) finishSendingPrompt(sessionId, id);
       toast(errMsg(e), 'error');
     } finally {
       sendInFlight.current = false;
@@ -447,7 +488,7 @@ export function Composer({
     setQueueUpdating(true);
     try {
       if (onNeedResume) await onNeedResume();
-      await api.sessionPromptQueue(session.id, action);
+      await api.sessionPromptQueue(sessionId, action);
     } catch (error) {
       toast(errMsg(error), 'error');
     } finally {
@@ -464,7 +505,7 @@ export function Composer({
     if (disabled || stopping) return;
     setStopping(true);
     try {
-      await api.sessionInterrupt(session.id);
+      await api.sessionInterrupt(sessionId);
     } catch (e) {
       toast(errMsg(e), 'error');
     } finally {
@@ -499,7 +540,7 @@ export function Composer({
     ta.current?.focus();
   }
 
-  const placeholder = working
+  const placeholder = launch ? 'What do you want to work on?' : working
     ? `${agentName} is working — your message will be queued…`
     : firstPrompt
       ? 'First prompt for this workspace…'
@@ -508,7 +549,7 @@ export function Composer({
   const showStop = working && !sessionCommand;
 
   return (
-    <div className={cn(COLUMN, 'flex flex-col gap-1.5', branch ? 'pb-2' : 'pb-6', expanded ? 'min-h-0 shrink' : 'shrink-0')}>
+    <div className={cn('flex min-h-0 flex-col gap-1.5', !launch && COLUMN, !launch && (branch ? 'pb-2' : 'pb-6'), expanded ? 'shrink' : 'shrink-0')}>
       {sideQuestion && !sideQuestion.hidden && (
         <Alert role="region" aria-label="Side question" className="flex max-h-48 flex-col gap-1 overflow-y-auto" variant={sideQuestion.error ? 'destructive' : 'default'}>
           <div className="flex items-center justify-between gap-2">
@@ -525,7 +566,7 @@ export function Composer({
         </Alert>
       )}
       {!!queue?.entries.length && (
-        <PromptQueue key={session.id} queue={queue} sessionId={session.id}
+        <PromptQueue key={sessionId} queue={queue} sessionId={sessionId}
           blocked={working || stopping || queueUpdating} updating={queueUpdating}
           updateQueue={updateQueue} onSelect={setPreview} />
       )}
@@ -555,7 +596,7 @@ export function Composer({
           </div>
         </div>
       ) : null}
-      {usageLimit && <UsageLimitBanner key={JSON.stringify([session.id, usageLimit.text, usageLimit.blocked, usageLimit.resetsAt])} {...usageLimit} />}
+      {usageLimit && <UsageLimitBanner key={JSON.stringify([sessionId, usageLimit.text, usageLimit.blocked, usageLimit.resetsAt])} {...usageLimit} />}
       <PromptInput
         onSubmit={(event) => { event.preventDefault(); void send(); }}
         onDragOver={(event) => {
@@ -598,9 +639,9 @@ export function Composer({
             onReset={() => setComposerHeight(COMPOSER.def)}
           />
         ) : null}
-        <UsageIndicators sessionId={session.id} contextWindow={contextWindow}
-          onCompact={session.engine === 'claude' || session.engine === 'codex' ? () => void send(true) : undefined}
-          compactDisabled={disabled || working || sending} />
+        {!launch && <UsageIndicators sessionId={sessionId} contextWindow={contextWindow}
+          onCompact={engine === 'claude' || engine === 'codex' ? () => void send(true) : undefined}
+          compactDisabled={disabled || working || sending} />}
         {images.length ? (
           <AttachmentGroup aria-label="Attachments" role="group">
             {images.map((img) => (
@@ -614,15 +655,16 @@ export function Composer({
           </AttachmentGroup>
         ) : null}
         <ImagePreview image={preview} onClose={() => setPreview(null)} />
-        <label htmlFor={`composer-${session.id}`} className="sr-only">
-          Message the agent
+        <label htmlFor={`composer-${sessionId}`} className="sr-only">
+          {launch ? 'First prompt' : 'Message the agent'}
         </label>
         <PromptInputTextarea
-          id={`composer-${session.id}`}
+          id={`composer-${sessionId}`}
           ref={ta}
-          rows={2}
+          rows={launch ? 6 : 2}
+          autoFocus={!!launch}
           value={text}
-          disabled={disabled}
+          disabled={disabled || (!!launch && sending)}
           onChange={(e) => {
             setText(e.target.value);
             setSlashIdx(0);
@@ -665,12 +707,13 @@ export function Composer({
           className={cn(
             'block min-h-[40px] w-full resize-none overflow-x-hidden overflow-y-auto bg-transparent px-0.5 text-content placeholder:text-muted-foreground focus:outline-none',
             // Expanded: saved height, but shrink when the pane is short so the toolbar stays on screen.
-            expanded ? 'shrink' : 'max-h-60 field-sizing-content',
+            launch ? 'h-[clamp(7rem,28vh,14rem)] p-1 py-2' : expanded ? 'shrink' : 'max-h-60 field-sizing-content',
           )}
           style={expanded ? { height: editorHeight } : undefined}
         />
-        <PromptInputFooter>
-          <div className="-my-1 -ml-1 flex min-w-0 flex-1 items-center gap-0.5 overflow-x-auto px-1 py-1 [scrollbar-width:none]">
+        <PromptInputFooter className={launch ? 'items-end' : undefined}>
+          <div className={cn('-my-1 -ml-1 flex min-w-0 flex-1 items-center gap-0.5 px-1 py-1',
+            launch ? 'flex-wrap' : 'overflow-x-auto [scrollbar-width:none]')}>
             <input
               ref={fileRef}
               type="file"
@@ -682,37 +725,39 @@ export function Composer({
               }}
             />
             <Tooltip content="Attach files, drop files, or paste an image">
-              <Button variant="ghost" size="icon-sm" className="shrink-0" aria-label="Attach files" onClick={() => fileRef.current?.click()} disabled={disabled}>
+              <Button variant="ghost" size="icon-sm" className="shrink-0" aria-label="Attach files" onClick={() => fileRef.current?.click()} disabled={disabled || (!!launch && sending)}>
                 <Paperclip />
               </Button>
             </Tooltip>
-            <Tooltip content={expanded ? 'Collapse editor (Esc)' : 'Expand editor'}>
+            {session ? <>
+              <Tooltip content={expanded ? 'Collapse editor (Esc)' : 'Expand editor'}>
+                <Button
+                  variant="ghost"
+                  size="icon-sm"
+                  className="shrink-0"
+                  aria-label={expanded ? 'Collapse editor' : 'Expand editor'}
+                  aria-pressed={expanded}
+                  onClick={toggleExpanded}
+                  disabled={disabled}
+                >
+                  {expanded ? <Minimize2 /> : <Maximize2 />}
+                </Button>
+              </Tooltip>
               <Button
                 variant="ghost"
                 size="icon-sm"
-                className="shrink-0"
-                aria-label={expanded ? 'Collapse editor' : 'Expand editor'}
-                aria-pressed={expanded}
-                onClick={toggleExpanded}
-                disabled={disabled}
+                aria-label="Slash commands"
+                aria-expanded={slash.length > 0}
+                className={cn('shrink-0 font-mono text-sm font-normal', slashOpen && 'bg-accent')}
+                onClick={() => setSlashOpen((o) => !o)}
               >
-                {expanded ? <Minimize2 /> : <Maximize2 />}
+                /
               </Button>
-            </Tooltip>
-            <Button
-              variant="ghost"
-              size="icon-sm"
-              aria-label="Slash commands"
-              aria-expanded={slash.length > 0}
-              className={cn('shrink-0 font-mono text-sm font-normal', slashOpen && 'bg-accent')}
-              onClick={() => setSlashOpen((o) => !o)}
-            >
-              /
-            </Button>
-            <span aria-hidden="true" className="mx-0.5 h-3.5 w-px shrink-0 bg-border @max-[34rem]/composer:hidden" />
-            <ModeSwitcher session={session} mode={mode} />
-            <ModelSwitcher session={session} disabled={disabled || !!onNeedResume} />
-            {(session.engine === 'codex' || session.engine === 'claude') && <ReasoningSwitcher session={session} disabled={!!disabled || !!onNeedResume || working || sending} />}
+              <span aria-hidden="true" className="mx-0.5 h-3.5 w-px shrink-0 bg-border @max-[34rem]/composer:hidden" />
+              <ModeSwitcher session={session} mode={mode} />
+              <ModelSwitcher session={session} disabled={disabled || !!onNeedResume} />
+              {(engine === 'codex' || engine === 'claude') && <ReasoningSwitcher session={session} disabled={!!disabled || !!onNeedResume || working || sending} />}
+            </> : launch.controls}
           </div>
           {working && sessionCommand && (
             <Button size="icon-sm" className="shrink-0" variant="destructive" type="button"
@@ -721,16 +766,16 @@ export function Composer({
             </Button>
           )}
           <Button
-            size="icon-sm"
+            size={launch ? 'sm' : 'icon-sm'}
             className="shrink-0"
             variant={showStop ? 'destructive' : 'default'}
             type={showStop ? 'button' : 'submit'}
             onClick={showStop ? interrupt : undefined}
-            disabled={disabled || (showStop ? stopping : !text.trim() || sending || changingReasoning || readingAttachments > 0)}
-            aria-label={showStop ? 'Stop' : queueOnSend && !sessionCommand ? 'Queue message' : 'Send'}
-            title={showStop ? 'Stop' : queueOnSend && !sessionCommand ? 'Queue message' : 'Send'}
+            disabled={disabled || launch?.canCreate === false || (showStop ? stopping : !text.trim() || sending || changingReasoning || readingAttachments > 0)}
+            aria-label={launch ? 'Create workspace' : showStop ? 'Stop' : queueOnSend && !sessionCommand ? 'Queue message' : 'Send'}
+            title={launch ? 'Create workspace' : showStop ? 'Stop' : queueOnSend && !sessionCommand ? 'Queue message' : 'Send'}
           >
-            {showStop ? <Square aria-hidden="true" fill="currentColor" /> : <ArrowUp aria-hidden="true" />}
+            {launch ? (sending ? 'Creating…' : 'Create workspace') : showStop ? <Square aria-hidden="true" fill="currentColor" /> : <ArrowUp aria-hidden="true" />}
           </Button>
         </PromptInputFooter>
       </PromptInput>

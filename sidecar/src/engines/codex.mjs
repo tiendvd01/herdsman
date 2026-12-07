@@ -8,8 +8,14 @@ import { userQuestions } from './user-question.mjs';
 import { listCodexWorkspaceSkills } from './codex-skills.mjs';
 import { codexFileChangeInput, createCodexActivity } from './codex-activity.mjs';
 
-export function connectCodex(binary, cwd, onEvent = () => {}, onExit = () => {}) {
-  const child = spawn(binary, ['app-server', '--listen', 'stdio://', '--enable', 'default_mode_request_user_input'], {
+export function connectCodex(binary, cwd, onEvent = () => {}, onExit = () => {}, workspaceMcp) {
+  const args = ['app-server', '--listen', 'stdio://', '--enable', 'default_mode_request_user_input'];
+  if (workspaceMcp) {
+    const key = 'mcp_servers.herdsman-workspace';
+    args.push('-c', `${key}.enabled=true`, '-c', `${key}.command=${JSON.stringify(workspaceMcp.command)}`,
+      '-c', `${key}.args=${JSON.stringify(workspaceMcp.args)}`);
+  }
+  const child = spawn(binary, args, {
     cwd,
     stdio: ['pipe', 'pipe', 'ignore'],
   });
@@ -130,11 +136,43 @@ export async function probeCodexUsage(binary, cwd) {
   }
 }
 
+async function readModels(connection, includeHidden = false) {
+  let cachedModels = [];
+  try {
+    const home = process.env.CODEX_HOME || join(homedir(), '.codex');
+    const cache = JSON.parse(readFileSync(join(home, 'models_cache.json'), 'utf8'));
+    if (Array.isArray(cache.models)) cachedModels = cache.models;
+  } catch {}
+  await connection.ready;
+  const models = [];
+  let defaultModel;
+  let cursor;
+  do {
+    const page = await connection.request('model/list', { cursor, ...(includeHidden ? { includeHidden: true } : {}) });
+    models.push(...page.data.map((row) => {
+      if (!includeHidden && row.isDefault) defaultModel = row.model;
+      const contextWindow = row.contextWindow ?? cachedModels.find((entry) => entry.slug === row.model)?.context_window;
+      return {
+        value: row.model,
+        display_name: row.displayName,
+        description: row.description,
+        ...(contextWindow > 0 ? { context_window: contextWindow } : {}),
+        ...(Array.isArray(row.supportedReasoningEfforts) ? {
+          reasoning_efforts: row.supportedReasoningEfforts.map(({ reasoningEffort, description }) => ({ value: reasoningEffort, description })),
+        } : {}),
+      };
+    }));
+    cursor = page.nextCursor;
+  } while (cursor);
+  return { models, default_model: defaultModel ?? null };
+}
+
 export async function probeCodex(binary, cwd, action, threadId, threadCwd) {
   const rpc = connectCodex(binary, cwd);
   try {
     await verifyAccount(rpc, binary);
     if (action === 'check') return null;
+    if (action === 'models') return { ...await readModels(rpc), current: null };
     if (action === 'read') {
       const thread = await readThread(rpc, cwd, threadId, false);
       return { id: thread.id, name: thread.name || thread.preview || thread.id };
@@ -281,7 +319,7 @@ export function createCodexEngine(ctx) {
         fail(new Error('Codex disconnected. Resume the session to reconnect.'));
       }
       active?.();
-    });
+    }, ctx.workspaceMcp);
     return connection;
   }
   rpc = connect();
@@ -557,34 +595,9 @@ export function createCodexEngine(ctx) {
 
   let defaultModel;
   async function listModels(includeHidden = false) {
-    let cachedModels = [];
-    try {
-      const home = process.env.CODEX_HOME || join(homedir(), '.codex');
-      const cache = JSON.parse(readFileSync(join(home, 'models_cache.json'), 'utf8'));
-      if (Array.isArray(cache.models)) cachedModels = cache.models;
-    } catch {}
-    const connection = rpc;
-    await connection.ready;
-    const models = [];
-    let cursor;
-    do {
-      const page = await connection.request('model/list', { cursor, ...(includeHidden ? { includeHidden: true } : {}) });
-      models.push(...page.data.map((row) => {
-        if (!includeHidden && row.isDefault) defaultModel = row.model;
-        const contextWindow = row.contextWindow ?? cachedModels.find((entry) => entry.slug === row.model)?.context_window;
-        return {
-          value: row.model,
-          display_name: row.displayName,
-          description: row.description,
-          ...(contextWindow > 0 ? { context_window: contextWindow } : {}),
-          ...(Array.isArray(row.supportedReasoningEfforts) ? {
-            reasoning_efforts: row.supportedReasoningEfforts.map(({ reasoningEffort, description }) => ({ value: reasoningEffort, description })),
-          } : {}),
-        };
-      }));
-      cursor = page.nextCursor;
-    } while (cursor);
-    return models;
+    const list = await readModels(rpc, includeHidden);
+    if (!includeHidden) defaultModel = list.default_model;
+    return list.models;
   }
 
   async function checkReasoning(effort, selectedModel) {

@@ -18,6 +18,6 @@ export const PromptInputTextarea = forwardRef<HTMLTextAreaElement, ComponentProp
   },
 );
 
-export function PromptInputFooter(props: ComponentPropsWithoutRef<'div'>) {
-  return <div data-slot="input-group-addon" data-align="block-end" className="@container/composer flex min-w-0 items-center gap-1" {...props} />;
+export function PromptInputFooter({ className, ...props }: ComponentPropsWithoutRef<'div'>) {
+  return <div data-slot="input-group-addon" data-align="block-end" className={cn('@container/composer flex min-w-0 items-center gap-1', className)} {...props} />;
 }

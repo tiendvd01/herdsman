@@ -198,6 +198,12 @@ async fn spawn_with_skills(st: &AppState, s: &Session, ws: &Workspace, mut warni
             argv.extend(["--project-skills-warning".into(), warnings.join("\n")]);
         }
     }
+    if matches!(s.engine.as_str(), "claude" | "codex") {
+        match crate::workspace_mcp::prepare_session(st, &s.id) {
+            Ok(()) => argv.push("--workspace-mcp".into()),
+            Err(error) => eprintln!("Could not attach the workspace MCP for session {}: {error}", s.id),
+        }
+    }
     let labels = [
         ("herdsman.app", "1".to_string()),
         ("herdsman.kind", "session".to_string()),
@@ -920,7 +926,12 @@ fn refresh_claude_titles(st: &AppState, projects: &Path, untitled: &mut HashMap<
     let mut checked = HashSet::new();
     let mut changed = false;
 
-    for session in sessions.into_iter().filter(|s| s.engine == "claude" && s.title.is_none()) {
+    for session in sessions.into_iter().filter(|s| s.engine == "claude") {
+        let previous = session.title.as_deref();
+        let repair = previous.is_some_and(|title| title.starts_with(claude_history::TASK_NOTIFICATION_PREFIX));
+        if previous.is_some() && !repair {
+            continue;
+        }
         // Sessions can finish while their views are closed. In that case, the sidecar
         // has recorded the engine ID on disk even if the database has not seen the event.
         let id = session.engine_session_id.or_else(|| {
@@ -933,11 +944,12 @@ fn refresh_claude_titles(st: &AppState, projects: &Path, untitled: &mut HashMap<
         if untitled.get(&path) == Some(&modified) {
             continue;
         }
-        let Some(title) = claude_history::session_title(&path) else {
+        let title = claude_history::session_title(&path, repair);
+        let Some(title) = title.as_deref().filter(|title| Some(*title) != previous) else {
             untitled.insert(path, modified);
             continue;
         };
-        changed |= store::fill_conversation_title(&mut st.db.lock(), &session.id, &session.workspace_id, &title)?;
+        changed |= store::update_conversation_title(&mut st.db.lock(), &session.id, &session.workspace_id, previous, title)?;
     }
 
     untitled.retain(|path, _| checked.contains(path));
@@ -1452,6 +1464,33 @@ mod tests {
 #[cfg(test)]
 mod title_backfill_tests {
     use super::*;
+
+    #[test]
+    fn repairs_saved_task_notification_titles_from_the_first_prompt() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = store::open(&dir.path().join("herdsman.db")).unwrap();
+        let project = store::project_add(&db, "Project", "/project").unwrap();
+        let bad_title = "<task-notification> <task-id>b7ybwd5q0</task-id> <tool-use-id>toolu";
+        store::workspace_insert(&db, "ws", &project.id, Some(bad_title), "project", "/project", None, None).unwrap();
+        let session = store::session_insert(&db, "ws", "claude", "ask", Some(bad_title)).unwrap();
+        let engine_id = "01234567-89ab-cdef-0123-456789abcdef";
+        store::session_set_field(&db, &session.id, "engine_session_id", Some(engine_id)).unwrap();
+        let projects = dir.path().join("projects");
+        let project_dir = projects.join("project");
+        std::fs::create_dir_all(&project_dir).unwrap();
+        let prompt = "Run the backend tests";
+        std::fs::write(project_dir.join(format!("{engine_id}.jsonl")), format!("{}\n{}\n{}\n",
+            json!({"type": "user", "message": {"content": "<task-notification>\n<status>completed</status>\n</task-notification>"}}),
+            json!({"type": "ai-title", "aiTitle": bad_title}),
+            json!({"type": "user", "message": {"content": prompt}}),
+        )).unwrap();
+
+        let st = AppState::new(Box::new(|_, _| {}), db, dir.path().into(), None, None, Default::default());
+        refresh_claude_titles(&st, &projects, &mut HashMap::new()).unwrap();
+        let db = st.db.lock();
+        assert_eq!(store::session_get(&db, &session.id).unwrap().title.as_deref(), Some(prompt));
+        assert_eq!(store::workspace_get(&db, "ws").unwrap().name.as_deref(), Some(prompt));
+    }
 
     #[test]
     fn replaces_prompt_names_only_when_claude_provides_a_title() {

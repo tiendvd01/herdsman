@@ -529,7 +529,7 @@ fn launch_config(servers: &[Server], secrets: &dyn SecretStore, warnings: &mut V
     out
 }
 
-fn write_private(path: &Path, contents: &str) -> AppResult<()> {
+pub(crate) fn write_private(path: &Path, contents: &str) -> AppResult<()> {
     use std::io::Write;
     let parent = path.parent().ok_or_else(|| invalid("Invalid MCP launch path"))?;
     let mut staged = tempfile::Builder::new().prefix(LAUNCH_STAGE_PREFIX).tempfile_in(parent)?;

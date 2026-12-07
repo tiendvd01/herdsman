@@ -7,6 +7,7 @@ import fs from 'node:fs';
 import { randomUUID } from 'node:crypto';
 import os from 'node:os';
 import { parseArgs } from 'node:util';
+import { fileURLToPath } from 'node:url';
 import { EventLog, metadataError, readMeta, writeMeta } from './eventlog.mjs';
 import { SocketServer } from './socket.mjs';
 import { recordDiagnostic } from './diagnostics.mjs';
@@ -31,6 +32,7 @@ const { values: args } = parseArgs({
     'project-skills-plugin': { type: 'string' },
     'project-skills-warning': { type: 'string' },
     'mcp-servers-file': { type: 'string' },
+    'workspace-mcp': { type: 'boolean' },
     'mcp-denied-file': { type: 'string' },
     'metadata-recovered': { type: 'boolean' },
     resume: { type: 'boolean', default: false },
@@ -78,6 +80,14 @@ if (args['mcp-servers-file']) {
   } finally {
     if (fd !== undefined) fs.closeSync(fd);
   }
+}
+
+const workspaceMcp = args['workspace-mcp'] ? {
+  command: process.execPath,
+  args: [fileURLToPath(new URL('./workspace-mcp.mjs', import.meta.url)), dataDir, sid],
+} : undefined;
+if (workspaceMcp && args.engine === 'claude') {
+  mcpServers = { ...mcpServers, 'herdsman-workspace': workspaceMcp };
 }
 
 function failMetadataStartup(error) {
@@ -280,6 +290,7 @@ const ctx = {
   projectSkillsPlugin: args['project-skills-plugin'],
   mcpServers,
   mcpDenied,
+  workspaceMcp,
   mode,
   model: currentModel ?? undefined,
   inheritedModel,
