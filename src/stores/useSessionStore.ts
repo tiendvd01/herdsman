@@ -202,7 +202,10 @@ export function applyEvent(v: SessionView, ev: AgentEvent) {
       v.contextTokens = null;
       break;
     }
-    case 'user_message':
+    case 'user_message': {
+      // Older Claude imports saved background task notifications as user events.
+      const text = ev.text.trim();
+      if (ev.transcript_uuid && text.startsWith('<task-notification>') && text.endsWith('</task-notification>')) break;
       if (ev.submission_id && v.promptQueue?.immediate_id === ev.submission_id) {
         v.promptQueue.entries = v.promptQueue.entries.filter(({ id }) => id !== ev.submission_id);
         delete v.promptQueue.immediate_id;
@@ -210,6 +213,7 @@ export function applyEvent(v: SessionView, ev: AgentEvent) {
       v.items.push({ kind: 'user', key, submissionId: ev.submission_id ?? undefined, seq: ev.seq ?? undefined, text: ev.text, images: ev.files?.length ? [...(ev.images ?? []), ...ev.files] : ev.images ?? [], source: ev.source, ts: ev.ts });
       if (ev.submission_id) v.submissions[ev.submission_id] = { status: 'accepted' };
       break;
+    }
     case 'prompt_submission':
       v.submissions[ev.submission_id] = { status: ev.status, message: ev.message };
       break;

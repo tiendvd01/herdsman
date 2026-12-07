@@ -75,7 +75,14 @@ fn message_text(v: &Value) -> Option<String> {
         _ => return None,
     };
     let t = text.trim();
-    if t.is_empty() || t.starts_with("<command-") || t.starts_with("<local-command") || t.starts_with("<system-reminder") {
+    if t.is_empty()
+        || t.starts_with("<command-")
+        || t.starts_with("<local-command")
+        || t.starts_with("<system-reminder")
+        || (v["type"].as_str() == Some("user")
+            && t.starts_with("<task-notification>")
+            && t.ends_with("</task-notification>"))
+    {
         None
     } else {
         Some(text)
@@ -428,6 +435,7 @@ mod tests {
         let path = dir.path().join("session.jsonl");
         std::fs::write(&path, concat!(
             "{\"type\":\"user\",\"cwd\":\"/project\",\"isMeta\":true,\"message\":{\"content\":\"Internal message\"}}\n",
+            "{\"type\":\"user\",\"message\":{\"role\":\"user\",\"content\":\"<task-notification>\\n<task-id>bleu3005v</task-id>\\n<status>completed</status>\\n</task-notification>\"}}\n",
             "{\"type\":\"user\",\"cwd\":\"/project\",\"timestamp\":\"2026-11-25T12:00:00Z\",\"message\":{\"content\":\"Fix the login\"}}\n",
             "{\"type\":\"assistant\",\"message\":{\"id\":\"msg_1\",\"content\":[{\"type\":\"text\",\"text\":\"Fixed\"}]}}\n",
         )).unwrap();

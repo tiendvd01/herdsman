@@ -6,6 +6,17 @@ const view = (): SessionView => ({ items: [], toolIndex: {}, streaming: null, pe
 const ev = (e: Record<string, unknown>) => ({ ts: 1, ...e }) as AgentEvent;
 
 describe('applyEvent', () => {
+  it('hides Claude task notifications saved by older transcript imports', () => {
+    const v = view();
+    const text = '<task-notification>\n<status>completed</status>\n</task-notification>';
+    applyEvent(v, ev({ seq: 1, type: 'user_message', text, source: 'app', transcript_uuid: 'imported' }));
+    expect(v.items).toEqual([]);
+    expect(v.lastSeq).toBe(1);
+
+    applyEvent(v, ev({ seq: 2, type: 'user_message', text, source: 'app', submission_id: 'sent' }));
+    expect(v.items).toHaveLength(1);
+  });
+
   it('stream delta rồi thay bằng message hoàn chỉnh', () => {
     const v = view();
     applyEvent(v, ev({ seq: 1, type: 'user_message', text: 'hi', source: 'app' }));
