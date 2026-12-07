@@ -195,3 +195,25 @@ it('places Fork beside Copy and targets the selected prompt or reply', async () 
   }
   expect(onFork.mock.calls).toEqual([[1], [2], [3]]);
 });
+
+it('shows the prompt while sending and replaces it once the engine accepts it', () => {
+  const prompt = { id: 'submission', text: 'Check the build', attachments: [] };
+  store.startSendingPrompt(sessionId, prompt);
+  render(<MessageList sessionId={sessionId} working={false} agentName="Claude" />);
+  const conversation = within(screen.getByLabelText('Conversation'));
+  expect(conversation.getByText(prompt.text)).toBeTruthy();
+  expect(screen.getByText('Sending…')).toBeTruthy();
+
+  act(() => store.applyEvents(sessionId, [{
+    type: 'prompt_queue', seq: 1, ts: 1, reason: null, immediate_id: prompt.id,
+    entries: [{ ...prompt, state: 'dispatching' }],
+  }]));
+  expect(conversation.getAllByText(prompt.text)).toHaveLength(1);
+  expect(screen.getByText('Sending…')).toBeTruthy();
+
+  act(() => store.applyEvents(sessionId, [{
+    type: 'user_message', seq: 2, ts: 2, submission_id: prompt.id, text: prompt.text, source: 'app',
+  }]));
+  expect(conversation.getAllByText(prompt.text)).toHaveLength(1);
+  expect(screen.queryByText('Sending…')).toBeNull();
+});

@@ -6,7 +6,7 @@ import type { AccountUsageSnapshot, ActivityKind, ActivityStatus, ActivityStep, 
 import { modelLabel } from '@/lib/model';
 
 export type Item =
-  | { kind: 'user'; key: string; seq?: number; text: string; images: ChatAttachment[]; source: string; ts: number }
+  | { kind: 'user'; key: string; submissionId?: string; seq?: number; text: string; images: ChatAttachment[]; source: string; ts: number }
   | { kind: 'assistant'; key: string; seq?: number; blocks: { kind: 'text' | 'thinking'; text: string }[]; ts: number }
   | { kind: 'activity'; key: string; activity: ActivityKind; sections: string[]; steps?: ActivityStep[]; complete?: boolean; ts: number }
   | { kind: 'activity_status'; key: string; activityId?: string; label: string; status: ActivityStatus; detail?: string; background?: boolean; agentId?: string; agentToolUseId?: string; taskToolUseId?: string; subagent?: boolean; codex?: boolean; prompt?: string; model?: string; durationMs?: number; ts: number }
@@ -88,7 +88,12 @@ interface EventBatchMeta {
   clearStreaming?: boolean;
 }
 
+type SendingPrompt = { id: string; text: string; attachments: ChatAttachment[] };
+
 interface State {
+  sendingPrompts: Record<string, SendingPrompt>;
+  startSendingPrompt: (sid: string, prompt: SendingPrompt) => void;
+  finishSendingPrompt: (sid: string, id: string) => void;
   sessions: Record<string, SessionView>;
   /** Hạn mức 5h/tuần thuộc tài khoản: lấy snapshot từ poll riêng của từng provider. */
   limits: Partial<Record<UsageProvider, Partial<Record<keyof UsageLimits, LimitWindow & { ts: number }>>>>;
@@ -96,6 +101,14 @@ interface State {
   applyEvents: (sid: string, events: AgentEvent[], meta?: EventBatchMeta) => number;
   reset: (sid: string) => void;
   release: (sid: string) => void;
+}
+
+export function selectSendingPrompt(state: State, sid: string) {
+  const view = state.sessions[sid];
+  const queue = view?.closed ? undefined : view?.promptQueue;
+  const head = queue?.entries[0];
+  if (head && head.id === queue?.immediate_id && !queue.reason && head.state !== 'uncertain') return head;
+  return state.sendingPrompts[sid];
 }
 
 function applyLimits(state: State, provider: UsageProvider, { ts, limits }: AccountUsageSnapshot) {
@@ -190,7 +203,11 @@ export function applyEvent(v: SessionView, ev: AgentEvent) {
       break;
     }
     case 'user_message':
-      v.items.push({ kind: 'user', key, seq: ev.seq ?? undefined, text: ev.text, images: ev.files?.length ? [...(ev.images ?? []), ...ev.files] : ev.images ?? [], source: ev.source, ts: ev.ts });
+      if (ev.submission_id && v.promptQueue?.immediate_id === ev.submission_id) {
+        v.promptQueue.entries = v.promptQueue.entries.filter(({ id }) => id !== ev.submission_id);
+        delete v.promptQueue.immediate_id;
+      }
+      v.items.push({ kind: 'user', key, submissionId: ev.submission_id ?? undefined, seq: ev.seq ?? undefined, text: ev.text, images: ev.files?.length ? [...(ev.images ?? []), ...ev.files] : ev.images ?? [], source: ev.source, ts: ev.ts });
       if (ev.submission_id) v.submissions[ev.submission_id] = { status: 'accepted' };
       break;
     case 'prompt_submission':
@@ -420,6 +437,11 @@ export const useSessionStore = create<State>()(
   subscribeWithSelector(
     immer((set) => ({
       sessions: {},
+      sendingPrompts: {},
+      startSendingPrompt: (sid, prompt) => set((s) => { s.sendingPrompts[sid] = prompt; }),
+      finishSendingPrompt: (sid, id) => set((s) => {
+        if (s.sendingPrompts[sid]?.id === id) delete s.sendingPrompts[sid];
+      }),
       limits: {},
       applyLimits: (provider, snapshot) => set((s) => applyLimits(s, provider, snapshot)),
       applyEvents: (sid, events, meta) => {
@@ -432,7 +454,13 @@ export const useSessionStore = create<State>()(
           }
           for (const ev of events) {
             if (meta?.sequenced && ev.seq != null && ev.seq > v.lastSeq + 1) break;
+            if (ev.seq != null && ev.seq <= v.lastSeq) continue;
             applyEvent(v, ev);
+            const sending = s.sendingPrompts[sid];
+            if (sending && (
+              (ev.type === 'prompt_queue' && ev.entries.some(({ id }) => id === sending.id)) ||
+              ((ev.type === 'user_message' || ev.type === 'prompt_submission') && ev.submission_id === sending.id)
+            )) delete s.sendingPrompts[sid];
           }
           appliedSeq = v.lastSeq;
           if (meta?.syncError) v.syncError = meta.syncError;
@@ -442,7 +470,10 @@ export const useSessionStore = create<State>()(
             v.error = null;
           }
           v.loaded = true;
-          if (meta?.closed) v.closed = true;
+          if (meta?.closed) {
+            v.closed = true;
+            delete s.sendingPrompts[sid];
+          }
           if (meta?.error) v.error = meta.error;
           else if (events.length) v.error = null;
         });

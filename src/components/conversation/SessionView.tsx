@@ -5,7 +5,7 @@ import { RotateCcw } from 'lucide-react';
 import { api, errMsg } from '@/lib/api';
 import { interfaceTransition, useReduceInterfaceMotion } from '@/lib/interfaceMotion';
 import type { Session, Workspace } from '@/lib/types';
-import { useSessionStore } from '@/stores/useSessionStore';
+import { selectSendingPrompt, useSessionStore } from '@/stores/useSessionStore';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { qk } from '@/lib/queries';
 import { Button } from '@/components/ui/button';
@@ -25,6 +25,7 @@ export function SessionView({ session, ws, visible = true }: { session: Session;
   const reducedMotion = useReduceInterfaceMotion();
   const qc = useQueryClient();
   const view = useSessionStore((s) => s.sessions[session.id]);
+  const sending = useSessionStore((s) => ws.deleted_at == null && !!selectSendingPrompt(s, session.id));
   const status = useLiveStatus(session);
   const [opening, setOpening] = useState(true);
   const [resuming, setResuming] = useState(false);
@@ -122,9 +123,9 @@ export function SessionView({ session, ws, visible = true }: { session: Session;
       animate={{ opacity: visible || reducedMotion ? 1 : 0.75 }}
       transition={interfaceTransition(reducedMotion || !visible)}
     >
-      {!view?.loaded && !view?.error ? (
+      {!view?.loaded && !view?.error && !sending ? (
         <div className="flex flex-1 items-center justify-center text-xs text-muted-foreground">{historyOnly ? 'Loading conversation…' : 'Connecting to agent…'}</div>
-      ) : isEmpty && !working ? (
+      ) : isEmpty && !working && !sending ? (
         <EmptySession />
       ) : (
         <MessageList key={session.id} sessionId={session.id} working={working} agentName={agentName}

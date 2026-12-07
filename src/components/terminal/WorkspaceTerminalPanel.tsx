@@ -152,17 +152,11 @@ export function WorkspaceTerminalPanel({ workspaceId, visible, terminals, active
               })}
             </TabsList>
           )}
-          {active ? (
-            <Button variant="ghost" size="icon-sm" aria-label="New terminal" title="New terminal"
-              className="shrink-0" disabled={creating} onClick={createTerminal}>
-              <Plus aria-hidden="true" />
-            </Button>
-          ) : !open && (
-            <Button ref={add} variant="ghost" size="xs" disabled={creating || list.isPending} onClick={createTerminal}>
-              <Plus aria-hidden="true" />
-              Create terminal
-            </Button>
-          )}
+          <Button ref={add} variant="ghost" size="icon-sm" aria-label={open || active ? 'New terminal' : 'Create terminal'}
+            title="Create terminal" className="shrink-0" disabled={creating || (!active && list.isPending)}
+            onClick={createTerminal}>
+            <Plus aria-hidden="true" />
+          </Button>
         </header>
         <div id={id} hidden={!open} className={cn('min-h-0 flex-1 border-t border-border', open && 'flex flex-col')}>
           {(create.error || list.error) && (
@@ -172,7 +166,7 @@ export function WorkspaceTerminalPanel({ workspaceId, visible, terminals, active
             creating || list.isFetching || list.isPending
               ? <Spinner label="Opening terminal" className="m-3 text-muted-foreground" />
               : <div className="flex flex-1 items-center justify-center">
-                  <Button ref={add} variant="outline" size="sm" onClick={createTerminal}>Create terminal</Button>
+                  <Button variant="outline" size="sm" onClick={createTerminal}>Create terminal</Button>
                 </div>
           )}
           {terminals.map((terminal) => (

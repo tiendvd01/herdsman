@@ -365,6 +365,20 @@ export function Composer({
     }
     sendInFlight.current = true;
     setSending(true);
+    const directCompact = body === '/compact' && (compact || images.length === 0);
+    const queued = !forking && !(clearCommand && !compact) && !directCompact;
+    const previous = queuedDrafts.get(session.id);
+    const id = queued
+      ? previous?.text === body && previous.images === images ? previous.id : crypto.randomUUID()
+      : undefined;
+    const { startSendingPrompt, finishSendingPrompt } = useSessionStore.getState();
+    if (id && !queueOnSend && !useSessionStore.getState().sendingPrompts[session.id]) {
+      startSendingPrompt(session.id, {
+        id, text: body, attachments: images.map(({ name, media_type, url }) => ({
+          name, media_type, ...(url ? {} : { kind: 'file' }),
+        })),
+      });
+    }
     try {
       if (forking) {
         if (onNeedResume) await onNeedResume();
@@ -395,17 +409,16 @@ export function Composer({
           .map(({ name, media_type, data_b64 }) => ({ name, media_type, data_b64 }));
         const files = compact ? [] : images.filter((file) => !file.url)
           .map(({ name, data_b64 }) => ({ name, data_b64 }));
-        if (body === '/compact' && !imageInputs.length && !files.length) {
+        if (directCompact) {
           await api.sessionPrompt(session.id, body, imageInputs);
-        } else {
-          const previous = queuedDrafts.get(session.id);
-          const id = previous?.text === body && previous.images === images ? previous.id : crypto.randomUUID();
+        } else if (id) {
           queuedDrafts.set(session.id, { text: body, images, id });
           await api.sessionPromptQueue(session.id, {
             kind: 'enqueue', message_id: id, text: body, images: imageInputs,
             ...(files.length > 0 && { files }),
           });
           queuedDrafts.delete(session.id);
+          if (!useSessionStore.getState().sessions[session.id]) finishSendingPrompt(session.id, id);
         }
         qc.invalidateQueries({ queryKey: qk.sessions(session.workspace_id) });
         qc.invalidateQueries({ queryKey: ['workspaces'] });
@@ -415,6 +428,7 @@ export function Composer({
         if (ta.current?.id === `composer-${session.id}`) setExpanded(false);
       }
     } catch (e) {
+      if (id) finishSendingPrompt(session.id, id);
       toast(errMsg(e), 'error');
     } finally {
       sendInFlight.current = false;

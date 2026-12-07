@@ -7,7 +7,7 @@ import { conversationRows, type ActivityRow, type ItemPosition } from './convers
 import { skipToken, useQuery } from '@tanstack/react-query';
 import { useVirtualizer } from '@tanstack/react-virtual';
 import { AlertCircle, ArrowUp, Check, Copy, FileIcon, GitFork, Info, Pencil, Terminal, TriangleAlert } from 'lucide-react';
-import { useSessionStore, type Item, type SessionView } from '@/stores/useSessionStore';
+import { selectSendingPrompt, useSessionStore, type Item, type SessionView } from '@/stores/useSessionStore';
 import { api, errMsg } from '@/lib/api';
 import { interfaceTransition, useReduceInterfaceMotion } from '@/lib/interfaceMotion';
 import { toast } from '@/components/ui/toast';
@@ -16,6 +16,7 @@ import { Bubble, BubbleContent } from '@/components/ui/bubble';
 import { Message, MessageContent, MessageFooter } from '@/components/ui/message';
 import { MessageScroller, MessageScrollerButton, MessageScrollerViewport, useMessageScroller } from './MessageScroller';
 import { Reasoning } from './Reasoning';
+import { Spinner } from '@/components/ui/spinner';
 import { Button } from '@/components/ui/button';
 import { Tooltip, TooltipProvider } from '@/components/ui/tooltip';
 import { FindBar } from '@/components/ui/find-bar';
@@ -78,7 +79,9 @@ export function MessageList({ sessionId, working, agentName, transcript, onEditM
 }) {
   const items = useSessionStore((s) => transcript ? transcript.items : s.sessions[sessionId]?.items);
   const { rows: conversation, userMessageIndices } = useMemo(() => conversationRows(items), [items]);
+  const sending = useSessionStore((s) => transcript ? undefined : selectSendingPrompt(s, sessionId));
   const count = conversation.length;
+  const streamIndex = count + Number(!!sending);
   const [disclosures, setDisclosures] = useState<Map<string, boolean>>(() => new Map());
   useEffect(() => setDisclosures(new Map()), [sessionId]);
   const setOpen = useCallback((key: string, open: boolean) => {
@@ -124,11 +127,11 @@ export function MessageList({ sessionId, working, agentName, transcript, onEditM
     previewScrollTop.current = null;
     setSelection(null);
   }
-  const total = count + 1; // +1: streaming row / running indicator
+  const total = streamIndex + 1; // +1: streaming row / running indicator
 
   const v = useVirtualizer({
     count: total,
-    getItemKey: (index) => conversation[index]?.key ?? `${sessionId}:stream`,
+    getItemKey: (index) => conversation[index]?.key ?? (sending && index === count ? `prompt:${sending.id}` : `${sessionId}:stream`),
     getScrollElement: () => parentRef.current,
     estimateSize: () => 120,
     overscan: 6,
@@ -158,9 +161,9 @@ export function MessageList({ sessionId, working, agentName, transcript, onEditM
         : item?.kind === 'user' || item?.kind === 'notice' ? item.text : '';
       appendMatches(text, index);
     });
-    appendMatches(streamingText, conversation.length);
+    appendMatches(streamingText, streamIndex);
     return found;
-  }, [conversation, finding, items, query, streamingText]);
+  }, [conversation, finding, items, query, streamingText, streamIndex]);
   const currentMatch = Math.min(matchIndex, matches.length - 1);
   const matchRow = matches[currentMatch]?.row;
   const occurrence = matches[currentMatch]?.occurrence;
@@ -208,7 +211,7 @@ export function MessageList({ sessionId, working, agentName, transcript, onEditM
       viewport.scrollTop += bounds.top - frame.top - viewport.clientHeight / 2;
     }
     return () => { highlight.delete(range); };
-  }, [items, matchMounted, matchRow, occurrence, query, streamingText]);
+  }, [items, matchMounted, matchRow, occurrence, query, streamingText, streamIndex]);
   const [hiddenMessageIndex, setHiddenMessageIndex] = useState<number | null>(null);
   const lastPreviewIndex = useRef<number | null>(null);
   function showPreview(index: number | null) {
@@ -319,6 +322,14 @@ export function MessageList({ sessionId, working, agentName, transcript, onEditM
                     <Row transcript={transcript} sessionId={sessionId} index={entry.index} blockStart={entry.blockStart} blockEnd={entry.blockEnd}
                       startsReply={startsReply} onSelect={selectImage} openFile={openFile} onEditMessage={onEditMessage}
                       rowKey={entry.key} onFork={transcript ? undefined : onFork} open={disclosures.get(entry.key)} setOpen={setOpen} />
+                  ) : sending && row.index === count ? (
+                    <Message>
+                      <MessageContent>
+                        <ItemView item={{ kind: 'user', key: String(row.key), source: 'app', ts: 0,
+                          text: sending.text, images: sending.attachments }}
+                          sessionId={sessionId} onSelect={selectImage} openFile={openFile} sending />
+                      </MessageContent>
+                    </Message>
                   ) : (
                     <Message>
                       <MessageContent>
@@ -528,7 +539,8 @@ function SessionToolCard({ item, sessionId, openFile, disclosure, status }: {
   );
 }
 
-function ItemView({ item, sessionId, onSelect, openFile, blockStart, blockEnd, disclosure, status }: {
+function ItemView({ item, sessionId, onSelect, openFile, blockStart, blockEnd, disclosure, status, sending }: {
+  sending?: boolean;
   blockStart?: number;
   blockEnd?: number;
   disclosure?: Disclosure;
@@ -544,7 +556,12 @@ function ItemView({ item, sessionId, onSelect, openFile, blockStart, blockEnd, d
         <Bubble align="end" className="items-end gap-2 pt-4">
           {item.images.length > 0 && (
             <div className="flex flex-wrap justify-end gap-2">
-              {item.images.map((image, index) => (
+              {item.images.map((image, index) => sending && !image.attachment_id ? (
+                <Attachment key={index} size="xs" className="max-w-64">
+                  <AttachmentMedia variant="icon"><FileIcon aria-hidden="true" /></AttachmentMedia>
+                  <AttachmentContent><AttachmentTitle>{image.name}</AttachmentTitle></AttachmentContent>
+                </Attachment>
+              ) : (
                 <HistoryAttachment
                   key={image.attachment_id ?? index}
                   sessionId={sessionId}
@@ -567,6 +584,11 @@ function ItemView({ item, sessionId, onSelect, openFile, blockStart, blockEnd, d
                 ? <FileLink sessionId={sessionId} key={`${index}-${i}`} {...fileReference(path)} open={openFile}>{text}</FileLink>
                 : text))}
           </BubbleContent>
+          {sending && (
+            <span role="status" className="flex items-center gap-1.5 text-xs text-muted-foreground">
+              <span aria-hidden="true"><Spinner /></span> Sending…
+            </span>
+          )}
         </Bubble>
       );
     case 'assistant':

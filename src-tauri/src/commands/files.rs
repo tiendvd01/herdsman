@@ -76,9 +76,16 @@ pub async fn project_files_search(
     project_id: String,
     workspace_id: Option<String>,
     query: String,
+    fuzzy: Option<bool>,
 ) -> AppResult<Vec<crate::project_files::Entry>> {
     let root = file_root(&st.db.lock(), &project_id, workspace_id.as_deref())?;
-    tokio::task::spawn_blocking(move || crate::project_files::search(Path::new(&root), &query))
+    tokio::task::spawn_blocking(move || {
+        if fuzzy.unwrap_or(false) {
+            crate::project_files::quick_search(Path::new(&root), &query)
+        } else {
+            crate::project_files::search(Path::new(&root), &query)
+        }
+    })
         .await
         .map_err(|error| AppError::new("file_task", error.to_string()))?
 }
@@ -186,8 +193,14 @@ pub async fn session_file_read(
 }
 
 #[tauri::command]
-pub async fn absolute_files_search(path: String) -> AppResult<Vec<crate::project_files::Entry>> {
-    tokio::task::spawn_blocking(move || crate::project_files::search_absolute(Path::new(&path)))
+pub async fn absolute_files_search(path: String, fuzzy: Option<bool>) -> AppResult<Vec<crate::project_files::Entry>> {
+    tokio::task::spawn_blocking(move || {
+        if fuzzy.unwrap_or(false) {
+            crate::project_files::quick_search_absolute(Path::new(&path))
+        } else {
+            crate::project_files::search_absolute(Path::new(&path))
+        }
+    })
         .await
         .map_err(|error| AppError::new("file_task", error.to_string()))?
 }

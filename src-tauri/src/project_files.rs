@@ -6,6 +6,7 @@ use std::io::{Read, Seek, Write};
 use std::path::{Component, Path, PathBuf};
 use std::process::{Command, Stdio};
 
+const QUICK_OPEN_LIMIT: usize = 100;
 const MAX_BYTES: usize = 2 * 1024 * 1024;
 static SAVE_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
@@ -74,7 +75,9 @@ fn mark_ignored(directory: &Path, entries: &mut [Entry]) -> std::io::Result<()> 
         .stderr(Stdio::null())
         .output()?;
     if output.status.success() {
-        let ignored: HashSet<_> = output.stdout.split(|byte| *byte == 0)
+        let ignored: HashSet<_> = output
+            .stdout
+            .split(|byte| *byte == 0)
             .filter_map(|path| path.strip_prefix(b"./"))
             .collect();
         for entry in entries {
@@ -117,27 +120,92 @@ fn read_entries(directory: &Path, relative: &str) -> AppResult<Vec<Entry>> {
 }
 
 pub fn search(root: &Path, query: &str) -> AppResult<Vec<Entry>> {
+    search_files(root, query, false)
+}
+
+pub fn quick_search(root: &Path, query: &str) -> AppResult<Vec<Entry>> {
+    search_files(root, query, true)
+}
+
+fn fuzzy_score(target: &str, query: &str) -> Option<(u8, usize)> {
+    if target == query {
+        return Some((0, 0));
+    }
+    if let Some(index) = target.find(query) {
+        return Some((1, index));
+    }
+    let mut remaining = target.chars();
+    let mut gaps = 0;
+    for character in query.chars() {
+        gaps += remaining.position(|candidate| candidate == character)?;
+    }
+    Some((2, gaps))
+}
+
+fn search_files(root: &Path, query: &str, fuzzy: bool) -> AppResult<Vec<Entry>> {
     let query = query.trim().to_lowercase();
-    if query.is_empty() {
+    if query.is_empty() && !fuzzy {
         return Ok(Vec::new());
     }
 
     let mut matches = Vec::new();
     let mut directories = vec![String::new()];
-    while let Some(directory) = directories.pop() {
-        for entry in read_entries(&resolve(root, &directory)?, &directory)? {
+    'walk: while let Some(directory) = directories.pop() {
+        let entries = resolve(root, &directory).and_then(|path| read_entries(&path, &directory));
+        let entries = match entries {
+            Err(_) if fuzzy && !directory.is_empty() => continue,
+            result => result?,
+        };
+        for entry in entries {
             if entry.directory {
                 directories.push(entry.path);
-            } else if entry.path.to_lowercase().contains(&query) {
-                matches.push(entry);
+                continue;
+            }
+            if query.is_empty() {
+                matches.push(((0, 0), entry));
+                if matches.len() == QUICK_OPEN_LIMIT {
+                    break 'walk;
+                }
+                continue;
+            }
+            let path = entry.path.to_lowercase();
+            let score = if fuzzy {
+                fuzzy_score(&entry.name.to_lowercase(), &query)
+                    .or_else(|| fuzzy_score(&path, &query).map(|(kind, gaps)| (kind + 3, gaps)))
+            } else {
+                path.contains(&query).then_some((0, 0))
+            };
+            if let Some(score) = score {
+                matches.push((score, entry));
             }
         }
     }
-    matches.sort_by(|a, b| a.path.cmp(&b.path));
-    Ok(matches)
+    if !query.is_empty() {
+        matches.sort_unstable_by(|(a_score, a), (b_score, b)| {
+            a_score.cmp(b_score).then_with(|| a.path.cmp(&b.path))
+        });
+    }
+    let limit = if fuzzy {
+        QUICK_OPEN_LIMIT
+    } else {
+        matches.len()
+    };
+    Ok(matches
+        .into_iter()
+        .take(limit)
+        .map(|(_, entry)| entry)
+        .collect())
 }
 
 pub fn search_absolute(path: &Path) -> AppResult<Vec<Entry>> {
+    search_absolute_files(path, false)
+}
+
+pub fn quick_search_absolute(path: &Path) -> AppResult<Vec<Entry>> {
+    search_absolute_files(path, true)
+}
+
+fn search_absolute_files(path: &Path, fuzzy: bool) -> AppResult<Vec<Entry>> {
     if !path.is_absolute() {
         return Err(AppError::new("invalid_path", "Enter an absolute path."));
     }
@@ -163,7 +231,10 @@ pub fn search_absolute(path: &Path) -> AppResult<Vec<Entry>> {
             if !parent.is_dir() {
                 return Ok(Vec::new());
             }
-            (parent, search(parent, &name.to_string_lossy())?)
+            (
+                parent,
+                search_files(parent, &name.to_string_lossy(), fuzzy)?,
+            )
         }
         Err(error) => return Err(error.into()),
     };
@@ -228,7 +299,12 @@ fn resolve_reference(
     let relative = match path.strip_prefix(&root) {
         Ok(relative) => Some(relative),
         Err(_) if allow_external => None,
-        Err(_) => return Err(AppError::new("outside_workspace", "The file is outside this workspace.")),
+        Err(_) => {
+            return Err(AppError::new(
+                "outside_workspace",
+                "The file is outside this workspace.",
+            ))
+        }
     };
     let tab_path = relative
         .unwrap_or(&path)
@@ -259,7 +335,8 @@ pub fn read_reference(
         return Ok((tab_path, document));
     }
     let document = read_absolute(&path)?;
-    let tab_path = path.to_str()
+    let tab_path = path
+        .to_str()
         .ok_or_else(|| AppError::new("invalid_path", "Choose a UTF-8 file path."))?;
     Ok((tab_path.to_owned(), document))
 }
@@ -313,7 +390,10 @@ pub fn save(root: &Path, relative: &str, baseline: &str, text: &str) -> AppResul
 
 pub fn write_markdown_copy(source: &Path, destination: &Path, text: &str) -> AppResult<()> {
     let (Some(parent), Some(name)) = (destination.parent(), destination.file_name()) else {
-        return Err(AppError::new("invalid_path", "Choose a file to download to."));
+        return Err(AppError::new(
+            "invalid_path",
+            "Choose a file to download to.",
+        ));
     };
     let parent = parent.canonicalize()?;
     let destination = parent.join(name);
@@ -332,18 +412,29 @@ pub fn write_markdown_copy(source: &Path, destination: &Path, text: &str) -> App
     #[cfg(unix)]
     if let (Some(destination_meta), Ok(source_meta)) = (&existing, source_path.metadata()) {
         use std::os::unix::fs::MetadataExt;
-        if (destination_meta.dev(), destination_meta.ino()) == (source_meta.dev(), source_meta.ino()) {
-            return Err(AppError::new("source_file", "Choose a destination other than the source file."));
+        if (destination_meta.dev(), destination_meta.ino())
+            == (source_meta.dev(), source_meta.ino())
+        {
+            return Err(AppError::new(
+                "source_file",
+                "Choose a destination other than the source file.",
+            ));
         }
     }
     if source_path == destination {
-        return Err(AppError::new("source_file", "Choose a destination other than the source file."));
+        return Err(AppError::new(
+            "source_file",
+            "Choose a destination other than the source file.",
+        ));
     }
     let mut staged = tempfile::NamedTempFile::new_in(parent)?;
     staged.write_all(text.as_bytes())?;
     if let Some(metadata) = existing {
         if !metadata.is_file() {
-            return Err(AppError::new("unsupported_file", "Choose a regular destination file."));
+            return Err(AppError::new(
+                "unsupported_file",
+                "Choose a regular destination file.",
+            ));
         }
         fs::OpenOptions::new().write(true).open(&destination)?;
         staged.as_file().set_permissions(metadata.permissions())?;
@@ -351,7 +442,9 @@ pub fn write_markdown_copy(source: &Path, destination: &Path, text: &str) -> App
         staged.persist(destination).map_err(|error| error.error)?;
     } else {
         staged.as_file().sync_all()?;
-        staged.persist_noclobber(destination).map_err(|error| error.error)?;
+        staged
+            .persist_noclobber(destination)
+            .map_err(|error| error.error)?;
     }
     Ok(())
 }
@@ -365,7 +458,12 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path();
         let git = |args: &[&str]| {
-            assert!(Command::new("git").args(args).current_dir(root).status().unwrap().success());
+            assert!(Command::new("git")
+                .args(args)
+                .current_dir(root)
+                .status()
+                .unwrap()
+                .success());
         };
         git(&["init", "-q"]);
         fs::write(root.join("tracked.log"), "").unwrap();
@@ -375,13 +473,22 @@ mod tests {
         fs::create_dir(root.join("nested")).unwrap();
         fs::write(root.join("cache/output.txt"), "").unwrap();
         fs::write(root.join("nested/.gitignore"), "*.tmp\n!keep.tmp\n").unwrap();
-        for path in ["plain.txt", ":local\nfile.log", "nested/drop.tmp", "nested/keep.tmp"] {
+        for path in [
+            "plain.txt",
+            ":local\nfile.log",
+            "nested/drop.tmp",
+            "nested/keep.tmp",
+        ] {
             fs::write(root.join(path), "").unwrap();
         }
 
         let ignored = |folder| {
-            list(root, folder).unwrap().into_iter()
-                .filter(|entry| entry.ignored).map(|entry| entry.name).collect::<Vec<_>>()
+            list(root, folder)
+                .unwrap()
+                .into_iter()
+                .filter(|entry| entry.ignored)
+                .map(|entry| entry.name)
+                .collect::<Vec<_>>()
         };
         assert_eq!(ignored(""), ["cache", ":local\nfile.log"]);
         assert_eq!(ignored("cache"), ["output.txt"]);
@@ -402,16 +509,23 @@ mod tests {
         fs::write(root.join("draft note.md"), "workspace content").unwrap();
         fs::write(dir.path().join("draft note.md"), "other content").unwrap();
 
-        let (path, document) = read_reference(&root, Path::new("./draft note.md"), false, false).unwrap();
+        let (path, document) =
+            read_reference(&root, Path::new("./draft note.md"), false, false).unwrap();
         assert_eq!(path, "draft note.md");
         assert_eq!(document.text, "workspace content");
-        let (path, document) = read_reference(&root, &root.join("draft note.md"), false, true).unwrap();
+        let (path, document) =
+            read_reference(&root, &root.join("draft note.md"), false, true).unwrap();
         assert_eq!(path, "draft note.md");
         assert!(document.writable);
-        let (path, document) = read_reference(&root, &root.join("draft note.md"), true, false).unwrap();
+        let (path, document) =
+            read_reference(&root, &root.join("draft note.md"), true, false).unwrap();
         assert_eq!(
             path,
-            root.canonicalize().unwrap().join("draft note.md").to_str().unwrap()
+            root.canonicalize()
+                .unwrap()
+                .join("draft note.md")
+                .to_str()
+                .unwrap()
         );
         assert!(!document.writable);
     }
@@ -424,13 +538,20 @@ mod tests {
         fs::write(dir.path().join("outside.txt"), "outside").unwrap();
         fs::write(root.join("binary.dat"), b"a\0b").unwrap();
         for reference in ["../outside.txt", "missing.txt", ".", "binary.dat"] {
-            assert!(read_reference(&root, Path::new(reference), false, false).is_err(), "{reference}");
-            assert_eq!(reference_exists(&root, Path::new(reference), false), reference == "binary.dat");
+            assert!(
+                read_reference(&root, Path::new(reference), false, false).is_err(),
+                "{reference}"
+            );
+            assert_eq!(
+                reference_exists(&root, Path::new(reference), false),
+                reference == "binary.dat"
+            );
         }
         assert!(read_reference(&root, &dir.path().join("outside.txt"), false, false).is_err());
         #[cfg(unix)]
         {
-            std::os::unix::fs::symlink(dir.path().join("outside.txt"), root.join("alias.txt")).unwrap();
+            std::os::unix::fs::symlink(dir.path().join("outside.txt"), root.join("alias.txt"))
+                .unwrap();
             assert!(read_reference(&root, Path::new("alias.txt"), false, false).is_err());
             assert!(!reference_exists(&root, Path::new("alias.txt"), false));
         }
@@ -560,6 +681,31 @@ mod tests {
     }
 
     #[test]
+    fn quick_open_ranks_file_names_and_matches_nested_and_external_paths() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let nested = root.join("src/components");
+        fs::create_dir_all(&nested).unwrap();
+        fs::write(nested.join("QuickOpenFiles.tsx"), "").unwrap();
+        fs::write(root.join("qof.ts"), "").unwrap();
+
+        let initial = quick_search(root, "").unwrap();
+        assert_eq!(initial[0].path, "qof.ts");
+        assert_eq!(initial[1].path, "src/components/QuickOpenFiles.tsx");
+
+        let matches = quick_search(root, "qof").unwrap();
+        assert_eq!(matches[0].path, "qof.ts");
+        assert_eq!(matches[1].path, "src/components/QuickOpenFiles.tsx");
+        assert_eq!(quick_search(root, "components/qof").unwrap().len(), 1);
+
+        let external = quick_search_absolute(&nested.join("qof")).unwrap();
+        assert_eq!(
+            external[0].path,
+            nested.join("QuickOpenFiles.tsx").to_str().unwrap()
+        );
+    }
+
+    #[test]
     fn browses_searches_and_reads_a_hidden_project_directory() {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path();
@@ -567,11 +713,20 @@ mod tests {
         fs::create_dir_all(root.join(".claude/skills")).unwrap();
         fs::write(root.join(relative), "example").unwrap();
 
-        assert!(list(root, "").unwrap().iter().any(|entry| entry.name == ".claude" && entry.directory));
+        assert!(list(root, "")
+            .unwrap()
+            .iter()
+            .any(|entry| entry.name == ".claude" && entry.directory));
         assert_eq!(list(root, ".claude/skills").unwrap()[0].path, relative);
         assert_eq!(search(root, "example").unwrap()[0].path, relative);
         assert_eq!(read(root, relative).unwrap().text, "example");
-        assert_eq!(read_reference(root, &root.join(relative), true, false).unwrap().1.text, "example");
+        assert_eq!(
+            read_reference(root, &root.join(relative), true, false)
+                .unwrap()
+                .1
+                .text,
+            "example"
+        );
     }
 
     #[test]

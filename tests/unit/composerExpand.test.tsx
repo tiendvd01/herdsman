@@ -524,3 +524,18 @@ it('forks through the selected message without submitting or replacing the compo
   expect(box().value).toBe('Keep this draft');
   fireEvent.change(box(), { target: { value: '' } });
 });
+
+it('shows an immediate prompt before enqueue resolves and removes it if enqueue fails', async () => {
+  let rejectEnqueue!: (error: Error) => void;
+  vi.mocked(api.sessionPromptQueue).mockReturnValueOnce(new Promise((_, reject) => {
+    rejectEnqueue = reject;
+  }));
+  renderComposer();
+  fireEvent.change(box(), { target: { value: 'Try sending' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Send' }));
+  expect(api.sessionPromptQueue).toHaveBeenCalledOnce();
+  expect(useSessionStore.getState().sendingPrompts[session.id]?.text).toBe('Try sending');
+  await act(async () => rejectEnqueue(new Error('Queue unavailable')));
+  expect(useSessionStore.getState().sendingPrompts[session.id]).toBeUndefined();
+  expect(box().value).toBe('Try sending');
+});

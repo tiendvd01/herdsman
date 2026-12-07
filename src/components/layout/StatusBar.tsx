@@ -13,10 +13,9 @@ import { useUiStore } from '@/stores/useUiStore';
 import { AccountUsage } from './AccountUsage';
 import { version } from '../../../src-tauri/tauri.conf.json';
 
-export function StatusBar({ workspaceId, projectId, dockedTerminal, updateVersion, restarting, onRestartToUpdate }: {
+export function StatusBar({ workspaceId, projectId, updateVersion, restarting, onRestartToUpdate }: {
   workspaceId: string | null;
   projectId: string | null;
-  dockedTerminal?: boolean;
   updateVersion?: string;
   restarting?: boolean;
   onRestartToUpdate?: () => void;
@@ -27,11 +26,10 @@ export function StatusBar({ workspaceId, projectId, dockedTerminal, updateVersio
   const [position, setPosition] = useState<PanelPosition>();
   const client = useQueryClient();
   const desktop = isTauri();
-  const workspaceTerminalVisible = useUiStore((s) => s.rightOpen && s.workspaceTerminalOpen);
   const list = useQuery({
     queryKey: ['floating-terminals'],
     queryFn: api.floatingTerminalList,
-    enabled: open && desktop && !dockedTerminal,
+    enabled: open && desktop,
     refetchInterval: 2000,
   });
   const terminals = list.data ?? [];
@@ -96,15 +94,10 @@ export function StatusBar({ workspaceId, projectId, dockedTerminal, updateVersio
             </Tooltip>
           )}
           <AccountUsage />
-          <Button variant="muted" size="xs" aria-expanded={dockedTerminal ? workspaceTerminalVisible : open}
-            aria-controls={!dockedTerminal && open ? 'floating-terminal-panel' : undefined}
+          <Button variant="muted" size="xs" aria-expanded={open}
+            aria-controls={open ? 'floating-terminal-panel' : undefined}
             onClick={() => {
               if (!desktop) toast('Terminal is available in the desktop app.', 'error');
-              else if (dockedTerminal) {
-                const ui = useUiStore.getState();
-                ui.setRightOpen(true);
-                ui.setWorkspaceTerminalOpen(!workspaceTerminalVisible);
-              }
               else setOpen(!open);
             }}>
             <SquareTerminal data-icon="inline-start" aria-hidden="true" />
@@ -112,7 +105,7 @@ export function StatusBar({ workspaceId, projectId, dockedTerminal, updateVersio
           </Button>
         </div>
       </div>
-      {open && !dockedTerminal && (
+      {open && (
         <FloatingTerminalPanel terminal={active?.address} terminals={terminals.map(({ address }) => address)}
           position={position} onMove={setPosition} onHide={() => setOpen(false)}
           onSelect={setSelected} onClose={close.mutate} closing={close.isPending} onCreate={() => create.mutate()} creating={create.isPending}

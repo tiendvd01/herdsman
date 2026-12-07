@@ -154,6 +154,8 @@ export interface WorkspaceTerminalRef {
 
 export const api = {
   openWebUrl: (url: string) => invoke<void>('open_web_url', { url }),
+  openInTerminal: (workspaceId: string | null, projectId: string | null) =>
+    invoke<void>('open_in_terminal', { workspaceId, projectId }),
   floatingTerminalCreate: (workspaceId: string | null, projectId: string | null) =>
     invoke<WorkspaceTerminalRef>('floating_terminal_create', { workspaceId, projectId }),
   floatingTerminalStop: (address: string) => invoke<void>('floating_terminal_stop', { address }),
@@ -177,8 +179,8 @@ export const api = {
 
   projectFiles: (projectId: string, path: string, workspaceId?: string) =>
     invoke<ProjectFileEntry[]>('project_files_list', { projectId, workspaceId, path }),
-  projectFilesSearch: (projectId: string, query: string, workspaceId?: string) =>
-    invoke<ProjectFileEntry[]>('project_files_search', { projectId, workspaceId, query }),
+  projectFilesSearch: (projectId: string, query: string, workspaceId?: string, fuzzy?: boolean) =>
+    invoke<ProjectFileEntry[]>('project_files_search', { projectId, workspaceId, query, ...(fuzzy && { fuzzy }) }),
   projectFileRead: (projectId: string, path: string, workspaceId?: string) =>
     invoke<ProjectFileDocument>('project_file_read', { projectId, workspaceId, path }),
   sessionFileExists: (sessionId: string, path: string, allowExternal?: boolean) =>
@@ -187,8 +189,8 @@ export const api = {
     invoke<{ projectId: string; path: string; document: ProjectFileDocument }>('session_file_read', { sessionId, path, allowExternal }),
   absoluteFileRead: (path: string) =>
     invoke<ProjectFileDocument>('absolute_file_read', { path }),
-  absoluteFilesSearch: (path: string) =>
-    invoke<ProjectFileEntry[]>('absolute_files_search', { path }),
+  absoluteFilesSearch: (path: string, fuzzy?: boolean) =>
+    invoke<ProjectFileEntry[]>('absolute_files_search', { path, ...(fuzzy && { fuzzy }) }),
   projectFileSave: (projectId: string, path: string, baseline: string, text: string, workspaceId?: string) =>
     invoke<void>('project_file_save', { projectId, workspaceId, path, baseline, text }),
   projectMarkdownDownload: (projectId: string, path: string, text: string, workspaceId?: string) =>

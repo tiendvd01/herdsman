@@ -21,6 +21,7 @@ import { toast } from '@/components/ui/toast';
 import { cn } from '@/lib/utils';
 import { useUiStore } from '@/stores/useUiStore';
 import { isDialogOpen, toggleSidebar } from '@/lib/sidebarShortcuts';
+import { QuickOpenFiles, quickOpenNavigation } from '@/components/files/QuickOpenFiles';
 import { StatusDot } from '@/components/ui/status-dot';
 
 const CATEGORIES = ['All', 'Workspaces', 'Projects', 'Actions', 'Settings'] as const;
@@ -41,6 +42,22 @@ export function CommandDialog() {
   const qc = useQueryClient();
   const open = useUiStore((s) => s.cmdOpen);
   const setOpen = useUiStore((s) => s.setCmdOpen);
+  const [fileMode, setFileMode] = useState(false);
+  const modeRef = useRef(false);
+  function changeMode(files: boolean) {
+    modeRef.current = files;
+    setFileMode(files);
+  }
+  const content = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!open) {
+      if (fileMode) changeMode(false);
+      return;
+    }
+    const frame = requestAnimationFrame(() => content.current?.querySelector('input')?.focus());
+    return () => cancelAnimationFrame(frame);
+  }, [open, fileMode]);
+
   const previousFocus = useRef<HTMLElement | null>(null);
 
   useEffect(() => {
@@ -53,19 +70,27 @@ export function CommandDialog() {
         e.stopPropagation();
         return;
       }
+      const ui = useUiStore.getState();
+      if (ui.cmdOpen && modeRef.current && quickOpenNavigation(e)) return;
       const id = matchShortcut(e);
       if (!id) return;
-      const ui = useUiStore.getState();
       if (id === 'open-in-zed' && (ui.screen !== 'projects' || !ui.workspaceId)) return;
       const zoom = id === 'in' || id === 'out' || id === 'reset' || id.startsWith('text-');
       const dialog = isDialogOpen();
-      const insidePalette = ui.cmdOpen && (id === 'palette' || id === 'settings');
+      const insidePalette = ui.cmdOpen && (id === 'palette' || id === 'quick-open' || id === 'settings');
       if (dialog && !insidePalette && !zoom && id !== 'close-tab' && !id.startsWith('tab-')) return;
       e.preventDefault();
       e.stopPropagation();
       if ((e.repeat && !zoom) || (dialog && !insidePalette && !zoom)) return;
       switch (id) {
-        case 'palette': ui.setCmdOpen(!ui.cmdOpen); break;
+        case 'quick-open':
+          ui.setCmdOpen(!ui.cmdOpen || !modeRef.current);
+          changeMode(true);
+          break;
+        case 'palette':
+          ui.setCmdOpen(!ui.cmdOpen || modeRef.current);
+          changeMode(false);
+          break;
         case 'settings': ui.setCmdOpen(false); ui.setScreen('settings'); break;
         case 'add-project': ui.setScreen('projects'); ui.setAddProjectOpen(true); break;
         case 'new-workspace': if (ui.projectId) { ui.setScreen('projects'); ui.setNewWorkspaceFor(ui.projectId); } break;
@@ -106,6 +131,7 @@ export function CommandDialog() {
       <D.Portal>
         <D.Overlay className="command-backdrop fixed inset-0 z-50 bg-scrim" />
         <D.Content
+          ref={content}
           aria-describedby={undefined}
           {...(!open && { inert: '' })}
           onOpenAutoFocus={() => {
@@ -123,15 +149,17 @@ export function CommandDialog() {
           }}
           className="command-palette fixed left-1/2 top-[min(12%,120px)] z-50 flex max-h-[82%] w-[min(600px,calc(100%-32px))] -translate-x-1/2 flex-col overflow-hidden rounded-xl border border-border bg-surface focus:outline-none"
         >
-          <D.Title className="sr-only">Command menu</D.Title>
-          <CommandBody close={() => setOpen(false)} />
+          <D.Title className="sr-only">{fileMode ? 'Quick Open File' : 'Command menu'}</D.Title>
+          {fileMode
+            ? <QuickOpenFiles close={() => setOpen(false)} />
+            : <CommandBody close={() => setOpen(false)} openFiles={() => { changeMode(true); setOpen(true); }} />}
         </D.Content>
       </D.Portal>
     </D.Root>
   );
 }
 
-function CommandBody({ close }: { close: () => void }) {
+function CommandBody({ close, openFiles }: { close: () => void; openFiles: () => void }) {
   const pathLabel = usePathLabel();
   const bindings = useShortcutBindings();
   const hotkey = (id: ShortcutId) => shortcutLabel(effectiveShortcut(id, bindings));
@@ -317,6 +345,7 @@ function CommandBody({ close }: { close: () => void }) {
   const commands: { label: string; category?: Category; kbd?: string; Icon: typeof Plus; run: () => void; show?: boolean; keywords?: string }[] = [
     { label: `New workspace in ${project?.name ?? 'project'}`, kbd: hotkey('new-workspace'), Icon: Plus, run: () => { if (project) { ui.setScreen('projects'); ui.setNewWorkspaceFor(project.id); } }, show: !!project },
     { label: 'New session in workspace', kbd: hotkey('new-session'), Icon: SquarePlus, run: () => ui.setSessionLauncherOpen(true), show: !!ws && ws.archived_at === null },
+    { label: 'Quick Open File', kbd: hotkey('quick-open'), Icon: Search, run: openFiles },
     { label: 'Add project', kbd: hotkey('add-project'), Icon: FolderPlus, run: () => { ui.setScreen('projects'); ui.setAddProjectOpen(true); } },
     { label: sidebarOpen ? 'Hide sidebar' : 'Show sidebar', kbd: hotkey('sidebar'), Icon: PanelLeft, run: () => toggleSidebar('left') },
     { label: rightOpen ? 'Hide side panel' : 'Show side panel', kbd: hotkey('side-panel'), Icon: PanelRight, run: () => toggleSidebar('right') },

@@ -1,10 +1,23 @@
 // Actions shared by the sidebar, header and command menu.
+import { isTauri } from '@tauri-apps/api/core';
 import type { QueryClient } from '@tanstack/react-query';
 import { api, errMsg } from './api';
 import { qk } from './queries';
 import type { ClaudeHit, Engine, Session, Workspace } from './types';
 import { useUiStore, type Theme } from '@/stores/useUiStore';
 import { toast } from '@/components/ui/toast';
+
+export async function openInTerminal(workspaceId: string | null, projectId: string | null = null) {
+  if (!isTauri()) {
+    toast('Terminal is available in the desktop app.', 'error');
+    return;
+  }
+  try {
+    await api.openInTerminal(workspaceId, projectId);
+  } catch (error) {
+    toast(errMsg(error), 'error');
+  }
+}
 
 export async function openWorkspaceInZed(workspaceId: string) {
   try {

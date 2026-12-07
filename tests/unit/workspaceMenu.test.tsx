@@ -4,11 +4,14 @@ import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import type { Workspace } from '@/lib/types';
 
+vi.mock('@tauri-apps/api/core', () => ({ isTauri: () => true }));
+
 vi.mock('@/lib/api', () => ({
   api: {
     workspaceDelete: vi.fn(async () => undefined),
     workspaceArchive: vi.fn(async () => ({})),
     workspaceRename: vi.fn(async () => ({})),
+    openInTerminal: vi.fn(async () => undefined),
     workspaceOpenInZed: vi.fn(async () => undefined),
     workspaceDirtyCheck: vi.fn(async () => ({ dirty: false, files: [] })),
   },
@@ -90,13 +93,12 @@ describe('WorkspaceMenu (sidebar)', () => {
     expect(useUiStore.getState().workspaceId).toBe('open-ws');
   });
 
-  it('shows the terminal panel for the workspace selected in the menu', async () => {
+  it('opens a separate terminal for the workspace selected in the menu', async () => {
     renderMenu(ws('other', 'Refactor store'));
     await openMenu('Refactor store');
     fireEvent.click(screen.getByRole('menuitem', { name: 'Open in Terminal' }));
-    expect(useUiStore.getState()).toMatchObject({
-      workspaceId: 'other', screen: 'projects', workspaceTerminalOpen: true,
-    });
+    expect(api.openInTerminal).toHaveBeenCalledExactlyOnceWith('other', null);
+    expect(useUiStore.getState().workspaceId).toBe('open-ws');
   });
 
   it('deleting the open workspace clears the selection', async () => {

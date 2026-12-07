@@ -14,7 +14,7 @@ import { useUiStore } from '@/stores/useUiStore';
 
 export function CreateWorkspaceDialog({ project, open, onOpenChange }: { project: Project; open: boolean; onOpenChange: (o: boolean) => void }) {
   const qc = useQueryClient();
-  const [name, setName] = useState('');
+  const [name, setName] = useState<string | null>(null);
   const [kind, setKind] = useState<'project' | 'worktree'>('worktree');
   const [branchInput, setBranchInput] = useState('');
   const [suggesting, setSuggesting] = useState(false);
@@ -33,6 +33,7 @@ export function CreateWorkspaceDialog({ project, open, onOpenChange }: { project
   const notRepo = info ? !info.is_repo : false;
   const branches = info?.branches ?? [];
   const branch = branchInput.trim();
+  const defaultName = kind === 'worktree' ? branch : '';
   const suggestions = suggesting
     ? branches.filter((name) => !info?.checked_out.includes(name) && name.toLowerCase().includes(branch.toLowerCase()))
     : [];
@@ -88,7 +89,7 @@ export function CreateWorkspaceDialog({ project, open, onOpenChange }: { project
     try {
       const { workspace, session } = await api.workspaceCreate({
         projectId: project.id,
-        name: name.trim() || undefined,
+        name: name?.trim() || defaultName || undefined,
         dir,
         engine,
       });
@@ -118,7 +119,7 @@ export function CreateWorkspaceDialog({ project, open, onOpenChange }: { project
         <form onSubmit={submit} className="flex flex-col gap-4">
           <div className="flex flex-col gap-2">
             <Label htmlFor="ws-name">Name</Label>
-            <Input id="ws-name" value={name} onChange={(e) => setName(e.target.value)} placeholder="Leave empty to name it after the first prompt" autoFocus />
+            <Input id="ws-name" value={name ?? defaultName} onChange={(e) => setName(e.target.value)} placeholder={defaultName || 'Leave empty to name it after the first prompt'} autoFocus />
           </div>
           <RadioGroup orientation="vertical" value={kind} onValueChange={(value) => setKind(value as typeof kind)} aria-label="Working directory" className="flex flex-col gap-2">
             <span className="text-sm font-medium">Working directory</span>

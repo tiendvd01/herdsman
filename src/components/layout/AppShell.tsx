@@ -8,7 +8,6 @@ import { useFileClose } from '@/components/files/FileCloseDialog';
 import { isDirty, useFileStore } from '@/stores/useFileStore';
 import { toast } from '@/components/ui/toast';
 import { errMsg } from '@/lib/api';
-import { useWorkspaces } from '@/lib/queries';
 import { Sidebar } from './Sidebar';
 import { WorkspaceView } from './WorkspaceView';
 import { useEffect, useRef, useState } from 'react';
@@ -70,8 +69,6 @@ export function AppShell() {
   const orderedProjects = readProjectOrder([...projectsById.keys()]).map((id) => projectsById.get(id)!);
   const skillsProjectId = projectsById.get(skillsSelection ?? workspaceProjectId ?? '')?.id ?? orderedProjects[0]?.id;
 
-  const { data: workspaces } = useWorkspaces(projectsVisible ? workspaceProjectId : null, true);
-  const dockedTerminal = projectsVisible && !!workspaces?.some((ws) => ws.id === workspaceId && ws.archived_at == null);
   const terminalProjectId = workspaceId ? workspaceProjectId
     : pullRequestsVisible ? projectsById.get(pullRequests.projectId ?? '')?.id
     : projectSettingsVisible ? skillsProjectId
@@ -185,7 +182,7 @@ export function AppShell() {
         <div hidden={!projectsVisible} className={!projectsVisible ? undefined : 'contents'}><RightPanel /></div>
         <ZoomIndicator />
       </div>
-      <StatusBar dockedTerminal={dockedTerminal} workspaceId={workspaceId} projectId={terminalProjectId ?? null}
+      <StatusBar workspaceId={workspaceId} projectId={terminalProjectId ?? null}
         updateVersion={update.data?.version} restarting={restarting}
         onRestartToUpdate={() => reviewFiles(() => void restartToUpdate())} />
     </div>

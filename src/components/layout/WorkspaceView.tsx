@@ -44,6 +44,7 @@ export function WorkspaceView({ visible = true }: { visible?: boolean } = {}) {
   const workspaceId = useUiStore((s) => s.workspaceId);
   const { data: projects = [] } = useProjects();
   const { data: workspaces = [] } = useWorkspaces(projectId, true);
+  const standaloneFile = useFileStore((state) => state.tabs.find((file) => file.id === state.active['']));
   const project = projects.find((p) => p.id === projectId);
   const ws = workspaces.find((w) => w.id === workspaceId);
 
@@ -51,7 +52,18 @@ export function WorkspaceView({ visible = true }: { visible?: boolean } = {}) {
     return (
       <>
         <TopBar />
-        {projects.length > 0 ? <CreateWorkspaceEmptyState projects={projects} /> : <EmptyState />}
+        {standaloneFile ? (
+          <>
+            <div className="flex shrink-0 items-center gap-2 border-b border-border px-3 py-1">
+              <TruncatedText className="min-w-0 truncate text-sm">{standaloneFile.name}</TruncatedText>
+              <Button variant="ghost" size="icon-sm" aria-label="Close file"
+                onClick={() => useFileStore.getState().close(standaloneFile.id)}>
+                <X />
+              </Button>
+            </div>
+            <FileEditor key={standaloneFile.id} file={standaloneFile} />
+          </>
+        ) : projects.length > 0 ? <CreateWorkspaceEmptyState projects={projects} /> : <EmptyState />}
       </>
     );
   }

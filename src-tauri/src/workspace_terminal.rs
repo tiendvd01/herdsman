@@ -284,7 +284,7 @@ pub(crate) async fn floating_terminal_list(st: St<'_>) -> AppResult<Vec<Terminal
     floating_list(st.hc()?).await
 }
 
-fn floating_directory(
+fn terminal_directory(
     st: &AppState,
     workspace_id: Option<&str>,
     project_id: Option<&str>,
@@ -297,6 +297,49 @@ fn floating_directory(
         return Ok(store::project_get(&st.db.lock(), id)?.path);
     }
     home()
+}
+
+#[tauri::command]
+pub(crate) async fn open_in_terminal(
+    app: AppHandle,
+    st: St<'_>,
+    workspace_id: Option<String>,
+    project_id: Option<String>,
+) -> AppResult<()> {
+    if !cfg!(target_os = "macos") {
+        return Err(AppError::new(
+            "terminal_unavailable",
+            "Opening Terminal is supported on macOS.",
+        ));
+    }
+    let cwd = terminal_directory(&st, workspace_id.as_deref(), project_id.as_deref(), || {
+        Ok(app
+            .path()
+            .home_dir()
+            .map_err(pty_error)?
+            .to_string_lossy()
+            .into_owned())
+    })?;
+    if !std::path::Path::new(&cwd).is_dir() {
+        return Err(AppError::new(
+            "terminal_directory_missing",
+            "The terminal folder no longer exists.",
+        ));
+    }
+
+    let status = tokio::process::Command::new("/usr/bin/open")
+        .args(["-b", "com.apple.Terminal", "--"])
+        .arg(&cwd)
+        .status()
+        .await
+        .map_err(pty_error)?;
+    if !status.success() {
+        return Err(AppError::new(
+            "terminal_unavailable",
+            "Could not open Terminal.",
+        ));
+    }
+    Ok(())
 }
 
 #[tauri::command]
@@ -317,7 +360,7 @@ pub(crate) async fn floating_terminal_create(
             "hc is not connected. Try again when it reconnects.",
         ));
     }
-    let cwd = floating_directory(&st, workspace_id.as_deref(), project_id.as_deref(), || {
+    let cwd = terminal_directory(&st, workspace_id.as_deref(), project_id.as_deref(), || {
         Ok(app
             .path()
             .home_dir()
@@ -598,12 +641,12 @@ mod tests {
         };
         let app = start_app();
         let home = || Ok("/tmp".to_owned());
-        assert_eq!(floating_directory(&app, None, None, home).unwrap(), "/tmp");
+        assert_eq!(terminal_directory(&app, None, None, home).unwrap(), "/tmp");
         assert_eq!(
-            floating_directory(&app, None, Some(&project.id), home).unwrap(),
+            terminal_directory(&app, None, Some(&project.id), home).unwrap(),
             project.path
         );
-        let cwd = floating_directory(&app, Some(&ws.id), Some(&project.id), home).unwrap();
+        let cwd = terminal_directory(&app, Some(&ws.id), Some(&project.id), home).unwrap();
         let floating = create_floating(hc, &cwd).await.unwrap();
         let next = create_floating(hc, &project.path).await.unwrap();
         assert_eq!(floating_list(hc).await.unwrap().len(), 2);

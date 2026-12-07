@@ -1,6 +1,5 @@
 import { create } from 'zustand';
 import { api, errMsg, type ProjectFileDocument } from '@/lib/api';
-import type { Project } from '@/lib/types';
 
 export type FilePosition = { line: number; column?: number };
 
@@ -36,7 +35,7 @@ interface FileState {
   openDiff: (projectId: string, workspaceId: string, path: string, commit?: DiffTab['commit']) => void;
   closeDiff: (id: string) => void;
   active: Record<string, string | undefined>;
-  open: (project: Project, path: string, name: string, workspaceId?: string) => Promise<void>;
+  open: (project: { id: string }, path: string, name: string, workspaceId?: string, position?: FilePosition) => Promise<void>;
   openSessionFile: (sessionId: string, path: string, isCurrent: () => boolean, position?: FilePosition, allowExternal?: boolean) => Promise<void>;
   activate: (projectId: string, id?: string) => Promise<void>;
   refresh: (id: string) => void;
@@ -106,12 +105,18 @@ export const useFileStore = create<FileState>((set, get) => {
       const tab = get().tabs.find((file) => file.id === id);
       if (tab && (tab.document || tab.loadError)) await refresh(tab);
     },
-    open: async (project, path, name, workspaceId) => {
+    open: async (project, path, name, workspaceId, position) => {
       const projectId = project.id;
       const scope = workspaceId ? [workspaceId] as const : [] as const;
       const id = JSON.stringify([projectId, path, ...scope]);
-      if (get().tabs.some((file) => file.id === id)) return get().activate(projectId, id);
-      const tab = { id, openedId: crypto.randomUUID(), projectId, workspaceId, path, name };
+      const existing = get().tabs.find((file) => file.id === id);
+      if (existing) {
+        if (!position) return get().activate(projectId, id);
+        await Promise.all([reads.get(existing), get().activate(projectId, id)]);
+        update(id, (file) => file.openedId === existing.openedId ? { ...file, position } : file);
+        return;
+      }
+      const tab = { id, openedId: crypto.randomUUID(), projectId, workspaceId, path, name, position };
       set((state) => ({ tabs: [...state.tabs, tab], active: { ...state.active, [projectId]: id } }));
       await refresh(tab);
     },

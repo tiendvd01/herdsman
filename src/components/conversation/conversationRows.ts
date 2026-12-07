@@ -67,7 +67,7 @@ export function conversationRows(items: readonly Item[] = []) {
         for (const activity of turnGroups) activity.closed = true;
         turnGroups = [];
         userMessageIndices.push(rows.length);
-        message(key, { index });
+        message(item.submissionId ? `prompt:${item.submissionId}` : key, { index });
         break;
       case 'turn_end':
         for (const activity of turnGroups) {

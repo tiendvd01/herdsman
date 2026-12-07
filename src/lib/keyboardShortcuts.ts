@@ -7,6 +7,7 @@ const key = (code: string) => `${mod}+${code}`;
 export const tabPositions = [1, 2, 3, 4, 5, 6, 7, 8, 9] as const;
 
 export const shortcuts = [
+  { id: 'quick-open', label: 'Quick Open File', defaultKey: key('KeyP') },
   { id: 'palette', label: 'Command Palette', defaultKey: key('KeyK') },
   { id: 'settings', label: 'Open Settings', defaultKey: key('Comma') },
   { id: 'add-project', label: 'Add Project', defaultKey: key('KeyO') },
@@ -29,7 +30,7 @@ export const shortcuts = [
 export type ShortcutId = (typeof shortcuts)[number]['id'];
 type Bindings = Partial<Record<ShortcutId, string>>;
 const storageKey = 'herdsman.keyboardShortcuts';
-const crossPlatformCommands = new Set<ShortcutId>(['palette', 'settings', 'add-project', 'new-workspace', 'new-session', 'theme']);
+const crossPlatformCommands = new Set<ShortcutId>(['quick-open', 'palette', 'settings', 'add-project', 'new-workspace', 'new-session', 'theme']);
 const modifiers = ['Alt', 'Control', 'Meta', 'Shift'];
 const punctuation: Record<string, string> = {
   Backquote: '`', Backslash: '\\', BracketLeft: '[', BracketRight: ']', Comma: ',', Equal: '=',

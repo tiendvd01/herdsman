@@ -6,6 +6,8 @@ import { CommandDialog } from '@/components/command/CommandDialog';
 import { Sidebar } from '@/components/layout/Sidebar';
 import { openOriginal } from '@/components/layout/PullRequests';
 import { api } from '@/lib/api';
+import { useFileStore } from '@/stores/useFileStore';
+import { HomeDirectory } from '@/lib/homePath';
 import { IS_MAC } from '@/lib/platform';
 import type { SearchHit, Session, Workspace } from '@/lib/types';
 import { useUiStore } from '@/stores/useUiStore';
@@ -16,6 +18,10 @@ vi.mock('@/lib/api', () => ({
   api: {
     appInfo: vi.fn(),
     projectList: vi.fn(),
+    projectFilesSearch: vi.fn(),
+    projectFileRead: vi.fn(),
+    absoluteFilesSearch: vi.fn(),
+    absoluteFileRead: vi.fn(),
     removedProjects: vi.fn(),
     projectDelete: vi.fn(),
     projectRestore: vi.fn(),
@@ -78,6 +84,51 @@ function openPalette(showSidebar = false) {
   fireEvent.keyDown(window, { key: 'k', metaKey: true });
   return screen.getByRole('combobox', { name: 'Search sessions, projects or commands' });
 }
+
+it('opens nested workspace files and external home paths from Quick Open', async () => {
+  useFileStore.setState({ tabs: [], active: {} });
+  vi.mocked(api.projectFilesSearch).mockResolvedValue([
+    { name: 'AppShell.tsx', path: 'src/layout/AppShell.tsx', directory: false },
+    { name: 'AppShell.test.tsx', path: 'tests/AppShell.test.tsx', directory: false },
+  ]);
+  vi.mocked(api.projectFileRead).mockResolvedValue({ text: '', writable: true });
+  vi.mocked(api.absoluteFilesSearch).mockResolvedValue([
+    { name: 'notes.txt', path: '/home/user/Documents/notes.txt', directory: false },
+  ]);
+  vi.mocked(api.absoluteFileRead).mockResolvedValue({ text: '', writable: false });
+  render(<QueryClientProvider client={new QueryClient()}>
+    <TooltipProvider>
+      <HomeDirectory.Provider value="/home/user"><CommandDialog /></HomeDirectory.Provider>
+    </TooltipProvider>
+  </QueryClientProvider>);
+
+  const open = () => {
+    fireEvent.keyDown(window, { key: 'p', metaKey: true });
+    return screen.getByRole('combobox', { name: 'Quick Open File' });
+  };
+  const input = open();
+  await screen.findByRole('option', { name: /AppShell.test.tsx/ });
+  expect(api.projectFilesSearch).toHaveBeenCalledWith('p1', '', 'w1', true);
+  fireEvent.change(input, { target: { value: 'aps:12:3' } });
+  await screen.findByRole('option', { name: /AppShell.test.tsx/ });
+  expect(api.projectFilesSearch).toHaveBeenCalledWith('p1', 'aps', 'w1', true);
+  fireEvent.keyDown(input, { key: 'n', ctrlKey: true });
+  expect(screen.getByRole('option', { selected: true }).textContent).toContain('AppShell.test.tsx');
+  fireEvent.keyDown(input, { key: 'g', ctrlKey: true });
+  expect(screen.getByRole('option', { selected: true }).textContent).toContain('AppShell.tsx');
+  fireEvent.keyDown(input, { key: 'g', ctrlKey: true });
+  fireEvent.keyDown(input, { key: 'Enter' });
+  expect(api.projectFileRead).toHaveBeenCalledWith('p1', 'tests/AppShell.test.tsx', 'w1');
+  expect(useFileStore.getState().tabs[0].position).toEqual({ line: 12, column: 3 });
+
+  const external = open();
+  fireEvent.change(external, { target: { value: '~/Documents/nt' } });
+  await screen.findByRole('option', { name: /notes.txt/ });
+  expect(api.absoluteFilesSearch).toHaveBeenCalledWith('/home/user/Documents/nt', true);
+  fireEvent.keyDown(external, { key: 'Enter' });
+  expect(api.absoluteFileRead).toHaveBeenCalledWith('/home/user/Documents/notes.txt');
+  expect(useUiStore.getState().cmdOpen).toBe(false);
+});
 
 it('manages saved projects from the sidebar and requires confirmation to delete', async () => {
   const removed = projects[1];

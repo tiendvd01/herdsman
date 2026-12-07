@@ -52,7 +52,7 @@ To work on the frontend by itself, run `pnpm dev` and open `http://localhost:142
 | `pnpm build:bundle` | Build `src-tauri/target/release/bundle/macos/Herdsman.app` for manual installation |
 | `pnpm build:installer` | Build the macOS DMG installer |
 
-The DMG installer is written to `src-tauri/target/release/bundle/dmg/`. The installer includes the Codex CLI and sidecar dependencies. Install Node.js 24 on the Mac to run agent sessions.
+The bundle and installer commands reuse Cargo's build cache and remove the previous bundles before building. Fresh bundles are copied to `release/`. The DMG installer is also available in `src-tauri/target/release/bundle/dmg/` and includes the Codex CLI and sidecar dependencies. Install Node.js 24 on the Mac to run agent sessions.
 
 ### macOS updates
 

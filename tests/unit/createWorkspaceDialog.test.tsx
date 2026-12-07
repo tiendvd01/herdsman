@@ -80,15 +80,17 @@ it('uses the default base for a typed branch and keeps the project folder option
   openDialog();
   await screen.findByText('New branches start from main.');
   fireEvent.change(screen.getByLabelText('Branch'), { target: { value: 'feature/new' } });
+  expect(screen.getByLabelText<HTMLInputElement>('Name').value).toBe('feature/new');
   fireEvent.click(createButton());
   expect(api.workspaceCreate).toHaveBeenCalledWith(expect.objectContaining({
     dir: { kind: 'worktree', branch: 'feature/new' },
+    name: 'feature/new',
   }));
   await waitFor(() => expect(createButton().disabled).toBe(false));
   fireEvent.click(screen.getByRole('radio', { name: /Project folder/ }));
   fireEvent.click(createButton());
   await waitFor(() => expect(createButton().disabled).toBe(false));
-  expect(api.workspaceCreate).toHaveBeenLastCalledWith(expect.objectContaining({ dir: { kind: 'project' } }));
+  expect(api.workspaceCreate).toHaveBeenLastCalledWith(expect.objectContaining({ dir: { kind: 'project' }, name: undefined }));
 });
 
 it('does not turn a removed existing branch into a new branch on retry', async () => {
@@ -99,8 +101,14 @@ it('does not turn a removed existing branch into a new branch on retry', async (
   vi.mocked(api.workspaceCreate).mockRejectedValueOnce(new Error('Branch was removed'));
   openDialog();
   await screen.findByText('New branches start from main.');
-  fireEvent.change(screen.getByLabelText('Branch'), { target: { value: 'feature/login' } });
+  fireEvent.focus(screen.getByLabelText('Branch'));
+  fireEvent.click(screen.getByRole('option', { name: 'feature/login' }));
+  expect(screen.getByLabelText<HTMLInputElement>('Name').value).toBe('feature/login');
   fireEvent.click(createButton());
+  expect(api.workspaceCreate).toHaveBeenCalledWith(expect.objectContaining({
+    dir: { kind: 'existing_worktree', branch: 'feature/login' },
+    name: 'feature/login',
+  }));
   await screen.findByText('This branch is no longer available.');
   expect(createButton().disabled).toBe(true);
 });
