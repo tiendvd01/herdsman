@@ -1,5 +1,7 @@
 # Herdsman
 
+<img src="./src-tauri/icons/128x128.png" alt="Herdsman app icon" width="96" height="96">
+
 Herdsman is a desktop workspace for developers who use Claude or Codex across Git projects. Keep a coding session, its working tree, and a terminal together so you can follow an agent’s progress and review its changes before moving on to the next task.
 
 ## Tech stack
