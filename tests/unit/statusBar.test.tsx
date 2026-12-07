@@ -13,11 +13,11 @@ vi.mock('@tauri-apps/api/core', () => ({
   invoke: vi.fn(),
 }));
 
-it('opens a separate terminal in context and reports launch errors', async () => {
+it('opens a themed terminal window in context and reports launch errors', async () => {
   const appInfo = vi.spyOn(api, 'appInfo').mockImplementation(() => new Promise(() => {}));
   const client = new QueryClient({ defaultOptions: { queries: { staleTime: Infinity } } });
   const info = { hc_connected: true, hc_path: '/bin/hc', node_path: '/bin/node' };
-  const open = vi.spyOn(api, 'openInTerminal')
+  const open = vi.spyOn(api, 'openTerminalWindow')
     .mockResolvedValueOnce(undefined)
     .mockRejectedValueOnce({ message: 'Could not open Terminal.' });
   render(

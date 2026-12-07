@@ -2,6 +2,7 @@ import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { expect, it, vi } from 'vitest';
 import type { ITerminalOptions } from '@xterm/xterm';
 import WorkspaceTerminal from '@/components/terminal/WorkspaceTerminal';
+import TerminalWindow from '@/components/terminal/TerminalWindow';
 import { openFindInView } from '@/lib/findInView';
 import { useUiStore } from '@/stores/useUiStore';
 
@@ -53,6 +54,8 @@ vi.mock('@/lib/fonts', async (importOriginal) => ({
 vi.mock('@/lib/api', () => ({
   api: {
     workspaceTerminalAttach: checks.attach,
+    floatingTerminalAttach: checks.attach,
+    themeFiles: vi.fn(async () => []),
     terminalFontData: checks.fontData,
     workspaceTerminalDetach: checks.detach,
     workspaceTerminalResize: vi.fn(async () => {}),
@@ -142,6 +145,30 @@ it('updates the open terminal when the active theme changes without reconnecting
   } finally {
     view.unmount();
     act(() => useUiStore.setState({ theme, lightTheme, darkTheme }));
+    vi.unstubAllGlobals();
+  }
+});
+
+it('updates a standalone terminal when the main window saves a new theme', () => {
+  vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} });
+  const { theme, lightTheme, darkTheme } = useUiStore.getState();
+  const { name = 'herdsman-ui', version } = useUiStore.persist.getOptions();
+  useUiStore.setState({ theme: 'light', lightTheme: 'minimal', darkTheme: 'dark' });
+  const view = render(<TerminalWindow address="standalone" />);
+  try {
+    const options = checks.instances[checks.instances.length - 1];
+    const attachCount = checks.attach.mock.calls.length;
+    expect(options?.theme?.background).toBe('#fcfcfa');
+
+    act(() => {
+      localStorage.setItem(name, JSON.stringify({ state: { theme: 'dark', darkTheme: 'dark' }, version }));
+      window.dispatchEvent(new StorageEvent('storage', { key: name }));
+    });
+    expect(options?.theme?.background).toBe('#232635');
+    expect(checks.attach).toHaveBeenCalledTimes(attachCount);
+  } finally {
+    view.unmount();
+    useUiStore.setState({ theme, lightTheme, darkTheme });
     vi.unstubAllGlobals();
   }
 });

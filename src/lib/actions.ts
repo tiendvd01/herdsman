@@ -13,7 +13,7 @@ export async function openInTerminal(workspaceId: string | null, projectId: stri
     return;
   }
   try {
-    await api.openInTerminal(workspaceId, projectId);
+    await api.openTerminalWindow(workspaceId, projectId);
   } catch (error) {
     toast(errMsg(error), 'error');
   }

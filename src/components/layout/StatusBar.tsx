@@ -1,12 +1,7 @@
-import { isTauri } from '@tauri-apps/api/core';
 import { AlertTriangle, SquareTerminal } from 'lucide-react';
-import { useState } from 'react';
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { FloatingTerminalPanel, type PanelPosition } from '@/components/terminal/FloatingTerminalPanel';
 import { Button } from '@/components/ui/button';
-import { toast } from '@/components/ui/toast';
 import { Tooltip } from '@/components/ui/tooltip';
-import { api, errMsg } from '@/lib/api';
+import { openInTerminal } from '@/lib/actions';
 import { useAppInfo } from '@/lib/queries';
 import { cn } from '@/lib/utils';
 import { useUiStore } from '@/stores/useUiStore';
@@ -21,42 +16,6 @@ export function StatusBar({ workspaceId, projectId, updateVersion, restarting, o
   onRestartToUpdate?: () => void;
 }) {
   const { data, isError } = useAppInfo();
-  const [open, setOpen] = useState(false);
-  const [selected, setSelected] = useState<string>();
-  const [position, setPosition] = useState<PanelPosition>();
-  const client = useQueryClient();
-  const desktop = isTauri();
-  const list = useQuery({
-    queryKey: ['floating-terminals'],
-    queryFn: api.floatingTerminalList,
-    enabled: open && desktop,
-    refetchInterval: 2000,
-  });
-  const terminals = list.data ?? [];
-  const active = terminals.find((terminal) => terminal.address === selected) ?? terminals[0];
-  const create = useMutation({
-    mutationFn: () => api.floatingTerminalCreate(workspaceId, projectId),
-    onSuccess: async (terminal) => {
-      await client.cancelQueries({ queryKey: ['floating-terminals'] });
-      client.setQueryData<typeof terminals>(['floating-terminals'], (current) =>
-        current?.some(({ address }) => address === terminal.address)
-          ? current : [...(current ?? []), terminal]);
-      setSelected(terminal.address);
-      void client.invalidateQueries({ queryKey: ['floating-terminals'] });
-    },
-    onError: (error) => toast(errMsg(error), 'error'),
-  });
-  const close = useMutation({
-    mutationFn: (address: string) => api.floatingTerminalStop(address),
-    onSuccess: async (_, address) => {
-      await client.cancelQueries({ queryKey: ['floating-terminals'] });
-      client.setQueryData<typeof terminals>(['floating-terminals'], (current) =>
-        current?.filter((terminal) => terminal.address !== address));
-      setSelected((current) => current === address ? undefined : current);
-      void client.invalidateQueries({ queryKey: ['floating-terminals'] });
-    },
-    onError: (error) => toast(errMsg(error), 'error'),
-  });
   const statuses = useUiStore((s) => s.statuses);
   const running = Object.values(statuses).filter(({ state }) => state === 'working' || state === 'blocked').length;
   const connected = data?.hc_connected;
@@ -94,23 +53,12 @@ export function StatusBar({ workspaceId, projectId, updateVersion, restarting, o
             </Tooltip>
           )}
           <AccountUsage />
-          <Button variant="muted" size="xs" aria-expanded={open}
-            aria-controls={open ? 'floating-terminal-panel' : undefined}
-            onClick={() => {
-              if (!desktop) toast('Terminal is available in the desktop app.', 'error');
-              else setOpen(!open);
-            }}>
+          <Button variant="muted" size="xs" onClick={() => void openInTerminal(workspaceId, projectId)}>
             <SquareTerminal data-icon="inline-start" aria-hidden="true" />
             Terminal
           </Button>
         </div>
       </div>
-      {open && (
-        <FloatingTerminalPanel terminal={active?.address} terminals={terminals.map(({ address }) => address)}
-          position={position} onMove={setPosition} onHide={() => setOpen(false)}
-          onSelect={setSelected} onClose={close.mutate} closing={close.isPending} onCreate={() => create.mutate()} creating={create.isPending}
-          error={list.isError ? errMsg(list.error) : undefined} loading={list.isPending} />
-      )}
     </footer>
   );
 }

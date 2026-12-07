@@ -154,8 +154,8 @@ export interface WorkspaceTerminalRef {
 
 export const api = {
   openWebUrl: (url: string) => invoke<void>('open_web_url', { url }),
-  openInTerminal: (workspaceId: string | null, projectId: string | null) =>
-    invoke<void>('open_in_terminal', { workspaceId, projectId }),
+  openTerminalWindow: (workspaceId: string | null, projectId: string | null) =>
+    invoke<void>('open_terminal_window', { workspaceId, projectId }),
   floatingTerminalCreate: (workspaceId: string | null, projectId: string | null) =>
     invoke<WorkspaceTerminalRef>('floating_terminal_create', { workspaceId, projectId }),
   floatingTerminalStop: (address: string) => invoke<void>('floating_terminal_stop', { address }),

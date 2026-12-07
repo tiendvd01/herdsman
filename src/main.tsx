@@ -21,7 +21,6 @@ async function boot() {
     const { installDevMock } = await import('./lib/devMock');
     installDevMock();
   }
-  const { default: App } = await import('./App');
   // apply the saved zoom and text size before the first render, so the default size never flashes.
   const { useUiStore } = await import('./stores/useUiStore');
   const { applyZoom, applyCodeFontSize, applyContentStep } = await import('./lib/uiZoom');
@@ -33,9 +32,17 @@ async function boot() {
   applyContentStep(contentStep);
   applyCodeFontSize(codeFontSize);
   await applyZoom(zoom); // later changes: useZoomEffect in AppShell
+  const root = ReactDOM.createRoot(document.getElementById('root')!);
+  const address = (window as Window & { __HERDSMAN_TERMINAL__?: string }).__HERDSMAN_TERMINAL__;
+  if (address) {
+    const { default: TerminalWindow } = await import('./components/terminal/TerminalWindow');
+    root.render(<TerminalWindow address={address} />);
+    return;
+  }
+  const { default: App } = await import('./App');
   const queryClient = new QueryClient({ defaultOptions: { queries: { staleTime: 2000, refetchOnWindowFocus: true, retry: 1 } } });
   const directory = homeDir().catch(() => undefined);
-  ReactDOM.createRoot(document.getElementById('root')!).render(
+  root.render(
     <React.StrictMode>
       <QueryClientProvider client={queryClient}>
         <HomeDirectoryProvider directory={directory}><App /></HomeDirectoryProvider>

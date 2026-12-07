@@ -8,7 +8,7 @@ use std::collections::HashMap;
 use std::io::{Read, Write};
 use std::sync::Arc;
 use tauri::ipc::{Channel, InvokeResponseBody};
-use tauri::{AppHandle, Manager, State, WebviewWindow};
+use tauri::{AppHandle, Manager, State, WebviewUrl, WebviewWindow, WebviewWindowBuilder, WindowEvent};
 
 pub(crate) static LIFECYCLE: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
@@ -300,45 +300,56 @@ fn terminal_directory(
 }
 
 #[tauri::command]
-pub(crate) async fn open_in_terminal(
+pub(crate) async fn open_terminal_window(
+    window: WebviewWindow,
     app: AppHandle,
     st: St<'_>,
     workspace_id: Option<String>,
     project_id: Option<String>,
 ) -> AppResult<()> {
-    if !cfg!(target_os = "macos") {
-        return Err(AppError::new(
-            "terminal_unavailable",
-            "Opening Terminal is supported on macOS.",
-        ));
-    }
-    let cwd = terminal_directory(&st, workspace_id.as_deref(), project_id.as_deref(), || {
-        Ok(app
-            .path()
-            .home_dir()
-            .map_err(pty_error)?
-            .to_string_lossy()
-            .into_owned())
-    })?;
-    if !std::path::Path::new(&cwd).is_dir() {
-        return Err(AppError::new(
-            "terminal_directory_missing",
-            "The terminal folder no longer exists.",
-        ));
-    }
+    let terminal =
+        floating_terminal_create(window, app.clone(), st.clone(), workspace_id, project_id).await?;
+    let hc = st.hc()?.clone();
+    let label = format!("terminal-{}", ulid::Ulid::new());
+    let encoded_address = serde_json::Value::String(terminal.address.clone());
+    let window = WebviewWindowBuilder::new(&app, &label, WebviewUrl::App("index.html".into()))
+        .title("Herdsman Terminal")
+        .inner_size(800.0, 500.0)
+        .min_inner_size(360.0, 200.0)
+        .disable_drag_drop_handler()
+        .initialization_script(format!("window.__HERDSMAN_TERMINAL__ = {encoded_address};"))
+        .visible(false)
+        .build();
+    let window = match window {
+        Ok(window) => window,
+        Err(error) => {
+            let _ = stop(&hc, terminal).await;
+            return Err(pty_error(error));
+        }
+    };
 
-    let status = tokio::process::Command::new("/usr/bin/open")
-        .args(["-b", "com.apple.Terminal", "--"])
-        .arg(&cwd)
-        .status()
-        .await
-        .map_err(pty_error)?;
-    if !status.success() {
-        return Err(AppError::new(
-            "terminal_unavailable",
-            "Could not open Terminal.",
-        ));
+    let address = terminal.address;
+    let viewers = app.state::<Viewers>().inner().clone();
+    window.on_window_event(move |event| {
+        if matches!(event, WindowEvent::Destroyed) {
+            let hc = hc.clone();
+            let address = address.clone();
+            let label = label.clone();
+            let viewers = viewers.clone();
+            tauri::async_runtime::spawn(async move {
+                viewers.0.lock().retain(|(owner, _), _| owner != &label);
+                if let Ok(terminal) = hc.get(&address).await {
+                    let _ = stop(&hc, terminal).await;
+                }
+            });
+        }
+    });
+
+    if let Err(error) = window.show() {
+        let _ = window.destroy();
+        return Err(pty_error(error));
     }
+    let _ = window.set_focus();
     Ok(())
 }
 
@@ -409,8 +420,8 @@ pub(crate) async fn floating_terminal_attach(
     cols: u16,
     output: Channel<InvokeResponseBody>,
 ) -> AppResult<()> {
-    if window.label() != "main" {
-        return Err(AppError::new("terminal_view", "Expected the main window."));
+    if window.label() != "main" && !window.label().starts_with("terminal-") {
+        return Err(AppError::new("terminal_view", "Expected a terminal window."));
     }
     let hc = st.hc()?;
     let terminal = owned_floating_terminal(hc, &address).await?;
