@@ -79,16 +79,21 @@ export function IssueMentionsView() {
             </EmptyDescription>
           </Empty>
         )}
-        {mentions.length > 0 && (
-          <ul aria-label="Issue mentions" className="flex flex-col gap-2">
-            {mentions.map((mention) => {
+        {[...mentions.reduce((groups, mention) => groups.set(mention.repository, [...(groups.get(mention.repository) ?? []), mention]), new Map<string, IssueMention[]>())].map(([repository, items]) => (
+          <section key={repository} aria-labelledby={`issue-mentions-${repository}`} className="flex flex-col gap-2">
+            <h2 id={`issue-mentions-${repository}`} className="flex items-center gap-2 text-xs font-semibold text-muted-foreground">
+              <span className="wrap-anywhere">{repository}</span>
+              <Badge variant="muted">{items.length}</Badge>
+            </h2>
+          <ul aria-label={`Issue mentions in ${repository}`} className="flex flex-col gap-2">
+            {items.map((mention) => {
               const { repository, number, title, unread, updatedAt } = mention;
               const date = new Date(updatedAt);
               return (
                 <li key={`${repository}#${number}`} className="flex min-w-0 flex-wrap items-center justify-between gap-3 rounded-lg border border-border bg-surface p-3">
                   <div className="min-w-0">
                     <div className="flex flex-wrap items-center gap-2">
-                      <h2 className="wrap-anywhere text-sm font-medium">{title}</h2>
+                      <h3 className="wrap-anywhere text-sm font-medium">{title}</h3>
                       {unread && <Badge variant="info">Unread</Badge>}
                     </div>
                     <div className="flex flex-wrap gap-x-2 text-xs text-muted-foreground">
@@ -115,7 +120,8 @@ export function IssueMentionsView() {
               );
             })}
           </ul>
-        )}
+          </section>
+        ))}
       </div>
       {checking && (
         <CheckWithAiDialog
