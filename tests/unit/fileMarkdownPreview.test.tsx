@@ -146,18 +146,28 @@ it('refreshes the mounted editor when the window regains focus', async () => {
   }
 });
 
-it('finds text in the current file draft after leaving Markdown preview', () => {
-  openTab();
-  const editor = EditorView.findFromDOM(screen.getByLabelText('File contents'))!;
+it('finds rendered text and navigates matches without leaving Markdown preview', () => {
+  openTab({ ...file, draft: '# Draft **heading**\n\nDraft heading' });
   fireEvent.click(screen.getByRole('button', { name: 'Preview' }));
   const preview = screen.getByRole('region', { name: 'Markdown preview' });
 
   act(() => { openFindInView(preview); });
-  const input = screen.getByRole('textbox', { name: 'Find' });
+  const input = screen.getByRole('searchbox', { name: 'Find in preview' });
   expect(document.activeElement).toBe(input);
-  fireEvent.change(input, { target: { value: 'Draft heading' } });
-  fireEvent.click(screen.getByRole('button', { name: 'next' }));
-  const { from, to } = editor.state.selection.main;
-  expect(editor.state.sliceDoc(from, to)).toBe('Draft heading');
-  expect(screen.queryByRole('region', { name: 'Markdown preview' })).toBeNull();
+  fireEvent.change(input, { target: { value: 'draft heading' } });
+  expect(screen.getByText('1 of 2')).toBeTruthy();
+  fireEvent.keyDown(input, { key: 'Enter' });
+  expect(screen.getByText('2 of 2')).toBeTruthy();
+  fireEvent.keyDown(input, { key: 'Enter' });
+  expect(screen.getByText('1 of 2')).toBeTruthy();
+  fireEvent.change(input, { target: { value: '**' } });
+  expect(screen.getByText('No matches')).toBeTruthy();
+  fireEvent.keyDown(input, { key: 'Escape' });
+  expect(document.activeElement).toBe(preview);
+  expect(screen.queryByRole('searchbox')).toBeNull();
+  expect(screen.getByRole('heading', { name: 'Draft heading' })).toBeTruthy();
+
+  fireEvent.click(screen.getByRole('button', { name: 'Source' }));
+  act(() => { openFindInView(screen.getByLabelText('File contents')); });
+  expect(document.activeElement).toBe(screen.getByRole('textbox', { name: 'Find' }));
 });

@@ -1,5 +1,5 @@
 import { forwardRef, useRef, useState, type ComponentProps } from 'react';
-import { Activity, ArrowDownToLine, ChevronRight, GitBranch, Check, CircleAlert, CircleHelp, Clock, ExternalLink, GitPullRequest, GitPullRequestDraft, GitPullRequestClosed, GitMerge, Sparkles, X } from 'lucide-react';
+import { Activity, ArrowDownToLine, ChevronRight, GitBranch, Check, CircleAlert, CircleHelp, Clock, ExternalLink, GitPullRequest, GitPullRequestDraft, GitPullRequestClosed, GitMerge, GitPullRequestArrow, Sparkles, X } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { CheckWithAiDialog, promptExcerpt } from './CheckWithAiDialog';
 import { PullRequestActivityFeedback, PullRequestCi, PullRequestDescription, PullRequestReview, PullRequestStatusChip, usePullRequestActivity, type PullRequestActivity } from './PullRequestActivity';
@@ -105,11 +105,12 @@ export const PullRequestDetails = forwardRef<HTMLHeadingElement, {
 }>(function PullRequestDetails({ pull, projectId, number, notificationTitle, repository, account, summaryUpdatedAt, onOpen }, ref) {
   const { activity, body } = usePullRequestActivity(repository, number, account);
   const current = activity.data?.data;
-  const [checking, setChecking] = useState(false);
-  const checkButton = useRef<HTMLButtonElement>(null);
-  const checkable = pull && !(current?.summary?.state === 'closed' || current?.summary?.state === 'merged'
-    || pull.state === 'closed' || pull.state === 'merged')
-    && (pull.mergeStateStatus === 'BEHIND' || pull.reviewDecision === 'CHANGES_REQUESTED');
+  const [action, setAction] = useState<'Check' | 'Rebase'>();
+  const actionButton = useRef<HTMLButtonElement | null>(null);
+  const open = pull && !(current?.summary?.state === 'closed' || current?.summary?.state === 'merged'
+    || pull.state === 'closed' || pull.state === 'merged');
+  const rebasable = open && pull.mergeStateStatus === 'BEHIND';
+  const checkable = open && (rebasable || pull.reviewDecision === 'CHANGES_REQUESTED');
   const summary = pull ?? current?.summary;
   const previousCommit = Boolean(current && pull?.headRefOid && current.headSha !== pull.headRefOid && summaryUpdatedAt > activity.dataUpdatedAt);
   const ci = current?.checks.data && !previousCommit ? current.checks.data.state
@@ -129,9 +130,21 @@ export const PullRequestDetails = forwardRef<HTMLHeadingElement, {
         </p>}
         <div className="flex flex-wrap justify-end gap-2">
           {checkable && (
-            <Button ref={checkButton} size="sm" onClick={() => setChecking(true)}>
+            <Button size="sm" onClick={(event) => {
+              actionButton.current = event.currentTarget;
+              setAction('Check');
+            }}>
               <Sparkles aria-hidden="true" data-icon="inline-start" />
               Check with AI
+            </Button>
+          )}
+          {rebasable && (
+            <Button variant="outline" size="sm" onClick={(event) => {
+              actionButton.current = event.currentTarget;
+              setAction('Rebase');
+            }}>
+              <GitPullRequestArrow aria-hidden="true" data-icon="inline-start" />
+              Rebase
             </Button>
           )}
           <Button variant="outline" size="sm" onClick={onOpen}>Open on GitHub<ExternalLink data-icon="inline-end" /></Button>
@@ -167,21 +180,29 @@ export const PullRequestDetails = forwardRef<HTMLHeadingElement, {
       <PullRequestActivityFeedback query={activity} />
       <PullRequestReview query={activity} />
       <PullRequestDescription query={activity} body={body} />
-      {checking && checkable && (
+      {action && pull && (action === 'Rebase' ? rebasable : checkable) && (
         <CheckWithAiDialog
           repository={repository}
           number={number}
           title={pull.title}
           projectId={projectId}
           preferredBranch={pull.headRefName}
+          action={action}
           getPrompt={async () => {
+            if (action === 'Rebase') {
+              return [
+                `Rebase the head branch of this pull request onto ${pull.baseRefName || 'its base branch'}.`,
+                `https://github.com/${repository}/pull/${number}`,
+                'Verify the PR branches and the local working tree before starting the rebase.',
+              ].join('\n\n');
+            }
             const details = activity.isPending
               ? (await activity.refetch({ cancelRefetch: false })).data?.data
               : current;
             return pullRequestPrompt(repository, pull, details);
           }}
-          onClose={() => setChecking(false)}
-          onReturnFocus={() => checkButton.current?.focus()}
+          onClose={() => setAction(undefined)}
+          onReturnFocus={() => actionButton.current?.focus()}
         />
       )}
     </article>

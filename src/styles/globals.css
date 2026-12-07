@@ -86,9 +86,10 @@
     background: color-mix(in srgb, var(--foreground) 15%, transparent);
   }
 
-  ::highlight(conversation-find) {
-    background-color: #facc15;
-    color: #171717;
+  ::highlight(conversation-find),
+  ::highlight(markdown-find) {
+    background-color: var(--primary);
+    color: var(--primary-foreground);
   }
 
   /* thin scrollbar everywhere — 8px gutter, 4px visible thumb, no arrows. */

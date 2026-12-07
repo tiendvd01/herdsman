@@ -1,3 +1,4 @@
+import { findText, renderedMatches } from '@/lib/renderedFind';
 // Long conversations use a virtual list; each row subscribes on its own so deltas only re-render the live part.
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { motion } from 'motion/react';
@@ -37,34 +38,6 @@ export const COLUMN = 'mx-auto w-full max-w-[1368px] px-6';
 function attachmentCountLabel(attachments: ChatAttachment[]) {
   const name = attachments.some(({ kind }) => kind === 'file') ? 'attachment' : 'image';
   return `${attachments.length} ${name}${attachments.length === 1 ? '' : 's'}`;
-}
-
-function findText(text: string, query: string) {
-  const literal = query.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-  return Array.from(text.matchAll(new RegExp(literal, 'giu')));
-}
-
-function renderedMatch(element: HTMLElement, query: string, occurrence: number) {
-  const walker = document.createTreeWalker(element, NodeFilter.SHOW_TEXT);
-  const nodes: { node: Text; start: number; end: number }[] = [];
-  let text = '';
-  for (let node = walker.nextNode() as Text | null; node; node = walker.nextNode() as Text | null) {
-    if (node.parentElement?.closest('[aria-hidden="true"], .sr-only, [hidden]')) continue;
-    const start = text.length;
-    text += node.data;
-    nodes.push({ node, start, end: text.length });
-  }
-  const match = findText(text, query)[occurrence];
-  if (match?.index === undefined) return;
-  const start = match.index;
-  const end = start + match[0].length;
-  const first = nodes.find((entry) => entry.end > start);
-  const last = nodes.find((entry) => entry.end >= end);
-  if (!first || !last) return;
-  const range = document.createRange();
-  range.setStart(first.node, start - first.start);
-  range.setEnd(last.node, end - last.start);
-  return range;
 }
 
 export type ConversationTranscript = Pick<SessionView, 'items' | 'streaming'>;
@@ -198,7 +171,7 @@ export function MessageList({ sessionId, working, agentName, transcript, onEditM
     const viewport = parentRef.current;
     const row = innerRef.current?.querySelector<HTMLElement>(`[data-index="${matchRow}"]`);
     if (!row || !viewport || row.closest('[inert], [hidden]')) return;
-    const range = renderedMatch(row, query.trim(), occurrence);
+    const range = renderedMatches(row, query.trim(), occurrence)[0];
     if (!range) return;
     const name = 'conversation-find';
     const highlight = CSS.highlights.get(name) ?? new Highlight();

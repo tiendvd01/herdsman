@@ -1,9 +1,11 @@
 import { usePathLabel } from '@/lib/homePath';
 import { Alert, AlertDescription } from '@/components/ui/alert';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { defaultKeymap, history, historyKeymap } from '@codemirror/commands';
 import { openSearchPanel, search, searchKeymap } from '@codemirror/search';
 import { useFindInView } from '@/lib/findInView';
+import { renderedMatches } from '@/lib/renderedFind';
+import { FindBar } from '@/components/ui/find-bar';
 import { syntaxHighlighting } from '@codemirror/language';
 import { codeHighlightStyle, languageForFile } from '@/lib/highlightCode';
 import { Compartment, EditorState, Transaction } from '@codemirror/state';
@@ -48,23 +50,45 @@ export function FileEditor({ file, workspaceId }: { file: FileTab; workspaceId?:
   const hoverWorkspaceId = file.path.startsWith('/') ? workspaceId : file.workspaceId;
   const canPreview = ready && /\.(md|markdown)$/i.test(file.path);
   const showingPreview = canPreview && !!preview;
-  const findAfterPreview = useRef(false);
+  const previewContent = useRef<HTMLDivElement>(null);
+  const findInput = useRef<HTMLInputElement>(null);
+  const [query, setQuery] = useState<string | null>(null);
+  const [matches, setMatches] = useState<Range[]>([]);
+  const [matchIndex, setMatchIndex] = useState(0);
   const findScope = useFindInView<HTMLElement>(() => {
-    const view = editor.current;
-    if (!view) return;
     if (showingPreview) {
-      findAfterPreview.current = true;
-      useFileStore.getState().setPreview(file.id, false);
-    } else {
-      focusFileSearch(view);
+      setQuery((current) => current ?? '');
+      findInput.current?.focus();
+      findInput.current?.select();
+    } else if (editor.current) {
+      focusFileSearch(editor.current);
     }
   });
-  useEffect(() => {
-    if (showingPreview || !findAfterPreview.current) return;
-    findAfterPreview.current = false;
-    if (editor.current) focusFileSearch(editor.current);
-  }, [showingPreview]);
   const text = file.draft ?? file.document?.text ?? '';
+  const needle = query?.trim();
+
+  useLayoutEffect(() => {
+    const viewport = previewContent.current;
+    setMatches(viewport && text && needle ? renderedMatches(viewport, needle) : []);
+    setMatchIndex(0);
+  }, [showingPreview, text, needle]);
+
+  const activeMatch = matches[matchIndex];
+  useLayoutEffect(() => {
+    const viewport = previewContent.current;
+    if (!viewport || query === null || !activeMatch || !viewport.contains(activeMatch.startContainer)) return;
+    const bounds = activeMatch.getBoundingClientRect?.();
+    const frame = viewport.getBoundingClientRect();
+    if (bounds?.height && (bounds.top < frame.top || bounds.bottom > frame.bottom)) {
+      viewport.scrollTop += bounds.top - frame.top - viewport.clientHeight / 2;
+    }
+    if (typeof Highlight === 'undefined' || !CSS.highlights) return;
+    const name = 'markdown-find';
+    const highlight = CSS.highlights.get(name) ?? new Highlight();
+    highlight.add(activeMatch);
+    CSS.highlights.set(name, highlight);
+    return () => { highlight.delete(activeMatch); };
+  }, [activeMatch, query, showingPreview]);
 
   const diskText = file.document?.text ?? '';
   const lineEnding = diskText.includes('\r\n') && !diskText.replaceAll('\r\n', '').includes('\n') ? '\r\n' : '\n';
@@ -167,7 +191,10 @@ export function FileEditor({ file, workspaceId }: { file: FileTab; workspaceId?:
         </Badge>}
         {ready && !writable ? <Badge variant="outline">Read-only</Badge> : null}
         {canPreview ? (
-          <Button size="xs" variant="outline" onClick={() => useFileStore.getState().setPreview(file.id, !preview)}>
+          <Button size="xs" variant="outline" onClick={() => {
+            setQuery(null);
+            useFileStore.getState().setPreview(file.id, !preview);
+          }}>
             {showingPreview ? 'Source' : 'Preview'}
           </Button>
         ) : null}
@@ -187,8 +214,18 @@ export function FileEditor({ file, workspaceId }: { file: FileTab; workspaceId?:
       {file.loadError ? <div className="p-3"><Alert variant="destructive"><AlertCircle /><AlertDescription>{file.loadError}</AlertDescription></Alert></div> : null}
       {!ready && !file.loadError ? <p role="status" className="flex items-center gap-2 p-4 text-sm text-muted-foreground"><Spinner label="Loading" className="text-muted-foreground" />Loading file…</p> : null}
       <div ref={host} hidden={showingPreview} className="min-h-0 flex-1" />
+      {showingPreview && query !== null ? (
+        <FindBar input={findInput} label="Find in preview" query={query}
+          status={matches.length ? `${matchIndex + 1} of ${matches.length}` : needle ? 'No matches' : ''}
+          canNavigate={matches.length > 0} onChange={setQuery}
+          onMove={(direction) => setMatchIndex((index) => (index + direction + matches.length) % matches.length)}
+          onClose={() => {
+            setQuery(null);
+            previewContent.current?.focus();
+          }} />
+      ) : null}
       {showingPreview ? (
-        <div className="min-h-0 flex-1 overflow-auto p-4" role="region" aria-label="Markdown preview" tabIndex={0}>
+        <div ref={previewContent} className="min-h-0 flex-1 overflow-auto p-4" role="region" aria-label="Markdown preview" tabIndex={0}>
           {text ? <Markdown text={text} /> : <Empty><EmptyDescription>This file is empty.</EmptyDescription></Empty>}
         </div>
       ) : null}

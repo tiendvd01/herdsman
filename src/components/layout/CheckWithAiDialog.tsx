@@ -16,13 +16,14 @@ export function promptExcerpt(text: string, limit: number) {
 }
 
 export function CheckWithAiDialog({
-  repository, number, title, projectId, preferredBranch, getPrompt, onClose, onReturnFocus,
+  repository, number, title, projectId, preferredBranch, action = 'Check', getPrompt, onClose, onReturnFocus,
 }: {
   repository: string;
   number: number;
   title: string;
   projectId?: string;
   preferredBranch?: string | null;
+  action?: 'Check' | 'Rebase';
   getPrompt: () => string | Promise<string>;
   onClose: () => void;
   onReturnFocus: () => void;
@@ -57,7 +58,7 @@ export function CheckWithAiDialog({
     setFailure(undefined);
     try {
       const prompt = await getPrompt();
-      const session = await createWorkspaceSession(qc, workspace.id, engine, `Check ${repository} #${number}`);
+      const session = await createWorkspaceSession(qc, workspace.id, engine, `${action} ${repository} #${number}`);
       setComposerDraft(session.id, prompt);
       void useFileStore.getState().activate(workspace.project_id);
       const ui = useUiStore.getState();
@@ -80,7 +81,7 @@ export function CheckWithAiDialog({
         event.preventDefault();
         onReturnFocus();
       }}>
-        <DialogHeader title="Check with AI" description={`${repository} #${number} · ${title}`} />
+        <DialogHeader title={action === 'Rebase' ? 'Rebase' : 'Check with AI'} description={`${repository} #${number} · ${title}`} />
         <div className="flex flex-col gap-2">
           <Label htmlFor="ai-check-workspace">Workspace</Label>
           <NativeSelect id="ai-check-workspace" value={workspace?.id ?? ''} disabled={pending || !available.length} onChange={(event) => setChosenWorkspace(event.target.value)}>

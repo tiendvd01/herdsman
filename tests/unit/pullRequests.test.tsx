@@ -641,9 +641,10 @@ it('opens Process Manager from the sidebar and confirms stopping the filtered ru
 });
 
 it.each([
-  { mergeStateStatus: 'BEHIND', reviewDecision: 'REVIEW_REQUIRED', task: 'behind main' },
-  { mergeStateStatus: 'CLEAN', reviewDecision: 'CHANGES_REQUESTED', task: 'Review the requested changes' },
-])('prefills a PR check when $mergeStateStatus / $reviewDecision needs action', async ({ mergeStateStatus, reviewDecision, task }) => {
+  { mergeStateStatus: 'BEHIND', reviewDecision: 'REVIEW_REQUIRED', button: 'Check with AI', task: 'behind main' },
+  { mergeStateStatus: 'BEHIND', reviewDecision: 'REVIEW_REQUIRED', button: 'Rebase', task: 'onto main' },
+  { mergeStateStatus: 'CLEAN', reviewDecision: 'CHANGES_REQUESTED', button: 'Check with AI', task: 'Review the requested changes' },
+])('prefills $button when $mergeStateStatus / $reviewDecision needs action', async ({ mergeStateStatus, reviewDecision, button, task }) => {
   const snapshot = detailFixture();
   const draft = vi.spyOn(composer, 'setComposerDraft').mockImplementation(() => {});
   native.invoke.mockImplementation(async (command) => {
@@ -677,18 +678,25 @@ it.each([
     renderDetailsShell();
     fireEvent.click(await screen.findByRole('button', { name: /^Clean PR/ }));
     expect(screen.queryByRole('button', { name: 'Check with AI' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Rebase' })).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: 'Back to list' }));
     fireEvent.click(screen.getByRole('button', { name: /^Change in A/ }));
     await screen.findByText('Improve the save flow.');
-    fireEvent.click(screen.getByRole('button', { name: 'Check with AI' }));
+    expect(Boolean(screen.queryByRole('button', { name: 'Rebase' }))).toBe(mergeStateStatus === 'BEHIND');
+    expect(screen.getByRole('button', { name: 'Check with AI' })).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: button }));
     await waitFor(() => expect(screen.getByLabelText<HTMLSelectElement>('Workspace').value).toBe('feature-workspace'));
     fireEvent.click(screen.getByRole('button', { name: 'Open session' }));
     await waitFor(() => expect(draft).toHaveBeenCalledWith('pr-check', expect.stringContaining(task)));
     const prompt = draft.mock.calls[0]?.[1];
     expect(prompt).toContain('https://github.com/me/a/pull/4');
-    expect(prompt).toContain('Cover the failure case.');
-    expect(prompt).toContain('src/save.ts:9');
-    expect(prompt).not.toContain('Already addressed.');
+    if (button === 'Rebase') {
+      expect(native.invoke.mock.calls).toContainEqual(['session_create', expect.objectContaining({ title: 'Rebase me/a #4' })]);
+    } else {
+      expect(prompt).toContain('Cover the failure case.');
+      expect(prompt).toContain('src/save.ts:9');
+      expect(prompt).not.toContain('Already addressed.');
+    }
     expect(native.invoke).toHaveBeenCalledWith('workspace_list', { projectId: 'a', includeArchived: false });
     expect(useUiStore.getState().sessionByWorkspace['feature-workspace']).toBe('pr-check');
     expect(native.invoke.mock.calls.some(([command]) => command === 'session_prompt')).toBe(false);
