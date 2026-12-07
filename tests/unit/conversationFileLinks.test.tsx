@@ -227,7 +227,6 @@ it('opens an external Read tool path from the conversation', async () => {
     <MessageList sessionId="session" working={false} agentName="Claude" />
   </TooltipProvider></QueryClientProvider>);
 
-  fireEvent.click(screen.getByRole('button', { name: /Activity · 1 step/ }));
   fireEvent.click(screen.getByRole('link', { name: path }));
   expect(read).toHaveBeenCalledWith('session', path, true);
   await waitFor(() => expect(useFileStore.getState().tabs[0]).toMatchObject({ path, document }));
