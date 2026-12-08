@@ -392,21 +392,21 @@ pub(crate) async fn open_in_rex(
 /// argv: session name (empty = the session Rex shows), folder.
 const REX_SCRIPT: &str = r#"on run argv
   set sessionName to item 1 of argv
-  set folder to item 2 of argv
+  set folderPath to item 2 of argv
   tell application "Rex"
     activate
     if sessionName is "" then
-      run command "exec \"$SHELL\" -l" at folder
+      run command "exec \"$SHELL\" -l" at folderPath
       return
     end if
     repeat with s in sessions
       if name of s is sessionName and remote of s is false then
         show s
-        run command "exec \"$SHELL\" -l" in s at folder
+        run command "exec \"$SHELL\" -l" in s at folderPath
         return
       end if
     end repeat
-    new session named sessionName at folder
+    new session named sessionName at folderPath
   end tell
 end run"#;
 
