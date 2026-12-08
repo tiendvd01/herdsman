@@ -4,7 +4,7 @@ import { fireEvent, render, screen } from '@testing-library/react';
 import { act } from 'react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { RightPanel } from '@/components/panels/RightPanel';
-import { GitHistoryRows } from '@/components/panels/GitHistoryRows';
+import { BranchFiles, GitHistoryRows } from '@/components/panels/GitHistoryRows';
 import { materialFileIcon } from '@/components/files/materialFileIcons';
 import { WorkspaceView } from '@/components/layout/WorkspaceView';
 import { SessionView } from '@/components/conversation/SessionView';
@@ -20,7 +20,7 @@ import { useUiStore } from '@/stores/useUiStore';
 vi.mock('@/lib/api', () => ({
   api: {
     projectList: vi.fn(), filesChanged: vi.fn(), fileDiff: vi.fn(), gitHistory: vi.fn(async () => null),
-    commitChanges: vi.fn(), commitFileDiff: vi.fn(), projectCheckout: vi.fn(),
+    commitChanges: vi.fn(), commitFileDiff: vi.fn(), branchChanges: vi.fn(), branchFileDiff: vi.fn(), projectCheckout: vi.fn(),
     gitBranches: vi.fn(), projectSwitchBranch: vi.fn(),
     sessionOpen: vi.fn(async () => {}), sessionCloseView: vi.fn(async () => {}),
     sessionListModels: vi.fn(async () => ({ models: [] })),
@@ -391,6 +391,32 @@ it('expands one commit and opens independent historical diffs in workspace tabs'
   expect(screen.getAllByRole('tab', { name: /^Changes: src\/main.ts/ })).toHaveLength(3);
   fireEvent.click(second);
   expect(screen.queryByRole('list', { name: 'Files changed in bbb' })).toBeNull();
+  vi.mocked(api.branchChanges).mockResolvedValue([{ path, status: 'M', original: null }]);
+  fireEvent.contextMenu(second);
+  fireEvent.click(await screen.findByRole('menuitem', { name: 'Compare with bbb' }));
+  expect(await screen.findByText('Changes since bbb')).toBeTruthy();
+  expect(api.branchChanges).toHaveBeenCalledWith('w1', 'second');
+  fireEvent.click(screen.getByRole('button', { name: 'Back to history' }));
+  expect(screen.getByRole('button', { name: /Add file/ })).toBeTruthy();
+});
+
+it('lists branch changes and opens them as a separate diff tab', async () => {
+  const client = new QueryClient({ defaultOptions: { queries: { staleTime: Infinity, retry: false } } });
+  const path = 'src/main.ts';
+  client.setQueryData(qk.projects, [{ id: 'p1', name: 'Project' }]);
+  client.setQueryData(qk.workspaces('p1', true), [{ id: 'w1', project_id: 'p1', name: 'One' }]);
+  client.setQueryData(qk.sessions('w1'), []);
+  vi.mocked(api.branchChanges).mockResolvedValue([{ path, status: 'R', original: 'old.ts' }]);
+  vi.mocked(api.branchFileDiff).mockResolvedValue('+Branch patch');
+  render(<QueryClientProvider client={client}><TooltipProvider>
+    <WorkspaceView /><BranchFiles base={{ ref: 'main', label: 'main' }} projectId="p1" workspaceId="w1" />
+  </TooltipProvider></QueryClientProvider>);
+
+  fireEvent.click(await screen.findByRole('button', { name: /old.ts → src\/main.ts.*Renamed/ }));
+  expect(api.branchChanges).toHaveBeenCalledWith('w1', 'main');
+  expect(screen.getByRole('tab', { name: 'Changes: src/main.ts (vs main)' })).toBeTruthy();
+  expect(await screen.findByText('Branch patch')).toBeTruthy();
+  expect(api.branchFileDiff).toHaveBeenCalledWith('w1', 'main', path, 'old.ts');
 });
 
 it('highlights the old and new code inside Git diff rows while retaining row colors', async () => {

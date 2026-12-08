@@ -29,6 +29,8 @@ interface Completion {
 
 let notifyReady: Promise<boolean> | null = null;
 async function notify(title: string, body: string, sound?: string) {
+  // The plugin's macOS path uses the retired NSUserNotificationCenter and fails silently.
+  if (IS_MAC && await api.notify(title, body, !!sound).catch(() => false)) return;
   notifyReady ??= (async () => (await isPermissionGranted()) || (await requestPermission()) === 'granted')()
     .finally(() => { notifyReady = null; });
   if (await notifyReady) sendNotification({ title, body, ...(sound ? { sound } : {}) });

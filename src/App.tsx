@@ -1,5 +1,6 @@
 import { AppShell } from '@/components/layout/AppShell';
 import { CommandDialog } from '@/components/command/CommandDialog';
+import { NoteDialog } from '@/components/notes/NoteDialog';
 import { Toaster } from '@/components/ui/toast';
 import { TooltipProvider } from '@/components/ui/tooltip';
 import { useBackendEvents } from '@/lib/events';
@@ -12,6 +13,7 @@ export default function App() {
     <TooltipProvider delayDuration={300}>
       <AppShell />
       <CommandDialog />
+      <NoteDialog />
       <Toaster />
     </TooltipProvider>
   );

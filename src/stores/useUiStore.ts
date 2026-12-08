@@ -9,7 +9,7 @@ import { clampContentStep, clampZoom, CONTENT_STEP, nextZoom, normalizeCodeFontS
 export type Theme = 'system' | 'light' | 'dark';
 /** theme ids picked for Light and for Dark (built-in `light`/`paper`/`dark` or a custom theme file name). */
 export const isThemeId = (v: unknown): v is string => typeof v === 'string' && v.length > 0 && v.length <= 64;
-export type Screen = 'projects' | 'pull-requests' | 'issue-mentions' | 'slack-threads' | 'skills' | 'mcp' | 'processes' | 'settings';
+export type Screen = 'projects' | 'pull-requests' | 'issue-mentions' | 'slack-threads' | 'notes' | 'skills' | 'mcp' | 'processes' | 'settings';
 export type RightTab = 'agents' | 'files' | 'project-files' | 'history';
 
 interface LiveStatus {
@@ -48,6 +48,12 @@ interface UiState {
   completionNotifications: boolean;
   completionSound: boolean;
   githubAccount: string | null;
+  /** Model Notes asks for help (Settings → Notes). */
+  notesModel: string;
+  setNotesModel: (model: string) => void;
+  /** The Notes dialog: `{}` for today's note, `{ date }` for another day's; null when closed. */
+  noteDialog: { date?: string } | null;
+  setNoteDialog: (dialog: { date?: string } | null) => void;
   statuses: Record<string, LiveStatus>;
   viewedCompletions: Record<string, string>;
   // Transient UI state (not persisted)
@@ -203,6 +209,10 @@ export const useUiStore = create<UiState>()(
       setCompletionNotifications: (completionNotifications) => set({ completionNotifications }),
       setCompletionSound: (completionSound) => set({ completionSound }),
       setGitHubAccount: (githubAccount) => set({ githubAccount }),
+      notesModel: 'haiku',
+      setNotesModel: (notesModel) => set({ notesModel }),
+      noteDialog: null,
+      setNoteDialog: (noteDialog) => set({ noteDialog }),
       setScreen: (screen) => set({ screen, sessionLauncherOpen: false }),
       zoomIn: () => set((s) => ({ zoom: nextZoom(s.zoom, 1), zoomFlash: { kind: 'zoom', at: Date.now() } })),
       zoomOut: () => set((s) => ({ zoom: nextZoom(s.zoom, -1), zoomFlash: { kind: 'zoom', at: Date.now() } })),
@@ -262,6 +272,7 @@ export const useUiStore = create<UiState>()(
         completionNotifications: s.completionNotifications,
         completionSound: s.completionSound,
         githubAccount: s.githubAccount,
+        notesModel: s.notesModel,
         viewedCompletions: s.viewedCompletions,
       }),
     },

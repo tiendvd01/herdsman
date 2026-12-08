@@ -39,9 +39,11 @@ function parsePatch(patch: string): DiffLine[] {
 export function FileChanges({ tab }: { tab: DiffTab }) {
   const pathLabel = usePathLabel();
   const { data, isPending, isError, error } = useQuery({
-    queryKey: tab.commit ? ['commit-diff', tab.workspaceId, tab.commit.id, tab.path] : ['diff', tab.workspaceId, tab.path],
+    queryKey: tab.commit ? ['commit-diff', tab.workspaceId, tab.commit.id, tab.path]
+      : tab.base ? ['branch-diff', tab.workspaceId, tab.base.ref, tab.path] : ['diff', tab.workspaceId, tab.path],
     queryFn: () => tab.commit
       ? api.commitFileDiff(tab.workspaceId, tab.commit.id, tab.path, tab.commit.original)
+      : tab.base ? api.branchFileDiff(tab.workspaceId, tab.base.ref, tab.path, tab.base.original)
       : api.fileDiff(tab.workspaceId, tab.path),
   });
   const lines = useMemo(() => parsePatch(data ?? ''), [data]);
@@ -53,6 +55,7 @@ export function FileChanges({ tab }: { tab: DiffTab }) {
         <h2 className="min-w-0 text-xs font-medium"><TruncatedText className="block truncate">{tab.name}</TruncatedText></h2>
         {directory ? <TruncatedText className="min-w-0 truncate text-xs text-muted-foreground">{pathLabel(directory)}</TruncatedText> : null}
         {tab.commit && <code className="shrink-0 text-xs text-muted-foreground" title={tab.commit.id}>{tab.commit.shortId}</code>}
+        {tab.base && <code className="shrink-0 text-xs text-muted-foreground" title={`Compared with ${tab.base.ref}`}>vs {tab.base.label}</code>}
         <span className="flex-1" />
         {lines.length > 0 && !isError ? <DiffStat {...diffStats(lines)} /> : null}
       </header>
@@ -60,7 +63,7 @@ export function FileChanges({ tab }: { tab: DiffTab }) {
         {isPending ? <p role="status" className="flex items-center gap-2 p-3 text-xs text-muted-foreground"><Spinner />Loading changes…</p>
           : isError ? <Alert variant="destructive"><AlertDescription>{errMsg(error)}</AlertDescription></Alert>
           : lines.length === 0 ? <Empty><EmptyHeader><EmptyDescription>No changes to display.</EmptyDescription></EmptyHeader></Empty>
-          : <Diff file={tab.path} original={tab.commit?.original} lines={lines} maxHeight={100000} bare />}
+          : <Diff file={tab.path} original={tab.commit?.original ?? tab.base?.original} lines={lines} maxHeight={100000} bare />}
       </div>
     </section>
   );

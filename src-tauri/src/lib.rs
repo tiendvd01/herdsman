@@ -6,6 +6,7 @@ mod project_codegraph;
 mod project_skills;
 mod mcp;
 mod slack;
+mod notes;
 mod workspace_mcp;
 mod diagnostics;
 pub mod secrets;
@@ -137,17 +138,107 @@ fn set_dock_icon() {
     }
 }
 
+/// An unbundled tauri dev binary has no notification identity of its own, and
+/// `UNUserNotificationCenter` raises an exception without one.
+#[cfg(target_os = "macos")]
+fn running_from_app_bundle() -> bool {
+    std::env::current_exe().is_ok_and(|executable| {
+        executable.ancestors().nth(3).and_then(|p| p.extension()) == Some(std::ffi::OsStr::new("app"))
+    })
+}
+
+#[cfg(target_os = "macos")]
+mod mac_notifications {
+    use objc2::rc::Retained;
+    use objc2::runtime::{NSObject, NSObjectProtocol, ProtocolObject};
+    use objc2::{define_class, msg_send, AllocAnyThread};
+    use objc2_user_notifications::{
+        UNNotification, UNNotificationPresentationOptions, UNUserNotificationCenter, UNUserNotificationCenterDelegate,
+    };
+    use std::sync::OnceLock;
+
+    define_class!(
+        // Without a delegate macOS drops notifications while the app is frontmost.
+        #[unsafe(super(NSObject))]
+        #[name = "HerdsmanNotificationDelegate"]
+        struct Delegate;
+
+        unsafe impl NSObjectProtocol for Delegate {}
+
+        unsafe impl UNUserNotificationCenterDelegate for Delegate {
+            #[unsafe(method(userNotificationCenter:willPresentNotification:withCompletionHandler:))]
+            fn will_present(
+                &self,
+                _center: &UNUserNotificationCenter,
+                _notification: &UNNotification,
+                handler: &block2::DynBlock<dyn Fn(UNNotificationPresentationOptions)>,
+            ) {
+                handler.call((UNNotificationPresentationOptions::Banner
+                    | UNNotificationPresentationOptions::List
+                    | UNNotificationPresentationOptions::Sound,));
+            }
+        }
+    );
+
+    struct Held(Retained<Delegate>);
+    // The delegate holds no state; it only has to outlive the center's weak reference.
+    unsafe impl Send for Held {}
+    unsafe impl Sync for Held {}
+    static DELEGATE: OnceLock<Held> = OnceLock::new();
+
+    pub fn install_delegate(center: &UNUserNotificationCenter) {
+        let held = DELEGATE.get_or_init(|| Held(unsafe { msg_send![Delegate::alloc(), init] }));
+        center.setDelegate(Some(ProtocolObject::from_ref(&*held.0)));
+    }
+}
+
+/// Shows a notification through `UNUserNotificationCenter`. Returns false when the app is not
+/// bundled, so the caller can fall back to the notification plugin.
+#[tauri::command]
+fn notify(title: String, body: String, sound: bool) -> bool {
+    #[cfg(target_os = "macos")]
+    {
+        use block2::RcBlock;
+        use objc2_foundation::{NSError, NSString};
+        use objc2_user_notifications::{
+            UNMutableNotificationContent, UNNotificationRequest, UNNotificationSound, UNUserNotificationCenter,
+        };
+
+        if !running_from_app_bundle() {
+            return false;
+        }
+        let center = UNUserNotificationCenter::currentNotificationCenter();
+        mac_notifications::install_delegate(&center);
+        let content = UNMutableNotificationContent::new();
+        content.setTitle(&NSString::from_str(&title));
+        content.setBody(&NSString::from_str(&body));
+        if sound {
+            content.setSound(Some(&UNNotificationSound::defaultSound()));
+        }
+        let id = NSString::from_str(&store::new_id());
+        let request = UNNotificationRequest::requestWithIdentifier_content_trigger(&id, &content, None);
+        let on_result = RcBlock::new(|error: *mut NSError| {
+            if !error.is_null() {
+                eprintln!("[herdsman] could not deliver macOS notification: {:?}", unsafe { &*error });
+            }
+        });
+        center.addNotificationRequest_withCompletionHandler(&request, Some(&on_result));
+        true
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = (title, body, sound);
+        false
+    }
+}
+
 #[cfg(target_os = "macos")]
 fn request_notification_permission() {
     use block2::RcBlock;
     use objc2_foundation::NSError;
     use objc2_user_notifications::{UNAuthorizationOptions, UNUserNotificationCenter};
 
-    // An unbundled tauri dev binary has no notification identity of its own.
-    let Ok(executable) = std::env::current_exe() else { return };
-    if executable.ancestors().nth(3).and_then(|p| p.extension())
-        != Some(std::ffi::OsStr::new("app"))
-    {
+    if !running_from_app_bundle() {
         return;
     }
 
@@ -362,6 +453,9 @@ pub fn run() {
             slack::slack_thread_remove,
             slack::slack_thread_messages,
             slack::slack_translate,
+            notes::notes_list,
+            notes::note_remove,
+            notes::note_append,
             mcp::mcp_server_save,
             mcp::mcp_server_remove,
             mcp::mcp_project_toggle,
@@ -437,6 +531,8 @@ pub fn run() {
             commands::files::git_history,
             commands::files::git_commit_changes,
             commands::files::git_commit_file_diff,
+            commands::files::git_branch_changes,
+            commands::files::git_branch_file_diff,
             commands::files::files_changed,
             commands::files::project_files_changed,
             commands::files::file_diff,
@@ -453,6 +549,7 @@ pub fn run() {
             commands::files::project_file_save,
             commands::files::project_markdown_download,
             notifications_request_permission,
+            notify,
             exit_after_file_review,
             set_shortcut_accelerators,
         ])

@@ -97,6 +97,10 @@ it('creates a new workspace with an editable draft and sends no prompt', async (
   await screen.findByRole('option', { name: 'App' });
   const open = screen.getByRole<HTMLButtonElement>('button', { name: 'Open session' });
   expect(screen.queryByLabelText('Workspace')).toBeNull();
+  fireEvent.change(screen.getByLabelText('Open in'), { target: { value: 'existing' } });
+  expect(screen.getByLabelText('Workspace')).toBeTruthy();
+  fireEvent.change(screen.getByLabelText('Open in'), { target: { value: 'new' } });
+  expect(screen.queryByLabelText('Workspace')).toBeNull();
   fireEvent.change(screen.getByLabelText('Engine'), { target: { value: 'codex' } });
   fireEvent.click(open);
   expect((await screen.findByRole('alert')).textContent).toContain('GitHub is unavailable');

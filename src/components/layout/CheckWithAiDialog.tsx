@@ -18,7 +18,7 @@ export function promptExcerpt(text: string, limit: number) {
 export function CheckWithAiDialog({
   repository, number, title, projectId, preferredBranch, action = 'Check', newWorkspace = false, getPrompt, onClose, onReturnFocus,
 }: {
-  /** Create a fresh workspace in the chosen project instead of reusing one. */
+  /** Start with "New workspace" selected; the user can still switch to an existing one. */
   newWorkspace?: boolean;
   repository: string;
   number: number;
@@ -51,21 +51,24 @@ export function CheckWithAiDialog({
     ? preferredWorkspace : available.find(({ id }) => id === chosenWorkspace);
   const projectOptions = projects.data?.filter((project) => !project.missing) ?? [];
   const [chosenProject, setChosenProject] = useState<string>();
-  const project = projectOptions.find(({ id }) => id === (chosenProject ?? currentProject))
+  const project = projectOptions.find(({ id }) => id === (chosenProject ?? projectId ?? currentProject))
     ?? (chosenProject === undefined && projectOptions.length === 1 ? projectOptions[0] : undefined);
   const [engine, setEngine] = useState<'claude' | 'codex'>('claude');
   const [pending, setPending] = useState(false);
   const [failure, setFailure] = useState<string>();
   const inFlight = useRef(false);
 
+  const [mode, setMode] = useState<'existing' | 'new'>(newWorkspace ? 'new' : 'existing');
+  const createNew = mode === 'new';
+
   async function openSession() {
-    if ((newWorkspace ? !project : !workspace) || inFlight.current) return;
+    if ((createNew ? !project : !workspace) || inFlight.current) return;
     inFlight.current = true;
     setPending(true);
     setFailure(undefined);
     try {
       const prompt = await getPrompt();
-      if (newWorkspace) {
+      if (createNew) {
         const created = await api.workspaceCreate({
           projectId: project!.id, name: `${action} ${repository} #${number}`, dir: { kind: 'project' }, engine,
         });
@@ -101,7 +104,12 @@ export function CheckWithAiDialog({
       }}>
         <DialogHeader title={action === 'Rebase' ? 'Rebase' : 'Check with AI'} description={`${repository} #${number} · ${title}`} />
         <div className="flex flex-col gap-2">
-          {newWorkspace ? (<>
+          <Label htmlFor="ai-check-target">Open in</Label>
+          <NativeSelect id="ai-check-target" value={mode} disabled={pending} onChange={(event) => setMode(event.target.value === 'new' ? 'new' : 'existing')}>
+            <option value="existing">Existing workspace</option>
+            <option value="new">New workspace</option>
+          </NativeSelect>
+          {createNew ? (<>
           <Label htmlFor="ai-check-project">Project</Label>
           <NativeSelect id="ai-check-project" value={project?.id ?? ''} disabled={pending || !projectOptions.length} onChange={(event) => setChosenProject(event.target.value)}>
             <option value="" disabled>{projects.isPending ? 'Loading projects…' : 'Choose a project'}</option>
@@ -124,11 +132,11 @@ export function CheckWithAiDialog({
           </NativeSelect>
         </div>
         {loadError && <Alert variant="destructive"><AlertDescription>Could not load workspaces.</AlertDescription></Alert>}
-        {!newWorkspace && !loading && !loadError && !available.length && <p className="text-sm text-muted-foreground">Add an active workspace in Projects to continue.</p>}
+        {!createNew && !loading && !loadError && !available.length && <p className="text-sm text-muted-foreground">Add an active workspace in Projects to continue.</p>}
         {failure && <Alert variant="destructive"><AlertDescription>{failure}</AlertDescription></Alert>}
         <DialogFooter>
           <Button variant="outline" disabled={pending} onClick={onClose}>Cancel</Button>
-          <Button disabled={(newWorkspace ? !project : !workspace) || pending} onClick={() => void openSession()}>
+          <Button disabled={(createNew ? !project : !workspace) || pending} onClick={() => void openSession()}>
             {pending ? 'Preparing session…' : 'Open session'}
           </Button>
         </DialogFooter>

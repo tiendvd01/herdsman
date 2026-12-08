@@ -51,6 +51,18 @@ pub async fn git_commit_file_diff(st: St<'_>, workspace_id: String, commit: Stri
 }
 
 #[tauri::command]
+pub async fn git_branch_changes(st: St<'_>, workspace_id: String, base: String) -> AppResult<Vec<git::Change>> {
+    let ws = store::workspace_get(&st.db.lock(), &workspace_id)?;
+    git::branch_changes(Path::new(&ws.work_dir), &base).await
+}
+
+#[tauri::command]
+pub async fn git_branch_file_diff(st: St<'_>, workspace_id: String, base: String, path: String, original: Option<String>) -> AppResult<String> {
+    let ws = store::workspace_get(&st.db.lock(), &workspace_id)?;
+    git::branch_file_diff(Path::new(&ws.work_dir), &base, &path, original.as_deref()).await
+}
+
+#[tauri::command]
 pub async fn project_files_changed(st: St<'_>, project_id: String, workspace_id: Option<String>) -> AppResult<Vec<ChangedFile>> {
     let root = file_root(&st.db.lock(), &project_id, workspace_id.as_deref())?;
     Ok(git::project_changed_files(Path::new(&root)).await?.into_iter()

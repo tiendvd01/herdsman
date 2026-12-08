@@ -1,15 +1,16 @@
-import { useId, useState } from 'react';
-import { useQuery } from '@tanstack/react-query';
-import { Cloud, GitBranch } from 'lucide-react';
+import { useId, useRef, useState } from 'react';
+import { useQuery, type UseQueryResult } from '@tanstack/react-query';
+import { Cloud, GitBranch, GitCompare } from 'lucide-react';
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
 import { fileRow, gitStatusMarker, gitStatusPresentation } from '@/components/files/fileRows';
 import { materialFileIcon } from '@/components/files/materialFileIcons';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { TruncatedText } from '@/components/ui/truncated-text';
 import { api, errMsg } from '@/lib/api';
-import type { GitCommit } from '@/lib/types';
+import type { ChangedFile, GitCommit } from '@/lib/types';
 import { cn } from '@/lib/utils';
-import { useFileStore } from '@/stores/useFileStore';
+import { useFileStore, type DiffTab } from '@/stores/useFileStore';
 
 const COLUMN = 12;
 const ROW = 28;
@@ -30,16 +31,49 @@ function availableColor(lanes: readonly (Lane | null)[], lane: number) {
 }
 
 function CommitFiles({ commit, projectId, workspaceId }: { commit: GitCommit; projectId: string | null; workspaceId: string }) {
-  const { data, isPending, isError, error } = useQuery({
+  const query = useQuery({
     queryKey: ['commit-changes', workspaceId, commit.id],
     queryFn: () => api.commitChanges(workspaceId, commit.id),
     staleTime: Infinity,
   });
-  if (isPending) return <p role="status" className="px-2 py-1 text-muted-foreground">Loading commit changes…</p>;
+  return (
+    <ChangeList query={query} label={`Files changed in ${commit.short_id}`} loading="Loading commit changes…"
+      projectId={projectId} workspaceId={workspaceId}
+      open={(_, original) => ({ commit: { id: commit.id, shortId: commit.short_id, original } })} />
+  );
+}
+
+export type CompareTarget = { ref: string; label: string };
+
+/** Files that changed on HEAD since it forked from `base`, like a pull request. */
+export function BranchFiles({ base, projectId, workspaceId }: { base: CompareTarget; projectId: string | null; workspaceId: string }) {
+  const query = useQuery({
+    queryKey: ['branch-changes', workspaceId, base.ref],
+    queryFn: () => api.branchChanges(workspaceId, base.ref),
+    refetchInterval: 5000,
+  });
+  return (
+    <ChangeList query={query} label={`Files changed since ${base.label}`} loading="Loading branch changes…"
+      projectId={projectId} workspaceId={workspaceId}
+      open={(_, original) => ({ base: { ...base, original } })} />
+  );
+}
+
+type ChangeTarget = { commit?: DiffTab['commit']; base?: DiffTab['base'] };
+
+function ChangeList({ query: { data, isPending, isError, error }, label, loading, projectId, workspaceId, open }: {
+  query: UseQueryResult<(ChangedFile & { original: string | null })[]>;
+  label: string;
+  loading: string;
+  projectId: string | null;
+  workspaceId: string;
+  open: (path: string, original: string | undefined) => ChangeTarget;
+}) {
+  if (isPending) return <p role="status" className="px-2 py-1 text-muted-foreground">{loading}</p>;
   if (isError) return <p role="alert" className="px-2 py-1 break-words text-destructive">{errMsg(error)}</p>;
   if (!data.length) return <p className="px-2 py-1 text-muted-foreground">No files changed.</p>;
   return (
-    <ul aria-label={`Files changed in ${commit.short_id}`}>
+    <ul aria-label={label}>
       {data.map(({ path, status, original }) => {
         const slash = path.lastIndexOf('/');
         const name = path.slice(slash + 1);
@@ -52,9 +86,9 @@ function CommitFiles({ commit, projectId, workspaceId }: { commit: GitCommit; pr
               title={title} aria-label={`Changes for ${title}, Git status ${status}: ${change.label}`}
               disabled={!projectId}
               onClick={() => {
-                if (projectId) useFileStore.getState().openDiff(projectId, workspaceId, path, {
-                  id: commit.id, shortId: commit.short_id, original: original ?? undefined,
-                });
+                if (!projectId) return;
+                const { commit, base } = open(path, original ?? undefined);
+                useFileStore.getState().openDiff(projectId, workspaceId, path, commit, base);
               }}>
               <img src={materialFileIcon(name, false)} alt="" className="size-4 shrink-0" />
               <span className="min-w-0 truncate">{name}</span>
@@ -68,10 +102,17 @@ function CommitFiles({ commit, projectId, workspaceId }: { commit: GitCommit; pr
   );
 }
 
-export function GitHistoryRows({ commits, projectId, workspaceId }: {
-  commits: GitCommit[]; projectId: string | null; workspaceId: string;
+export function GitHistoryRows({ commits, projectId, workspaceId, onCompare }: {
+  commits: GitCommit[]; projectId: string | null; workspaceId: string; onCompare?: (target: CompareTarget) => void;
 }) {
   const [expanded, setExpanded] = useState<string | null>(null);
+  const [menu, setMenu] = useState<CompareTarget & { x: number; y: number }>();
+  const menuRow = useRef<HTMLButtonElement | null>(null);
+  function openMenu(commit: GitCommit, element: HTMLButtonElement, x: number, y: number) {
+    const branch = commit.branches?.find(({ remote }) => !remote)?.name;
+    menuRow.current = element;
+    setMenu({ ref: branch ?? commit.id, label: branch ?? commit.short_id, x, y });
+  }
   const detailsId = useId();
   const visible = new Set(commits.map((commit) => commit.id));
   const lanes: (Lane | null)[] = [];
@@ -102,10 +143,21 @@ export function GitHistoryRows({ commits, projectId, workspaceId }: {
     <ul aria-label="Commit history" className="rounded-md">
       {rows.map(({ commit, incoming, lane, color, parents, through }) => (
         <li key={commit.id} className="px-2 text-xs">
-          <div className="flex h-7 items-center gap-2">
-            <Button variant="ghost" size="xs" className="min-w-0 flex-1 justify-start gap-2 px-0 font-normal"
+          <div className="group -mx-1 flex h-7 items-center gap-2 rounded-md px-1 hover:bg-accent has-[button:active]:bg-accent">
+            <Button variant="ghost" size="xs"
+              className="min-w-0 flex-1 justify-start gap-2 px-0 font-normal hover:bg-transparent active:bg-transparent group-hover:text-accent-foreground"
               aria-expanded={expanded === commit.id} aria-controls={expanded === commit.id ? detailsId : undefined}
-              onClick={() => setExpanded(expanded === commit.id ? null : commit.id)}>
+              onClick={() => setExpanded(expanded === commit.id ? null : commit.id)}
+              onContextMenu={onCompare && ((event) => {
+                event.preventDefault();
+                openMenu(commit, event.currentTarget, event.clientX, event.clientY);
+              })}
+              onKeyDown={onCompare && ((event) => {
+                if (event.key !== 'ContextMenu' && !(event.shiftKey && event.key === 'F10')) return;
+                event.preventDefault();
+                const { left, bottom } = event.currentTarget.getBoundingClientRect();
+                openMenu(commit, event.currentTarget, left, bottom);
+              })}>
               <svg aria-hidden="true" width={width} height={ROW} style={{ width, height: ROW }} className="shrink-0 overflow-visible">
                 {through.map((path) => (
                   <path key={path.lane} d={`M ${x(path.lane)} 0 V ${ROW}`} stroke={path.color} />
@@ -123,8 +175,13 @@ export function GitHistoryRows({ commits, projectId, workspaceId }: {
               <span role="group" aria-label="Branch tips" tabIndex={commit.branches.length > 1 ? 0 : undefined}
                 className="flex max-w-[55%] min-w-0 items-center gap-1 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
                 {commit.branches.map(({ name, remote }) => (
-                  <Badge key={`${remote}:${name}`} variant={remote ? 'muted' : 'outline'}
-                    className="max-w-full rounded-full" title={name}>
+                  <Badge key={`${remote}:${name}`} variant="outline"
+                    className="max-w-full rounded-full font-medium" title={name}
+                    style={{
+                      color,
+                      borderColor: `color-mix(in srgb, ${color} ${remote ? 35 : 60}%, transparent)`,
+                      backgroundColor: `color-mix(in srgb, ${color} ${remote ? 8 : 18}%, transparent)`,
+                    }}>
                     {remote ? <Cloud aria-hidden="true" /> : <GitBranch aria-hidden="true" />}
                     <span className="truncate">{name}</span>
                   </Badge>
@@ -144,6 +201,19 @@ export function GitHistoryRows({ commits, projectId, workspaceId }: {
           )}
         </li>
       ))}
+      <DropdownMenu open={!!menu} onOpenChange={(open) => { if (!open) setMenu(undefined); }}>
+        <DropdownMenuTrigger aria-hidden="true" tabIndex={-1} className="pointer-events-none fixed size-0"
+          style={{ left: menu?.x, top: menu?.y }} />
+        <DropdownMenuContent sideOffset={0} onCloseAutoFocus={(event) => {
+          event.preventDefault();
+          menuRow.current?.focus();
+        }}>
+          <DropdownMenuItem onSelect={() => { if (menu) onCompare?.({ ref: menu.ref, label: menu.label }); }}>
+            <GitCompare aria-hidden="true" />
+            Compare with {menu?.label}
+          </DropdownMenuItem>
+        </DropdownMenuContent>
+      </DropdownMenu>
     </ul>
   );
 }

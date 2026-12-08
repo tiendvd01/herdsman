@@ -464,13 +464,13 @@ function WorkspacePane({ project, ws, visible }: { project: Project; ws?: Worksp
         <div key={key} {...tabReorder.row(reorderKey(key))} className={cn(tabFrame, tabReorder.indicator, selected && selectedTabFrame)}>
           <Button variant={selected ? 'ghost' : 'muted'} size="xs" ref={selected ? activeFileTab : undefined}
             {...tabReorder.item(reorderKey(key))}
-            role="tab" aria-selected={selected} title={diff.commit ? `${pathLabel(diff.path)} (${diff.commit.id})` : pathLabel(diff.path)}
-            aria-label={`Changes: ${pathLabel(diff.path)}${diff.commit ? ` (${diff.commit.shortId})` : ''}`}
+            role="tab" aria-selected={selected} title={diff.commit ? `${pathLabel(diff.path)} (${diff.commit.id})` : diff.base ? `${pathLabel(diff.path)} (vs ${diff.base.label})` : pathLabel(diff.path)}
+            aria-label={`Changes: ${pathLabel(diff.path)}${diff.commit ? ` (${diff.commit.shortId})` : diff.base ? ` (vs ${diff.base.label})` : ''}`}
             id={domId(key, 'tab')} aria-controls={domId(key, 'panel')}
             tabIndex={selected ? 0 : -1} className={tabTrigger}
             onClick={() => useFileStore.getState().activate(project.id, diff.id)}>
             <FileDiff data-icon="inline-start" />
-            <TruncatedText className="truncate">{diff.name}{diff.commit ? ` · ${diff.commit.shortId}` : ''}</TruncatedText>
+            <TruncatedText className="truncate">{diff.name}{diff.commit ? ` · ${diff.commit.shortId}` : diff.base ? ` · vs ${diff.base.label}` : ''}</TruncatedText>
           </Button>
           <Button variant="muted" size="icon-sm" data-close-tab aria-label={`Close changes for ${pathLabel(diff.path)}`}
             onClick={() => closeDiff(diff.id)} tabIndex={selected ? 0 : -1} className={tabClose}>

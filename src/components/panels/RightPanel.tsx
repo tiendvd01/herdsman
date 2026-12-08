@@ -8,8 +8,8 @@ import { TruncatedText } from '@/components/ui/truncated-text';
 import { Tooltip } from '@/components/ui/tooltip';
 import { HistoryPanel } from '@/components/history/HistoryPanel';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { useLayoutEffect, useRef, useState, type KeyboardEvent } from 'react';
-import { Bot, ChevronDown, ChevronRight, FolderTree, GitBranch, History, Maximize2, Minimize2, RefreshCw } from 'lucide-react';
+import { useId, useLayoutEffect, useRef, useState, type KeyboardEvent } from 'react';
+import { Bot, ChevronDown, ChevronRight, ChevronUp, FolderTree, GitBranch, GitCompare, History, Maximize2, Minimize2, RefreshCw, X } from 'lucide-react';
 import { api, errMsg } from '@/lib/api';
 import { qk, useProjects, useSessions, useWorkspaces } from '@/lib/queries';
 import type { AgentNode, ChangedFile, SessionStatus } from '@/lib/types';
@@ -37,12 +37,13 @@ const TABS: { id: RightTab; label: string; Icon: typeof Bot }[] = [
   { id: 'history', label: 'History', Icon: History },
 ];
 
-import { GitHistoryRows } from './GitHistoryRows';
+import { BranchFiles, GitHistoryRows, type CompareTarget } from './GitHistoryRows';
 
 const rightPanelHeader = cn(filePanelHeader, 'box-content h-9');
 
 export function RightPanel() {
   const [graphRatio, setGraphRatio] = useState(0.5);
+  const [graphOpen, setGraphOpen] = useState(true);
   const tab = useUiStore((s) => s.rightTab);
   const open = useUiStore((s) => s.rightOpen);
   const visible = useUiStore((s) => s.screen === 'projects');
@@ -104,7 +105,7 @@ export function RightPanel() {
             </Button>
           </div>
           <TabsContent value="agents" className="min-h-0 flex-1 overflow-y-auto">{tab === 'agents' && <AgentsPanel key={sessionId} sessionId={sessionId} />}</TabsContent>
-          <TabsContent value="files" className="flex min-h-0 flex-1 flex-col overflow-hidden data-[state=inactive]:hidden">{tab === 'files' && <GitPanel projectId={projectId} workspaceId={workspaceId} graphRatio={graphRatio} setGraphRatio={setGraphRatio} />}</TabsContent>
+          <TabsContent value="files" className="flex min-h-0 flex-1 flex-col overflow-hidden data-[state=inactive]:hidden">{tab === 'files' && <GitPanel projectId={projectId} workspaceId={workspaceId} graphRatio={graphRatio} setGraphRatio={setGraphRatio} graphOpen={graphOpen} setGraphOpen={setGraphOpen} />}</TabsContent>
           <TabsContent value="project-files" className="flex min-h-0 flex-1 flex-col overflow-y-auto data-[state=inactive]:hidden">
             {tab === 'project-files' && (
               <section aria-label="Files" className="flex min-h-0 flex-1 flex-col">
@@ -359,11 +360,13 @@ function ChangedDirectoryRows({ directory, renderFile }: {
   );
 }
 
-function GitPanel({ projectId, workspaceId, graphRatio, setGraphRatio }: {
+function GitPanel({ projectId, workspaceId, graphRatio, setGraphRatio, graphOpen, setGraphOpen }: {
   projectId: string | null;
   workspaceId: string | null;
   graphRatio: number;
   setGraphRatio: (ratio: number) => void;
+  graphOpen: boolean;
+  setGraphOpen: (open: boolean) => void;
 }) {
   const panel = useRef<HTMLDivElement>(null);
   const [height, setHeight] = useState(0);
@@ -385,39 +388,64 @@ function GitPanel({ projectId, workspaceId, graphRatio, setGraphRatio }: {
     <div ref={panel} className="flex min-h-0 flex-1 flex-col">
       <ChangesPanel projectId={projectId} workspaceId={workspaceId} />
       <div className="relative min-h-0 shrink-0 border-t border-border"
-        style={{ height: height ? graphHeight : '50%' }}>
-        <ResizeHandle side="right" orientation="horizontal" label="Resize Git Graph"
-          value={graphHeight} min={min} max={max}
-          onChange={(px) => { if (height) setGraphRatio(px / height); }}
-          onReset={() => setGraphRatio(0.5)}
-        />
-        <GitHistoryPanel key={workspaceId} projectId={projectId} workspaceId={workspaceId} />
+        style={{ height: graphOpen ? (height ? graphHeight : '50%') : undefined }}>
+        {graphOpen && (
+          <ResizeHandle side="right" orientation="horizontal" label="Resize Git Graph"
+            value={graphHeight} min={min} max={max}
+            onChange={(px) => { if (height) setGraphRatio(px / height); }}
+            onReset={() => setGraphRatio(0.5)}
+          />
+        )}
+        <GitHistoryPanel key={workspaceId} projectId={projectId} workspaceId={workspaceId}
+          open={graphOpen} setOpen={setGraphOpen} />
       </div>
     </div>
   );
 }
 
-function GitHistoryPanel({ projectId, workspaceId }: { projectId: string | null; workspaceId: string | null }) {
+function GitHistoryPanel({ projectId, workspaceId, open, setOpen }: {
+  projectId: string | null;
+  workspaceId: string | null;
+  open: boolean;
+  setOpen: (open: boolean) => void;
+}) {
+  const id = useId();
+  const Chevron = open ? ChevronDown : ChevronUp;
+  const [compare, setCompare] = useState<CompareTarget | null>(null);
   const { data, isPending, error } = useQuery({
     queryKey: qk.gitHistory(workspaceId ?? ''),
     queryFn: () => api.gitHistory(workspaceId!),
-    enabled: !!workspaceId,
+    enabled: !!workspaceId && open && !compare,
     refetchInterval: 5000,
   });
   return (
     <section aria-label="Git Graph" className="flex h-full min-h-0 flex-col">
       <div className={rightPanelHeader}>
         <GitBranch className="size-4 shrink-0 text-muted-foreground" />
-        <h2 className="text-xs font-medium">Git Graph</h2>
+        <h2 className="min-w-0 flex-1 text-xs font-medium">Git Graph</h2>
+        <Button variant="ghost" size="icon-sm" aria-label="Git Graph" aria-expanded={open} aria-controls={id}
+          title={open ? 'Collapse Git Graph' : 'Expand Git Graph'} onClick={() => setOpen(!open)}>
+          <Chevron aria-hidden="true" />
+        </Button>
       </div>
-      <div className="min-h-0 flex-1 overflow-auto px-2 py-2">
+      <div id={id} hidden={!open} className="min-h-0 flex-1 overflow-auto px-2 py-2">
         {!workspaceId ? <Empty>Select a workspace to view Git history.</Empty>
+          : compare ? <>
+            <div className="flex h-7 items-center gap-2 px-2 text-xs text-muted-foreground">
+              <GitCompare className="size-3.5 shrink-0" aria-hidden="true" />
+              <TruncatedText className="min-w-0 flex-1 truncate" title={compare.ref}>Changes since {compare.label}</TruncatedText>
+              <Button variant="ghost" size="icon-sm" aria-label="Back to history" title="Back to history" onClick={() => setCompare(null)}>
+                <X aria-hidden="true" />
+              </Button>
+            </div>
+            <BranchFiles base={compare} projectId={projectId} workspaceId={workspaceId} />
+          </>
           : isPending ? <Loading />
           : error ? <LoadError error={error} />
           : data === null ? <Empty>This workspace is not in a Git repository.</Empty>
           : !data?.commits.length ? <Empty>No commits yet.</Empty>
           : <>
-            <GitHistoryRows commits={data.commits} projectId={projectId} workspaceId={workspaceId!} />
+            <GitHistoryRows commits={data.commits} projectId={projectId} workspaceId={workspaceId!} onCompare={setCompare} />
             {data.truncated && (
               <p className="px-2 py-2 text-xs text-muted-foreground">Showing the latest {data.commits.length} commits.</p>
             )}
@@ -438,7 +466,7 @@ function ChangesPanel({ projectId, workspaceId }: { projectId: string | null; wo
   const treeView = useUiStore((state) => state.gitTreeView);
   const toggleTreeView = useUiStore((state) => state.toggleGitTreeView);
   const activePath = useFileStore((state) => state.diffs.find((diff) =>
-    !diff.commit && diff.workspaceId === workspaceId && diff.id === state.active[diff.projectId])?.path);
+    !diff.commit && !diff.base && diff.workspaceId === workspaceId && diff.id === state.active[diff.projectId])?.path);
 
   function renderFile({ path, status }: ChangedFile) {
     const name = path.slice(path.lastIndexOf('/') + 1);

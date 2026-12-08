@@ -316,7 +316,10 @@ async fn commit_diff_output(dir: &Path, commit: &str, options: &[&str], paths: &
 }
 
 pub async fn commit_changes(dir: &Path, commit: &str) -> AppResult<Vec<Change>> {
-    let output = commit_diff_output(dir, commit, &["--name-status", "-z"], &[]).await?;
+    parse_name_status(&commit_diff_output(dir, commit, &["--name-status", "-z"], &[]).await?)
+}
+
+fn parse_name_status(output: &str) -> AppResult<Vec<Change>> {
     let mut fields = output.split_terminator('\0');
     let mut changes = Vec::new();
     let missing_path = || AppError::new("git", "Could not read commit changes.");
@@ -332,10 +335,38 @@ pub async fn commit_changes(dir: &Path, commit: &str) -> AppResult<Vec<Change>> 
 }
 
 pub async fn commit_file_diff(dir: &Path, commit: &str, path: &str, original: Option<&str>) -> AppResult<String> {
-    let paths: Vec<_> = [Some(path), original].into_iter().flatten()
-        .map(|path| format!(":(top,literal){path}"))
-        .collect();
-    commit_diff_output(dir, commit, &["--patch"], &paths).await
+    commit_diff_output(dir, commit, &["--patch"], &literal_paths(path, original)).await
+}
+
+fn literal_paths(path: &str, original: Option<&str>) -> Vec<String> {
+    [Some(path), original].into_iter().flatten().map(|path| format!(":(top,literal){path}")).collect()
+}
+
+/// Diffs HEAD against the point where it forked from `base` (a local branch or a full commit ID), like a pull request.
+async fn branch_diff_output(dir: &Path, base: &str, options: &[&str], paths: &[String]) -> AppResult<String> {
+    let base_ref = if matches!(base.len(), 40 | 64) && base.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+        base.to_owned()
+    } else if !base.starts_with('-') && branches(dir).await?.iter().any(|name| name == base) {
+        format!("refs/heads/{base}")
+    } else {
+        return Err(AppError::new("branch_unavailable", format!("Branch '{base}' is no longer available")));
+    };
+    let fork = git(dir, &["merge-base", &base_ref, "HEAD"]).await?;
+    let mut args = vec![
+        "diff", "--no-relative", "--no-ext-diff", "--no-textconv", "--no-color", "--find-renames",
+    ];
+    args.extend_from_slice(options);
+    args.extend([fork.trim(), "HEAD", "--"]);
+    args.extend(paths.iter().map(String::as_str));
+    git(dir, &args).await
+}
+
+pub async fn branch_changes(dir: &Path, base: &str) -> AppResult<Vec<Change>> {
+    parse_name_status(&branch_diff_output(dir, base, &["--name-status", "-z"], &[]).await?)
+}
+
+pub async fn branch_file_diff(dir: &Path, base: &str, path: &str, original: Option<&str>) -> AppResult<String> {
+    branch_diff_output(dir, base, &["--patch"], &literal_paths(path, original)).await
 }
 
 async fn changes(dir: &Path) -> AppResult<Vec<Change>> {
@@ -716,6 +747,29 @@ mod tests {
         git(root, &["mv", "README.md", "signed off.md"]).await.unwrap();
         assert!(changed_files(root).await.unwrap().contains(&("R".into(), "signed off.md".into())));
         assert!(file_diff(root, "signed off.md").await.unwrap().contains("rename from README.md"));
+    }
+
+    #[tokio::test]
+    async fn branch_changes_compare_head_with_its_fork_point() {
+        let repo = init_repo().await;
+        let root = repo.path();
+        let base = current_branch(root).await.unwrap();
+        git(root, &["switch", "-c", "topic"]).await.unwrap();
+        std::fs::write(root.join("topic.md"), "topic\n").unwrap();
+        git(root, &["add", "."]).await.unwrap();
+        git(root, &["commit", "-m", "topic"]).await.unwrap();
+        git(root, &["switch", &base]).await.unwrap();
+        std::fs::write(root.join("base.md"), "base\n").unwrap();
+        git(root, &["add", "."]).await.unwrap();
+        git(root, &["commit", "-m", "base"]).await.unwrap();
+        git(root, &["switch", "topic"]).await.unwrap();
+
+        let changes = branch_changes(root, &base).await.unwrap();
+        assert_eq!(changes.iter().map(|c| (&*c.status, &*c.path)).collect::<Vec<_>>(), [("A", "topic.md")]);
+        assert!(branch_file_diff(root, &base, "topic.md", None).await.unwrap().contains("+topic"));
+        assert!(branch_changes(root, "missing").await.is_err());
+        let base_commit = git(root, &["rev-parse", &base]).await.unwrap();
+        assert_eq!(branch_changes(root, base_commit.trim()).await.unwrap().len(), 1);
     }
 
     #[test]

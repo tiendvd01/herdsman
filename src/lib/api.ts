@@ -122,6 +122,15 @@ export interface SlackTokenStatus {
   error: string | null;
 }
 
+export interface Note {
+  id: string;
+  /** Local day, YYYY-MM-DD; one note per day, and its title. */
+  noteDate: string;
+  body: string;
+  createdAt: number;
+  updatedAt: number;
+}
+
 export interface SlackThread {
   id: string;
   channel: string;
@@ -292,6 +301,11 @@ export const api = {
   slackTokenStatus: () => invoke<SlackTokenStatus>('slack_token_status'),
   slackTokenSave: (token: string) => invoke<SlackTokenStatus>('slack_token_save', { token }),
   slackTokenRemove: () => invoke<void>('slack_token_remove'),
+  notesList: () => invoke<Note[]>('notes_list'),
+  noteRemove: (id: string) => invoke<void>('note_remove', { id }),
+  /** Claude writes what `instruction` asks for as bullets and adds them to the end of that day's note. */
+  noteAppend: (noteDate: string, instruction: string, model: string) =>
+    invoke<Note>('note_append', { noteDate, instruction, model }),
   slackThreads: () => invoke<SlackThread[]>('slack_threads'),
   slackThreadAdd: (link: string) => invoke<SlackThread>('slack_thread_add', { link }),
   slackThreadRemove: (id: string) => invoke<void>('slack_thread_remove', { id }),
@@ -302,6 +316,7 @@ export const api = {
   terminalFontData: (family: string) => invoke<ArrayBuffer>('terminal_font_data', { family }),
   themeFiles: () => invoke<ThemeFile[]>('theme_files'),
   notificationsRequestPermission: () => invoke<void>('notifications_request_permission'),
+  notify: (title: string, body: string, sound: boolean) => invoke<boolean>('notify', { title, body, sound }),
   settingsGet: (key: string) => invoke<string | null>('settings_get', { key }),
   settingsSet: (key: string, value: string) => invoke<void>('settings_set', { key, value }),
 
@@ -431,6 +446,10 @@ export const api = {
     invoke<(ChangedFile & { original: string | null })[]>('git_commit_changes', { workspaceId, commit }),
   commitFileDiff: (workspaceId: string, commit: string, path: string, original?: string) =>
     invoke<string>('git_commit_file_diff', { workspaceId, commit, path, original }),
+  branchChanges: (workspaceId: string, base: string) =>
+    invoke<(ChangedFile & { original: string | null })[]>('git_branch_changes', { workspaceId, base }),
+  branchFileDiff: (workspaceId: string, base: string, path: string, original?: string) =>
+    invoke<string>('git_branch_file_diff', { workspaceId, base, path, original }),
   filesChanged: (workspaceId: string) => invoke<ChangedFile[]>('files_changed', { workspaceId }),
   projectFilesChanged: (projectId: string, workspaceId?: string) => invoke<ChangedFile[]>('project_files_changed', { projectId, workspaceId }),
   fileDiff: (workspaceId: string, path: string) => invoke<string>('file_diff', { workspaceId, path }),

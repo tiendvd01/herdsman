@@ -60,6 +60,9 @@ const sessionModel: Record<string, string> = {};
 // Events appended after the fixed sample (e.g. model_changed), replayed on reopen like a real event log.
 const extraEvents: Record<string, Record<string, unknown>[]> = {};
 let mockSeq = 1000;
+let mockNotes = [
+  { id: 'note1', noteDate: '2026-12-07', body: '## Rust ownership\n\nEach value has **one owner**. When the owner goes out of scope, the value is dropped.', createdAt: 1, updatedAt: 1 },
+];
 
 export function installDevMock() {
   let projects: (Project & { removed?: boolean })[] = [{ ...P }, { ...P2 }];
@@ -110,6 +113,20 @@ export function installDevMock() {
             if (project) project.removed = true;
           }
           return null;
+        }
+        case 'notes_list':
+          return [...mockNotes].sort((x, y) => y.noteDate.localeCompare(x.noteDate) || y.updatedAt - x.updatedAt);
+        case 'note_remove':
+          mockNotes = mockNotes.filter((n) => n.id !== a.id);
+          return null;
+        case 'note_append': {
+          const now = Date.now();
+          const existing = mockNotes.find((n) => n.noteDate === a.noteDate);
+          const added = `- ${String(a.instruction)}\n  - sample bullet from \`${String(a.model)}\``;
+          const body = existing?.body.trim() ? `${existing.body.trimEnd()}\n${added}` : added;
+          const note = { id: existing?.id ?? `note${mockSeq++}`, noteDate: String(a.noteDate), body, createdAt: existing?.createdAt ?? now, updatedAt: now };
+          mockNotes = [note, ...mockNotes.filter((n) => n.id !== note.id)];
+          return note;
         }
         case 'github_accounts':
           return ['personal-account', 'work-account'];
@@ -308,6 +325,10 @@ export function installDevMock() {
             { path: 'README.md', status: 'M', original: null },
             { path: 'src/workspace.ts', status: 'A', original: null },
           ];
+        case 'git_branch_changes':
+          return [{ path: 'src/auth/pkce.ts', status: 'A', original: null }, { path: 'README.md', status: 'M', original: null }];
+        case 'git_branch_file_diff':
+          return `@@ -1 +1 @@\n-# Agent workspace\n+# Herdsman vs ${a.base}`;
         case 'git_commit_file_diff':
           return `@@ -1 +1 @@\n-# Agent workspace\n+# Herdsman at commit ${a.commit}`;
         case 'file_diff':

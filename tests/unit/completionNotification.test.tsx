@@ -6,7 +6,8 @@ import { useBackendEvents } from '@/lib/events';
 import { useSessionStore } from '@/stores/useSessionStore';
 import { useUiStore } from '@/stores/useUiStore';
 
-const { listeners, send, granted, request, ack } = vi.hoisted(() => ({
+const { listeners, send, granted, request, ack, nativeNotify } = vi.hoisted(() => ({
+  nativeNotify: vi.fn(),
   listeners: new Map<string, (event: { payload: unknown }) => void>(),
   send: vi.fn(),
   granted: vi.fn(),
@@ -25,7 +26,7 @@ vi.mock('@tauri-apps/plugin-notification', () => ({
   requestPermission: request,
   sendNotification: send,
 }));
-vi.mock('@/lib/api', () => ({ api: { sessionGet: async () => ({ title: 'Build project' }), sessionAckEvents: ack } }));
+vi.mock('@/lib/api', () => ({ api: { sessionGet: async () => ({ title: 'Build project' }), sessionAckEvents: ack, notify: nativeNotify } }));
 vi.mock('@/lib/platform', () => ({ IS_MAC: true }));
 
 function mountEvents() {
@@ -44,6 +45,7 @@ beforeEach(() => {
   useUiStore.setState({ completionNotifications: true, completionSound: true, statuses: {} });
   granted.mockResolvedValue(true);
   request.mockResolvedValue('denied');
+  nativeNotify.mockResolvedValue(false);
 });
 
 afterEach(() => vi.restoreAllMocks());
@@ -199,4 +201,12 @@ it('acknowledges the valid prefix after optional and malformed runtime events', 
   expect(useSessionStore.getState().sessions['runtime-contract']).toMatchObject({
     lastSeq: 2, status: 'working', syncError: expect.stringContaining('invalid'),
   });
+});
+
+it('uses the native macOS notification center when the app is bundled', async () => {
+  nativeNotify.mockResolvedValue(true);
+  mountEvents();
+  act(() => status('native', 'idle', { seq: 3, ts: Date.now(), title: 'Ship it' }));
+  await waitFor(() => expect(nativeNotify).toHaveBeenCalledWith('Agent finished', 'Ship it', true));
+  expect(send).not.toHaveBeenCalled();
 });

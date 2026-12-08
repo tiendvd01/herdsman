@@ -4,7 +4,7 @@ import { TruncatedText } from '@/components/ui/truncated-text';
 import { useEffect, useId, useRef, useState } from 'react';
 import * as D from '@radix-ui/react-dialog';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { ALargeSmall, Folder, Folders, FolderPlus, Moon, Paintbrush, PanelLeft, PanelRight, Plus, Search, Settings, SquarePlus, ZoomIn, ZoomOut } from 'lucide-react';
+import { ALargeSmall, Folder, Folders, FolderPlus, Moon, NotebookPen, Paintbrush, PanelLeft, PanelRight, Plus, Search, Settings, SquarePlus, ZoomIn, ZoomOut } from 'lucide-react';
 import { contentPx, formatZoom } from '@/lib/uiZoom';
 import { isTauri } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
@@ -103,6 +103,7 @@ export function CommandDialog() {
           if (workspace && workspace.archived_at == null) ui.setSessionLauncherOpen(true);
           break;
         }
+        case 'new-note': ui.setNoteDialog({}); break;
         case 'open-in-zed': if (ui.workspaceId) void openWorkspaceInZed(ui.workspaceId); break;
         case 'theme': cycleTheme(); break;
         case 'sidebar': toggleSidebar('left'); break;
@@ -359,6 +360,8 @@ function CommandBody({ close, openFiles }: { close: () => void; openFiles: () =>
     { label: 'Add project', kbd: hotkey('add-project'), Icon: FolderPlus, run: () => { ui.setScreen('projects'); ui.setAddProjectOpen(true); } },
     { label: sidebarOpen ? 'Hide sidebar' : 'Show sidebar', kbd: hotkey('sidebar'), Icon: PanelLeft, run: () => toggleSidebar('left') },
     { label: rightOpen ? 'Hide side panel' : 'Show side panel', kbd: hotkey('side-panel'), Icon: PanelRight, run: () => toggleSidebar('right') },
+    { label: 'New note', kbd: hotkey('new-note'), Icon: NotebookPen, keywords: 'notes concept learn ai write', run: () => ui.setNoteDialog({}) },
+    { label: 'Open notes', Icon: NotebookPen, keywords: 'notes concepts learned', run: () => ui.setScreen('notes') },
     { label: 'Toggle theme', kbd: hotkey('theme'), Icon: Moon, run: cycleTheme },
     // zoom and content text size
     { label: `Zoom in (${formatZoom(zoom)})`, kbd: hotkey('in'), Icon: ZoomIn, run: ui.zoomIn, keywords: 'zoom bigger larger' },

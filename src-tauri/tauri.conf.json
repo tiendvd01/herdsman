@@ -45,6 +45,7 @@
       "icons/icon.ico"
     ],
     "macOS": {
+      "signingIdentity": "-",
       "files": {
         "Resources/Codex-LICENSE": "../scripts/Codex-LICENSE",
         "Resources/sidecar/node_modules": "target/installer-sidecar/node_modules"

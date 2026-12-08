@@ -25,6 +25,8 @@ export interface DiffTab {
   path: string;
   name: string;
   commit?: { id: string; shortId: string; original?: string };
+  /** Changes on HEAD since it forked from `ref` (a local branch or commit ID). */
+  base?: { ref: string; label: string; original?: string };
 }
 
 export const isDirty = (file: FileTab) => file.document !== undefined && file.draft !== file.document.text;
@@ -32,7 +34,7 @@ export const isDirty = (file: FileTab) => file.document !== undefined && file.dr
 interface FileState {
   tabs: FileTab[];
   diffs: DiffTab[];
-  openDiff: (projectId: string, workspaceId: string, path: string, commit?: DiffTab['commit']) => void;
+  openDiff: (projectId: string, workspaceId: string, path: string, commit?: DiffTab['commit'], base?: DiffTab['base']) => void;
   closeDiff: (id: string) => void;
   active: Record<string, string | undefined>;
   open: (project: { id: string }, path: string, name: string, workspaceId?: string, position?: FilePosition) => Promise<void>;
@@ -81,9 +83,10 @@ export const useFileStore = create<FileState>((set, get) => {
     diffs: [],
     previews: {},
     setPreview: (id, preview) => set((state) => ({ previews: { ...state.previews, [id]: preview } })),
-    openDiff: (projectId, workspaceId, path, commit) => set((state) => {
-      const id = JSON.stringify(commit ? ['commit-diff', workspaceId, commit.id, path] : ['diff', workspaceId, path]);
-      const tab = { id, openedId: crypto.randomUUID(), projectId, workspaceId, path, name: path.slice(path.lastIndexOf('/') + 1), commit };
+    openDiff: (projectId, workspaceId, path, commit, base) => set((state) => {
+      const id = JSON.stringify(commit ? ['commit-diff', workspaceId, commit.id, path]
+        : base ? ['branch-diff', workspaceId, base.ref, path] : ['diff', workspaceId, path]);
+      const tab = { id, openedId: crypto.randomUUID(), projectId, workspaceId, path, name: path.slice(path.lastIndexOf('/') + 1), commit, base };
       return {
         diffs: state.diffs.some((diff) => diff.id === id) ? state.diffs : [...state.diffs, tab],
         active: { ...state.active, [projectId]: id },

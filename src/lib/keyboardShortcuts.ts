@@ -13,6 +13,7 @@ export const shortcuts = [
   { id: 'add-project', label: 'Add Project', defaultKey: key('KeyO') },
   { id: 'new-workspace', label: 'New Workspace', defaultKey: key('KeyN') },
   { id: 'new-session', label: 'New Session', defaultKey: key('KeyT') },
+  { id: 'new-note', label: 'New Note', defaultKey: key('Shift+KeyN') },
   { id: 'open-in-zed', label: 'Open in Zed', defaultKey: key('KeyG') },
   { id: 'theme', label: 'Toggle Theme', defaultKey: key('Shift+KeyL') },
   { id: 'sidebar', label: 'Toggle Sidebar', defaultKey: key('KeyB') },
@@ -31,7 +32,7 @@ export const shortcuts = [
 export type ShortcutId = (typeof shortcuts)[number]['id'];
 type Bindings = Partial<Record<ShortcutId, string>>;
 const storageKey = 'herdsman.keyboardShortcuts';
-const crossPlatformCommands = new Set<ShortcutId>(['quick-open', 'palette', 'settings', 'add-project', 'new-workspace', 'new-session', 'theme']);
+const crossPlatformCommands = new Set<ShortcutId>(['quick-open', 'palette', 'settings', 'add-project', 'new-workspace', 'new-session', 'new-note', 'theme']);
 const modifiers = ['Alt', 'Control', 'Meta', 'Shift'];
 const punctuation: Record<string, string> = {
   Backquote: '`', Backslash: '\\', BracketLeft: '[', BracketRight: ']', Comma: ',', Equal: '=',
