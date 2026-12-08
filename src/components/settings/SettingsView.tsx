@@ -1,10 +1,11 @@
 import { GitHubSettingsSection } from './GitHubSettingsSection';
+import { SlackSettingsSection } from './SlackSettingsSection';
 import { KeyboardShortcutsSection } from './KeyboardShortcutsSection';
 import { effectiveShortcut, shortcutLabel, useShortcutBindings } from '@/lib/keyboardShortcuts';
 import { RadioGroup, RadioGroupItem } from '@/components/ui/radio-group';
 import { TruncatedText } from '@/components/ui/truncated-text';
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Bell, Check, ChevronDown, GitPullRequest, Keyboard, Minus, Monitor, Moon, Paintbrush, Plus, Search, Sun } from 'lucide-react';
+import { Bell, Check, ChevronDown, GitPullRequest, Keyboard, Minus, Monitor, Moon, Paintbrush, Plus, MessagesSquare, Search, Sun } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { api } from '@/lib/api';
 import { toast } from '@/components/ui/toast';
@@ -29,6 +30,7 @@ const SECTIONS = [
   { id: 'keyboard-shortcuts', label: 'Keyboard Shortcuts', Icon: Keyboard, Content: KeyboardShortcutsSection },
   { id: 'notifications', label: 'Notifications', Icon: Bell, Content: NotificationsSection },
   { id: 'github', label: 'GitHub', Icon: GitPullRequest, Content: GitHubSettingsSection },
+  { id: 'slack', label: 'Slack', Icon: MessagesSquare, Content: SlackSettingsSection },
 ] as const;
 export type SettingsSection = (typeof SECTIONS)[number]['id'];
 

@@ -116,6 +116,29 @@ export interface McpServerInput {
   headers: { key: string; value?: string }[];
 }
 
+export interface SlackTokenStatus {
+  source: { kind: 'settings' | 'mcp'; server: string | null } | null;
+  team: string | null;
+  user: string | null;
+  error: string | null;
+}
+
+export interface SlackThread {
+  id: string;
+  channel: string;
+  ts: string;
+  url: string;
+  title: string;
+  createdAt: number;
+}
+
+export interface SlackMessage {
+  ts: string;
+  user: string | null;
+  author: string;
+  text: string;
+}
+
 export interface IssueMentionContext {
   viewer: string;
   title: string;
@@ -137,6 +160,8 @@ export interface IssueMention {
   repository: string;
   number: number;
   title: string;
+  /** Why GitHub notified the viewer: a direct @-mention or an assignment. */
+  reason: 'mention' | 'assign';
   unread: boolean;
   updatedAt: string;
 }
@@ -160,8 +185,6 @@ export type DirChoice =
   | { kind: 'project' }
   | { kind: 'worktree'; base_branch?: string; branch?: string }
   | { kind: 'existing_worktree'; branch: string };
-  /** Why GitHub notified the viewer: a direct @-mention or an assignment. */
-  reason: 'mention' | 'assign';
 
 export interface ProjectFileEntry {
   name: string;
@@ -267,6 +290,14 @@ export const api = {
     invoke<void>('issue_mention_mark_read', { githubAccount, threadId }),
   issueMentionOpen: (repository: string, number: number, commentId?: number | null) =>
     invoke<void>('issue_mention_open', { repository, number, commentId: commentId ?? null }),
+  slackTokenStatus: () => invoke<SlackTokenStatus>('slack_token_status'),
+  slackTokenSave: (token: string) => invoke<SlackTokenStatus>('slack_token_save', { token }),
+  slackTokenRemove: () => invoke<void>('slack_token_remove'),
+  slackThreads: () => invoke<SlackThread[]>('slack_threads'),
+  slackThreadAdd: (link: string) => invoke<SlackThread>('slack_thread_add', { link }),
+  slackThreadRemove: (id: string) => invoke<void>('slack_thread_remove', { id }),
+  slackThreadMessages: (id: string) => invoke<SlackMessage[]>('slack_thread_messages', { id }),
+  slackTranslate: (texts: string[], language: string) => invoke<string[]>('slack_translate', { texts, language }),
   githubAccounts: () => invoke<string[]>('github_accounts'),
   fontFamilies: () => invoke<string[]>('font_families'),
   terminalFontData: (family: string) => invoke<ArrayBuffer>('terminal_font_data', { family }),
