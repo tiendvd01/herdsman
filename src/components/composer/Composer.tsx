@@ -65,12 +65,28 @@ const CLAUDE_COMMANDS: SlashItem[] = [
   { cmd: '/fork', desc: 'Open a new session with this conversation’s history' },
 ];
 
-type SideQuestion = {
+type SideQuestionEntry = {
+  id: number;
+  question: string;
   pending: boolean;
-  hidden?: boolean;
   answer?: string;
   error?: string;
 };
+
+// Every /btw of a session, oldest first; `error` is a validation error for the latest attempt.
+type SideQuestion = {
+  entries: SideQuestionEntry[];
+  hidden?: boolean;
+  error?: string;
+};
+
+const SIDE_QUESTION_MIN = 120;
+// Panel height in px shared by all sessions; null = half the chat.
+const useSideQuestionHeight = create<{ height: number | null; set: (height: number | null) => void }>((set) => ({
+  height: null,
+  set: (height) => set({ height }),
+}));
+let sideQuestionSeq = 0;
 
 const CLEAR: SlashItem = { cmd: '/clear', desc: 'Start a new conversation', hint: '[name]' };
 
@@ -325,6 +341,21 @@ export function Composer({
     queryFn: skipToken,
     gcTime: Infinity,
   });
+  const sideQuestionHeight = useSideQuestionHeight((state) => state.height);
+  const setSideQuestionHeight = useSideQuestionHeight((state) => state.set);
+  const sideQuestionScroll = useRef<HTMLDivElement>(null);
+  const sideQuestionSheet = useRef<HTMLDivElement>(null);
+  const sideQuestionCount = sideQuestion?.entries.length ?? 0;
+  const sideQuestionOpen = visible && !!sideQuestion && !sideQuestion.hidden;
+  useEffect(() => {
+    // Show the newest question when it is asked or the panel reopens.
+    if (!sideQuestionOpen) return;
+    const frame = requestAnimationFrame(() => {
+      const box = sideQuestionScroll.current;
+      box?.lastElementChild?.lastElementChild?.scrollIntoView?.({ block: 'start' });
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [sideQuestionOpen, sideQuestionCount]);
   const available: SlashItem[] = engineCommands?.length
     ? [
         ...engineCommands
@@ -395,25 +426,38 @@ export function Composer({
   }, [slashIdx, slash.length]);
 
   async function askSideQuestion(question: string) {
-    if (qc.getQueryData<SideQuestion>(sideQuestionKey)?.pending) {
+    const current = qc.getQueryData<SideQuestion>(sideQuestionKey);
+    const entries = current?.entries ?? [];
+    if (entries.some((entry) => entry.pending)) {
       toast('A side question is already running.', 'error');
+      return;
+    }
+    if (!question && entries.length && !images.length) {
+      // A bare /btw reopens this session's earlier side questions.
+      qc.setQueryData<SideQuestion>(sideQuestionKey, { entries });
+      updateDraft(sessionId, (value) => value === draft ? emptyDraft : value);
       return;
     }
     if (!question || images.length) {
       qc.setQueryData<SideQuestion>(sideQuestionKey, {
-        pending: false,
+        entries,
         error: images.length ? 'Remove attachments before asking a side question.' : 'Enter a question after /btw.',
       });
       return;
     }
-    qc.setQueryData<SideQuestion>(sideQuestionKey, { pending: true });
+    const id = ++sideQuestionSeq;
+    const patch = (change: Partial<SideQuestionEntry>) => qc.setQueryData<SideQuestion>(sideQuestionKey, (value) => value && {
+      ...value,
+      entries: value.entries.map((entry) => entry.id === id ? { ...entry, ...change } : entry),
+    });
+    qc.setQueryData<SideQuestion>(sideQuestionKey, { entries: [...entries, { id, question, pending: true }] });
     try {
       if (onNeedResume) await onNeedResume();
       const answer = await api.sessionSideQuestion(sessionId, question);
-      qc.setQueryData<SideQuestion>(sideQuestionKey, (current) => ({ ...current, answer, pending: false }));
-      updateDraft(sessionId, (current) => current === draft ? emptyDraft : current);
+      patch({ answer, pending: false });
+      updateDraft(sessionId, (value) => value === draft ? emptyDraft : value);
     } catch (error) {
-      qc.setQueryData<SideQuestion>(sideQuestionKey, (current) => ({ ...current, error: errMsg(error), pending: false }));
+      patch({ error: errMsg(error), pending: false });
     }
   }
 
@@ -605,32 +649,46 @@ export function Composer({
 
   return (
     <div className={cn('flex min-h-0 flex-col gap-1.5', !launch && COLUMN, !launch && (branch ? 'pb-2' : 'pb-6'), expanded ? 'shrink' : 'shrink-0')}>
-      <Dialog open={visible && !!sideQuestion && !sideQuestion.hidden} onOpenChange={(open) => {
+      <Dialog open={sideQuestionOpen} onOpenChange={(open) => {
         if (!open) qc.setQueryData<SideQuestion>(sideQuestionKey, (current) => current && { ...current, hidden: true });
       }}>
         {visible && sideQuestion && (
           <div className="pointer-events-none absolute inset-0 z-30 overflow-clip">
             <DialogContent
+              ref={sideQuestionSheet}
+              style={sideQuestionHeight === null ? undefined : { height: sideQuestionHeight }}
               className="task-sheet pointer-events-auto absolute inset-x-4 bottom-2 flex h-1/2 max-h-[calc(100%-1rem)] flex-col rounded-xl border border-border bg-popover text-popover-foreground shadow-lg outline-none"
               onCloseAutoFocus={(event) => {
                 event.preventDefault();
                 if (!ta.current?.closest('[inert]')) ta.current?.focus();
               }}>
+              <ResizeHandle side="left" orientation="horizontal" label="Resize side question"
+                value={sideQuestionHeight ?? sideQuestionSheet.current?.offsetHeight ?? SIDE_QUESTION_MIN} min={SIDE_QUESTION_MIN} max={Math.max(SIDE_QUESTION_MIN, viewportHeight - 80)}
+                onChange={setSideQuestionHeight} onReset={() => setSideQuestionHeight(null)} />
               <div className="flex shrink-0 items-center justify-between gap-2 px-4 pb-2 pt-4">
                 <DialogHeader title="Side question" />
                 <DialogClose asChild>
                   <Button variant="ghost" size="icon-sm" aria-label="Close"><X /></Button>
                 </DialogClose>
               </div>
-              <div role="region" aria-label="Side question response" tabIndex={0}
+              <div ref={sideQuestionScroll} role="region" aria-label="Side question response" tabIndex={0}
                 className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 pb-4 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring">
-                {sideQuestion.pending && (
-                  <div role="status" className="flex items-center gap-2 text-sm text-muted-foreground">
-                    <span aria-hidden="true"><Spinner /></span> Asking Claude…
-                  </div>
-                )}
-                {sideQuestion.error && <p role="alert" className="text-sm text-destructive">{sideQuestion.error}</p>}
-                {sideQuestion.answer && <Markdown text={sideQuestion.answer} />}
+                <div className="flex flex-col gap-4">
+                  {sideQuestion.entries.map((entry, i) => (
+                    <section key={entry.id} aria-label={`Side question ${i + 1}`}
+                      className={cn('flex flex-col gap-2', i > 0 && 'border-t border-border pt-4')}>
+                      <p className="whitespace-pre-wrap text-sm font-medium text-muted-foreground">{entry.question}</p>
+                      {entry.pending && (
+                        <div role="status" className="flex items-center gap-2 text-sm text-muted-foreground">
+                          <span aria-hidden="true"><Spinner /></span> Asking Claude…
+                        </div>
+                      )}
+                      {entry.error && <p role="alert" className="text-sm text-destructive">{entry.error}</p>}
+                      {entry.answer && <Markdown text={entry.answer} />}
+                    </section>
+                  ))}
+                  {sideQuestion.error && <p role="alert" className="text-sm text-destructive">{sideQuestion.error}</p>}
+                </div>
               </div>
             </DialogContent>
           </div>

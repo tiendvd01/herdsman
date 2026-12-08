@@ -122,6 +122,33 @@ describe('Claude session commands', () => {
     expect(api.sessionInterrupt).not.toHaveBeenCalled();
   });
 
+  it('keeps earlier side questions, reopens them with a bare /btw, and can be resized', async () => {
+    const current = { ...session, id: 'side-question-history' };
+    renderComposer('working', current);
+    const box = screen.getByRole('textbox') as HTMLTextAreaElement;
+    vi.mocked(api.sessionSideQuestion).mockResolvedValueOnce('First answer.').mockResolvedValueOnce('Second answer.');
+    fireEvent.change(box, { target: { value: '/btw First?' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Send' }));
+    let overlay = await screen.findByRole('dialog', { name: 'Side question' });
+    await within(overlay).findByText('First answer.');
+    fireEvent.click(within(overlay).getByRole('button', { name: 'Close' }));
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Side question' })).toBeNull());
+    fireEvent.change(box, { target: { value: '/btw Second?' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Send' }));
+    overlay = await screen.findByRole('dialog', { name: 'Side question' });
+    await within(overlay).findByText('Second answer.');
+    expect(within(overlay).getByText('First?')).toBeTruthy();
+    expect(within(overlay).getByText('First answer.')).toBeTruthy();
+    expect(within(overlay).getByRole('separator', { name: 'Resize side question' })).toBeTruthy();
+    fireEvent.click(within(overlay).getByRole('button', { name: 'Close' }));
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Side question' })).toBeNull());
+    fireEvent.change(box, { target: { value: '/btw' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Send' }));
+    overlay = await screen.findByRole('dialog', { name: 'Side question' });
+    expect(within(overlay).getByText('Second answer.')).toBeTruthy();
+    expect(api.sessionSideQuestion).toHaveBeenLastCalledWith(current.id, 'Second?');
+  });
+
   it.each([
     ['working Claude', 'working', 'claude'],
     ['idle Codex', 'idle', 'codex'],
