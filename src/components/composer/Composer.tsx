@@ -2,7 +2,7 @@ import { TruncatedText } from '@/components/ui/truncated-text';
 // Message box: send, paste/attach images, slash commands, interrupt a turn; permission mode.
 import { useEffect, useId, useImperativeHandle, useRef, useState, type ReactNode, type Ref } from 'react';
 import { Content as DialogContent } from '@radix-ui/react-dialog';
-import { ArrowUp, FileIcon, Gauge, ImageIcon, Maximize2, Minimize2, Paperclip, Square, X } from 'lucide-react';
+import { ArrowUp, FileIcon, FolderIcon, Gauge, ImageIcon, Maximize2, Minimize2, Paperclip, Square, X } from 'lucide-react';
 import { create } from 'zustand';
 import { skipToken, useIsMutating, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api, errCode, errMsg, type PromptQueueAction } from '@/lib/api';
@@ -166,6 +166,9 @@ export function setComposerDraft(sessionId: string, text: string) {
   updateDraft(sessionId, (current) => ({ ...current, text }));
 }
 
+/** `@query` right before the caret: the file mention being typed. */
+const MENTION = /(?:^|\s)@([^\s@]*)$/;
+
 const SESSION_COMMAND = /^\/(btw|fork)(?:\s+([\s\S]*))?$/;
 const forkRequests = new Map<string, string>();
 const queuedDrafts = new Map<string, Draft & { id: string }>();
@@ -217,6 +220,7 @@ export function Composer({
   branch,
   forkRef,
   launch,
+  projectId,
 }: ({
   session: Session;
   status: SessionStatus;
@@ -235,6 +239,8 @@ export function Composer({
   firstPrompt?: boolean;
   branch?: ReactNode;
   forkRef?: Ref<(throughSeq: number) => Promise<void>>;
+  /** Enables `@` file mentions from this project (and the session's workspace). */
+  projectId?: string;
 }) {
   const draftId = useId();
   const sessionId = session?.id ?? draftId;
@@ -350,6 +356,39 @@ export function Composer({
     const prefix = typedSlash && s.cmd.startsWith('$') ? '$' + text.slice(1) : text;
     return s.cmd.startsWith(prefix) || !!s.label?.startsWith(text);
   }) : slashOpen ? all : [];
+  // `@` file mentions: the token before the caret, searched in the workspace.
+  const [caret, setCaret] = useState<number | null>(null);
+  const [mentionIdx, setMentionIdx] = useState(0);
+  const [mentionDismissed, setMentionDismissed] = useState<string | null>(null);
+  const mentionMatch = projectId && session && caret !== null ? MENTION.exec(text.slice(0, caret)) : null;
+  const mentionQuery = mentionMatch && mentionDismissed !== text ? mentionMatch[1] : null;
+  const mentionSearch = useQuery({
+    queryKey: ['projectFilesSearch', projectId, session?.workspace_id, mentionQuery, 'mention'],
+    queryFn: () => api.projectFilesSearch(projectId!, mentionQuery!, session!.workspace_id, true),
+    enabled: mentionQuery !== null,
+    staleTime: 10_000,
+  });
+  const mentions = mentionQuery !== null ? (mentionSearch.data ?? []).filter((f) => !f.ignored).slice(0, 20) : [];
+  const mentionListRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    mentionListRef.current?.querySelector('[aria-selected="true"]')?.scrollIntoView?.({ block: 'nearest' });
+  }, [mentionIdx, mentions.length]);
+
+  function pickMention(path: string, directory: boolean) {
+    if (caret === null || mentionQuery === null) return;
+    const start = caret - mentionQuery.length;
+    const insert = directory ? `${path.replace(/\/+$/, '')}/` : `${path} `;
+    const next = text.slice(0, start) + insert + text.slice(caret);
+    const pos = start + insert.length;
+    setText(next);
+    setCaret(pos);
+    setMentionIdx(0);
+    requestAnimationFrame(() => {
+      ta.current?.focus();
+      ta.current?.setSelectionRange(pos, pos);
+    });
+  }
+
   const slashListRef = useRef<HTMLDivElement>(null);
   useEffect(() => {
     slashListRef.current?.querySelector('[aria-selected="true"]')?.scrollIntoView?.({ block: 'nearest' });
@@ -560,7 +599,7 @@ export function Composer({
     ? `${agentName} is working — your message will be queued…`
     : firstPrompt
       ? 'First prompt for this workspace…'
-      : `Message ${agentName}… type / for commands`;
+      : `Message ${agentName}… type / for commands${projectId ? ', @ for files' : ''}`;
 
   const showStop = working && !sessionCommand;
 
@@ -623,6 +662,30 @@ export function Composer({
                 </span>
                 {s.source ? <Badge variant="outline" className="shrink-0 px-1.5 py-0">{s.source}</Badge> : null}
                 <TruncatedText className="min-w-0 flex-1 truncate text-xs text-muted-foreground">{s.desc}</TruncatedText>
+              </button>
+            ))}
+          </div>
+        </div>
+      ) : null}
+      {mentions.length ? (
+        <div className="flex max-h-72 flex-col rounded-lg border border-border bg-surface p-1">
+          <span className="shrink-0 px-2 py-1.5 text-xs font-medium text-muted-foreground">Files</span>
+          <div ref={mentionListRef} role="listbox" aria-label="File mentions" className="flex min-h-0 flex-col overflow-y-auto">
+            {mentions.map((f, i) => (
+              <button
+                type="button"
+                role="option"
+                aria-selected={i === mentionIdx}
+                key={f.path}
+                title={f.path}
+                className={cn('flex h-8 shrink-0 items-center gap-2 rounded px-2 text-left', i === mentionIdx ? 'bg-accent' : 'hover:bg-accent')}
+                onMouseMove={() => setMentionIdx(i)}
+                onMouseDown={(e) => e.preventDefault()}
+                onClick={() => pickMention(f.path, f.directory)}
+              >
+                {f.directory ? <FolderIcon aria-hidden="true" className="size-3.5 shrink-0 text-muted-foreground" /> : <FileIcon aria-hidden="true" className="size-3.5 shrink-0 text-muted-foreground" />}
+                <span className="shrink-0 text-xs">{f.name}</span>
+                <TruncatedText className="min-w-0 flex-1 truncate text-xs text-muted-foreground">{f.path}</TruncatedText>
               </button>
             ))}
           </div>
@@ -700,7 +763,11 @@ export function Composer({
           onChange={(e) => {
             setText(e.target.value);
             setSlashIdx(0);
+            setCaret(e.target.selectionStart);
+            setMentionIdx(0);
+            setMentionDismissed(null);
           }}
+          onSelect={(e) => setCaret(e.currentTarget.selectionStart)}
           onPaste={(e) => {
             const files = [...e.clipboardData.files];
             if (files.some((f) => f.type.startsWith('image/'))) {
@@ -709,6 +776,24 @@ export function Composer({
             }
           }}
           onKeyDown={(e) => {
+            if (mentions.length && !e.nativeEvent.isComposing) {
+              if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+                e.preventDefault();
+                setMentionIdx((i) => (e.key === 'ArrowDown' ? Math.min(mentions.length - 1, i + 1) : Math.max(0, i - 1)));
+                return;
+              }
+              if (e.key === 'Tab' || (e.key === 'Enter' && !e.shiftKey)) {
+                e.preventDefault();
+                const f = mentions[Math.min(mentionIdx, mentions.length - 1)];
+                pickMention(f.path, f.directory);
+                return;
+              }
+              if (e.key === 'Escape') {
+                e.preventDefault();
+                setMentionDismissed(text);
+                return;
+              }
+            }
             if (slash.length && (e.key === 'ArrowDown' || e.key === 'ArrowUp')) {
               e.preventDefault();
               setSlashIdx((i) => (e.key === 'ArrowDown' ? Math.min(slash.length - 1, i + 1) : Math.max(0, i - 1)));

@@ -1,7 +1,7 @@
 import { AlertTriangle, SquareTerminal } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Tooltip } from '@/components/ui/tooltip';
-import { openInTerminal } from '@/lib/actions';
+import { openInRex } from '@/lib/actions';
 import { useAppInfo } from '@/lib/queries';
 import { cn } from '@/lib/utils';
 import { useUiStore } from '@/stores/useUiStore';
@@ -53,7 +53,7 @@ export function StatusBar({ workspaceId, projectId, updateVersion, restarting, o
             </Tooltip>
           )}
           <AccountUsage />
-          <Button variant="muted" size="xs" onClick={() => void openInTerminal(workspaceId, projectId)}>
+          <Button variant="muted" size="xs" onClick={() => void openInRex(workspaceId, projectId)}>
             <SquareTerminal data-icon="inline-start" aria-hidden="true" />
             Terminal
           </Button>

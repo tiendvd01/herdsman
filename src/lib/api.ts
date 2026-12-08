@@ -203,6 +203,8 @@ export const api = {
   managedProcessStop: (address: string, createdMs: number | null) =>
     invoke<void>('managed_process_stop', { address, createdMs }),
   openWebUrl: (url: string) => invoke<void>('open_web_url', { url }),
+  openInRex: (workspaceId: string | null, projectId: string | null) =>
+    invoke<void>('open_in_rex', { workspaceId, projectId }),
   openTerminalWindow: (workspaceId: string | null, projectId: string | null) =>
     invoke<void>('open_terminal_window', { workspaceId, projectId }),
   floatingTerminalCreate: (workspaceId: string | null, projectId: string | null) =>

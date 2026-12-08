@@ -187,6 +187,7 @@ export function SessionView({ session, ws, visible = true }: { session: Session;
         session={session}
         visible={visible}
         forkRef={forkRef}
+        projectId={ws.project_id}
         status={status}
         mode={view?.mode ?? session.permission_mode}
         disabled={!canCompose}

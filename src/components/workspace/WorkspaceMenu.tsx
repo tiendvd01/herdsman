@@ -8,7 +8,7 @@ import { ConfirmDialog } from '@/components/ui/alert-dialog';
 import { RenameDialog } from '@/components/project/RenameDialog';
 import { toast } from '@/components/ui/toast';
 import { api, errMsg } from '@/lib/api';
-import { openInTerminal, openWorkspaceInZed } from '@/lib/actions';
+import { openInRex, openWorkspaceInZed } from '@/lib/actions';
 import { effectiveShortcut, shortcutLabel, useShortcutBindings } from '@/lib/keyboardShortcuts';
 import type { Workspace } from '@/lib/types';
 import { cn } from '@/lib/utils';
@@ -85,7 +85,7 @@ export function WorkspaceMenu({ ws, variant = 'header' }: { ws: Workspace; varia
               {isCurrent && <Kbd aria-hidden="true" className="ml-auto">{shortcutLabel(zedShortcut)}</Kbd>}
             </DropdownMenuItem>
             <DropdownMenuItem disabled={ws.worktree_removed || ws.archived_at != null}
-              onSelect={() => void openInTerminal(ws.id)}>
+              onSelect={() => void openInRex(ws.id)}>
               Open in Terminal
             </DropdownMenuItem>
           </DropdownMenuGroup>

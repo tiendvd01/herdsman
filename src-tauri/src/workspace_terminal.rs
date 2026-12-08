@@ -353,6 +353,63 @@ pub(crate) async fn open_terminal_window(
     Ok(())
 }
 
+/// Opens the folder as a new tab in the Rex session named after the project, creating that session
+/// (and launching Rex) when it doesn't exist yet.
+#[tauri::command]
+pub(crate) async fn open_in_rex(
+    app: AppHandle,
+    st: St<'_>,
+    workspace_id: Option<String>,
+    project_id: Option<String>,
+) -> AppResult<()> {
+    let cwd = terminal_directory(&st, workspace_id.as_deref(), project_id.as_deref(), || {
+        Ok(app.path().home_dir().map_err(pty_error)?.to_string_lossy().into_owned())
+    })?;
+    let project_id = match workspace_id.as_deref() {
+        Some(id) => Some(workspace(&st, id)?.project_id),
+        None => project_id,
+    };
+    let name = match project_id {
+        Some(id) => store::project_get(&st.db.lock(), &id)?.name,
+        None => String::new(),
+    };
+    let output = tokio::process::Command::new("/usr/bin/osascript")
+        .args(["-e", REX_SCRIPT, "--"])
+        .arg(&name)
+        .arg(&cwd)
+        .output()
+        .await;
+    match output {
+        Ok(output) if output.status.success() => Ok(()),
+        Ok(output) => Err(AppError::new(
+            "rex_unavailable",
+            format!("Could not open the folder in Rex: {}", String::from_utf8_lossy(&output.stderr).trim()),
+        )),
+        Err(_) => Err(AppError::new("rex_unavailable", "Could not open the folder in Rex. Check that Rex is installed.")),
+    }
+}
+
+/// argv: session name (empty = the session Rex shows), folder.
+const REX_SCRIPT: &str = r#"on run argv
+  set sessionName to item 1 of argv
+  set folder to item 2 of argv
+  tell application "Rex"
+    activate
+    if sessionName is "" then
+      run command "exec \"$SHELL\" -l" at folder
+      return
+    end if
+    repeat with s in sessions
+      if name of s is sessionName and remote of s is false then
+        show s
+        run command "exec \"$SHELL\" -l" in s at folder
+        return
+      end if
+    end repeat
+    new session named sessionName at folder
+  end tell
+end run"#;
+
 #[tauri::command]
 pub(crate) async fn floating_terminal_create(
     window: WebviewWindow,

@@ -54,7 +54,6 @@ it('moves hc output from the conversation to Agents and retains captured output 
       </TooltipProvider>
     </QueryClientProvider>,
   );
-  fireEvent.click(screen.getByRole('button', { name: /Activity · 3 steps/ }));
   fireEvent.click(screen.getByRole('button', { name: /hc read t7/ }));
   fireEvent.click(screen.getByRole('button', { name: /echo plain/ }));
   expect(screen.queryByText('captured hc output')).toBeNull();
