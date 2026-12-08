@@ -204,7 +204,7 @@ function ProjectNode({ project, reorder, switcher, pulls }: {
           aria-current={selectedProject ? 'true' : undefined}
           onClick={() => {
             if (!selectedProject) {
-              useUiStore.getState().selectWorkspace(project.id, null);
+              useUiStore.getState().selectWorkspace(project.id, workspaceOrder.order[0] ?? null);
               if (collapsed) toggle(project.id);
             }
           }}
