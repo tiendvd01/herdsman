@@ -15,7 +15,7 @@ import { ModuleHeader } from './ModuleHeader';
 
 const dateFormat = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' });
 
-function issuePrompt({ repository, number }: IssueMention, context: IssueMentionContext) {
+function issuePrompt({ repository, number, reason }: IssueMention, context: IssueMentionContext) {
   const mention = context.mentionedComment;
   const discussion = context.comments.filter((comment) => comment.databaseId == null || comment.databaseId !== mention?.databaseId).map(({ author, body }) =>
     `Comment by ${author?.login ?? 'unknown author'}\n${promptExcerpt(body, 2000)}`,
@@ -28,7 +28,9 @@ function issuePrompt({ repository, number }: IssueMention, context: IssueMention
     `Issue title\n${context.title}`,
     mention
       ? `Comment that mentions @${context.viewer} (by ${mention.author?.login ?? 'unknown author'})\n${mention.url ?? ''}\n${promptExcerpt(mention.body, 8000)}`
-      : `@${context.viewer} is mentioned in the issue description.`,
+      : reason === 'assign'
+        ? `@${context.viewer} is assigned to this issue.`
+        : `@${context.viewer} is mentioned in the issue description.`,
     `Issue description\n${promptExcerpt(context.body, 8000) || '(No description)'}`,
     `Other recent comments\n${discussion || '(No comments)'}`,
   ].join('\n\n');
@@ -118,13 +120,14 @@ export function IssueMentionsView() {
             </h2>
           {!collapsed.has(repository) && <ul aria-label={`Issue mentions in ${repository}`} className="flex flex-col gap-2">
             {items.map((mention) => {
-              const { repository, number, title, unread, updatedAt } = mention;
+              const { repository, number, title, reason, unread, updatedAt } = mention;
               const date = new Date(updatedAt);
               return (
                 <li key={`${repository}#${number}`} className="flex min-w-0 flex-wrap items-center justify-between gap-3 rounded-lg border border-border bg-surface p-3">
                   <div className="min-w-0">
                     <div className="flex flex-wrap items-center gap-2">
                       <h3 className="wrap-anywhere text-sm font-medium">{title}</h3>
+                      {reason === 'assign' && <Badge variant="muted">Assigned</Badge>}
                       {unread && <Badge variant="info">Unread</Badge>}
                     </div>
                     <div className="flex flex-wrap gap-x-2 text-xs text-muted-foreground">

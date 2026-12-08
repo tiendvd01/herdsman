@@ -9,13 +9,16 @@ pub struct IssueMention {
     repository: String,
     number: u64,
     title: String,
+    /// GitHub notification reason: `mention` or `assign`.
+    reason: String,
     unread: bool,
     updated_at: String,
 }
 
 fn issue_mention(thread: &Value) -> Option<IssueMention> {
     let subject = &thread["subject"];
-    if thread["reason"] != "mention" || subject["type"] != "Issue" {
+    let reason = thread["reason"].as_str()?;
+    if !matches!(reason, "mention" | "assign") || subject["type"] != "Issue" {
         return None;
     }
     let repository = repository_name(thread["repository"]["full_name"].as_str()?)?;
@@ -32,6 +35,7 @@ fn issue_mention(thread: &Value) -> Option<IssueMention> {
         repository,
         number,
         title: subject["title"].as_str()?.to_owned(),
+        reason: reason.to_owned(),
         unread: thread["unread"].as_bool()?,
         updated_at: thread["updated_at"].as_str()?.to_owned(),
     })
@@ -195,7 +199,7 @@ mod tests {
     }
 
     #[test]
-    fn accepts_only_direct_mentions_on_matching_issue_threads() {
+    fn accepts_only_direct_mentions_and_assignments_on_matching_issue_threads() {
         let mut thread = json!({
             "id": "123",
             "reason": "mention",
@@ -214,6 +218,8 @@ mod tests {
             ("123", "org/repo", 42, true)
         );
 
+        thread["reason"] = json!("assign");
+        assert_eq!(issue_mention(&thread).unwrap().reason, "assign");
         thread["reason"] = json!("team_mention");
         assert!(issue_mention(&thread).is_none());
         thread["reason"] = json!("mention");

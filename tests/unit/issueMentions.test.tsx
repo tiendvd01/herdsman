@@ -22,9 +22,9 @@ it('loads mentions for the selected account and opens the issue matching both fi
   useUiStore.getState().setGitHubAccount('alice');
   invoke.mockImplementation(async (command) => {
     if (command === 'issue_mentions') return [
-      { threadId: '1', repository: 'org/app', number: 42, title: 'New issue', unread: true, updatedAt: '2026-12-01T02:15:00Z' },
-      { threadId: '2', repository: 'org/app', number: 43, title: 'Read issue', unread: false, updatedAt: '2026-12-01T02:10:00Z' },
-      { threadId: '3', repository: 'org/tools', number: 2, title: 'Tools issue', unread: true, updatedAt: '2026-12-01T02:00:00Z' },
+      { threadId: '1', repository: 'org/app', number: 42, title: 'New issue', reason: 'mention', unread: true, updatedAt: '2026-12-01T02:15:00Z' },
+      { threadId: '2', repository: 'org/app', number: 43, title: 'Read issue', reason: 'assign', unread: false, updatedAt: '2026-12-01T02:10:00Z' },
+      { threadId: '3', repository: 'org/tools', number: 2, title: 'Tools issue', reason: 'mention', unread: true, updatedAt: '2026-12-01T02:00:00Z' },
     ];
     if (command === 'issue_mention_context') return {
       viewer: 'alice', title: 'New issue', body: '', comments: [],
@@ -67,7 +67,7 @@ it('creates a new workspace with an editable draft and sends no prompt', async (
   let fail = true;
   invoke.mockImplementation(async (command) => {
     if (command === 'issue_mentions') return [
-      { threadId: '1', repository: 'org/app', number: 42, title: 'Fix the issue', unread: true },
+      { threadId: '1', repository: 'org/app', number: 42, title: 'Fix the issue', reason: 'mention', unread: true },
     ];
     if (command === 'project_list') return [{ id: 'project', name: 'App' }];
     if (command === 'workspace_list') return [

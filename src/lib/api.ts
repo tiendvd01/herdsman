@@ -160,6 +160,8 @@ export type DirChoice =
   | { kind: 'project' }
   | { kind: 'worktree'; base_branch?: string; branch?: string }
   | { kind: 'existing_worktree'; branch: string };
+  /** Why GitHub notified the viewer: a direct @-mention or an assignment. */
+  reason: 'mention' | 'assign';
 
 export interface ProjectFileEntry {
   name: string;
