@@ -9,8 +9,8 @@ import { useUiStore } from '@/stores/useUiStore';
 
 vi.mock('@/lib/api', () => ({
   api: {
-    projectList: vi.fn(async () => []), historyStored: vi.fn(), historyClaude: vi.fn(), claudeOpen: vi.fn(),
-    historyCodex: vi.fn(), historyCodexRead: vi.fn(), historyClaudeRunning: vi.fn(),
+    projectList: vi.fn(async () => []), historyStored: vi.fn(), historyClaude: vi.fn(), claudeOpen: vi.fn(), codexHistoryOpen: vi.fn(), sessionRehome: vi.fn(),
+    historyCodex: vi.fn(), historyClaudeRunning: vi.fn(),
   },
   errMsg: String,
 }));
@@ -124,37 +124,34 @@ it('finds a linked Codex session by CLI preview and opens the stored session onc
   expect(api.historyCodex).toHaveBeenCalledTimes(1);
   fireEvent.click(linkedRow);
   await waitFor(() => expect(useUiStore.getState().tempTabs.w1).toContain('s1'));
-  expect(api.historyCodexRead).not.toHaveBeenCalled();
 });
 
-it('opens a read-only Codex conversation and returns focus to the filtered list', async () => {
+it('resumes a Codex CLI conversation in a Herdsman workspace', async () => {
   useUiStore.setState({ projectId: null, workspaceId: null });
   vi.mocked(api.historyStored).mockResolvedValue([]);
-  vi.mocked(api.historyClaude).mockResolvedValue({ hits: [standalone], partial: false });
+  vi.mocked(api.historyClaude).mockResolvedValue({ hits: [], partial: false });
   vi.mocked(api.historyCodex).mockResolvedValue([codexOutside]);
-  vi.mocked(api.historyCodexRead).mockResolvedValue([
-    { role: 'user', text: 'Old review prompt' }, { role: 'assistant', text: '**Saved Codex reply**' },
-  ]);
+  const opened = {
+    workspace: { ...workspace, id: 'w-codex', project_id: 'p-codex', work_dir: codexOutside.cwd },
+    session: { ...saved.session, id: 's-codex', workspace_id: 'w-codex', engine: 'codex' as const, engine_session_id: codexOutside.id, status: 'idle' as const },
+  };
+  vi.mocked(api.codexHistoryOpen).mockResolvedValue(opened);
   const panel = renderPanel();
-  await within(panel).findByRole('button', { name: /Standalone CLI session/ });
-  expect(within(panel).getAllByRole('button')[0].textContent).toContain(codexOutside.name);
-  const search = within(panel).getByRole('searchbox') as HTMLInputElement;
-  fireEvent.change(search, { target: { value: 'review' } });
-  await waitFor(() => expect(api.historyClaude).toHaveBeenCalledWith('review', undefined));
-  const row = await within(panel).findByRole('button', { name: /CLI Codex conversation/ });
-  expect(within(row).getByText('/outside-codex')).toBeTruthy();
-  expect(api.historyCodex).toHaveBeenCalledWith(undefined);
-  fireEvent.click(row);
-  const dialog = await screen.findByRole('dialog', { name: codexOutside.name });
-  expect(await within(dialog).findByText('Saved Codex reply')).toBeTruthy();
-  expect(within(dialog).getAllByRole('article').map((message) => message.textContent)).toEqual([
-    'YouOld review prompt', 'CodexSaved Codex reply',
-  ]);
-  expect(api.historyCodexRead).toHaveBeenCalledWith(codexOutside.id, codexOutside.cwd);
-  fireEvent.keyDown(dialog, { key: 'Escape' });
-  await waitFor(() => expect(document.activeElement).toBe(row));
+  fireEvent.click(await within(panel).findByRole('button', { name: /CLI Codex conversation/ }));
+  await waitFor(() => expect(useUiStore.getState().sessionByWorkspace['w-codex']).toBe('s-codex'));
+  expect(api.codexHistoryOpen).toHaveBeenCalledWith(codexOutside.id, codexOutside.cwd, codexOutside.name, undefined);
   expect(screen.queryByRole('dialog')).toBeNull();
-  expect(search.value).toBe('review');
+});
+
+it('rehomes a session from a deleted workspace before opening it', async () => {
+  const deleted = { ...saved, workspace: { ...workspace, deleted_at: 5, archived_at: 5 } };
+  vi.mocked(api.historyStored).mockResolvedValue([deleted]);
+  vi.mocked(api.historyClaude).mockResolvedValue({ hits: [], partial: false });
+  vi.mocked(api.sessionRehome).mockResolvedValue({ workspace: { ...workspace, id: 'w2' }, session: { ...saved.session, workspace_id: 'w2' } });
+  const panel = renderPanel();
+  fireEvent.click(await within(panel).findByRole('button', { name: /Saved session/ }));
+  await waitFor(() => expect(useUiStore.getState().sessionByWorkspace.w2).toBe('s1'));
+  expect(api.sessionRehome).toHaveBeenCalledWith('s1');
 });
 
 it('keeps Herdsman history visible when Codex history cannot be loaded', async () => {
@@ -166,18 +163,12 @@ it('keeps Herdsman history visible when Codex history cannot be loaded', async (
   expect(within(panel).getByRole('button', { name: /Saved session/ })).toBeTruthy();
 });
 
-it('handles unavailable and empty Codex conversations', async () => {
+it('shows why a Codex CLI conversation could not be opened', async () => {
   vi.mocked(api.historyStored).mockResolvedValue([]);
   vi.mocked(api.historyClaude).mockResolvedValue({ hits: [], partial: false });
   vi.mocked(api.historyCodex).mockResolvedValue([codexOutside]);
-  vi.mocked(api.historyCodexRead).mockRejectedValueOnce(new Error('Conversation is no longer available')).mockResolvedValueOnce([]);
+  vi.mocked(api.codexHistoryOpen).mockRejectedValue(new Error("The Codex conversation's working folder no longer exists"));
   const panel = renderPanel();
-  const row = await within(panel).findByRole('button', { name: /CLI Codex conversation/ });
-  fireEvent.click(row);
-  const dialog = await screen.findByRole('dialog');
-  expect(await within(dialog).findByText(/Conversation is no longer available/)).toBeTruthy();
-  fireEvent.click(within(dialog).getByRole('button', { name: 'Close' }));
-  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
-  fireEvent.click(row);
-  expect(await screen.findByText('No saved text messages.')).toBeTruthy();
+  fireEvent.click(await within(panel).findByRole('button', { name: /CLI Codex conversation/ }));
+  expect(await within(panel).findByText(/working folder no longer exists/)).toBeTruthy();
 });

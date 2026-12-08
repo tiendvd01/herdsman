@@ -1,5 +1,5 @@
 import { usePathLabel } from '@/lib/homePath';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { History } from 'lucide-react';
 import { Alert, AlertDescription } from '@/components/ui/alert';
@@ -15,7 +15,10 @@ import { qk } from '@/lib/queries';
 import type { ClaudeHit, CodexHistoryEntry, StoredHistoryEntry } from '@/lib/types';
 import { timeAgo } from '@/lib/utils';
 import { useUiStore } from '@/stores/useUiStore';
-import { CodexHistoryDialog, codexHistoryTitle } from './CodexHistoryDialog';
+
+function codexHistoryTitle(entry: CodexHistoryEntry) {
+  return entry.name.trim() || entry.preview.trim() || `Codex session ${entry.id.slice(0, 8)}`;
+}
 
 type HistoryRow = { stored?: StoredHistoryEntry; claude?: ClaudeHit; codex?: CodexHistoryEntry; updatedAt: number };
 const noStored: StoredHistoryEntry[] = [];
@@ -78,8 +81,6 @@ export function HistoryPanel({ workspaceId, selectedSessionId, active }: {
   const [scope, setScope] = useState<'workspace' | 'all'>(() => workspaceId ? 'workspace' : 'all');
   const [opening, setOpening] = useState(false);
   const [openError, setOpenError] = useState('');
-  const [preview, setPreview] = useState<CodexHistoryEntry | null>(null);
-  const previewTrigger = useRef<HTMLButtonElement | null>(null);
   const scopedId = scope === 'workspace' ? workspaceId ?? undefined : undefined;
   const ready = input.trim() === query;
   useEffect(() => {
@@ -130,24 +131,27 @@ export function HistoryPanel({ workspaceId, selectedSessionId, active }: {
   const managedFailed = managed.isError || stored.isError;
   const failed = managedFailed || claude.isError || claude.data?.partial || codex.isError;
 
-  async function open(row: HistoryRow, trigger: HTMLButtonElement) {
+  async function open(row: HistoryRow) {
     if (opening || (row.codex && !row.stored && stored.isPending)) return;
     if (!workspaceId) setScope('all');
     setOpenError('');
-    if (!row.stored && row.codex) {
-      previewTrigger.current = trigger;
-      setPreview(row.codex);
-      return;
-    }
     setOpening(true);
     try {
       if (row.stored) {
         const { workspace, session } = row.stored;
-        const status = useUiStore.getState().statuses[session.id]?.state ?? session.status;
-        await openStoredSession(qc, { workspace, session: { ...session, status } });
+        if (workspace.deleted_at != null) {
+          // A deleted workspace opens read-only; rehome so the session can resume.
+          await openStoredSession(qc, await api.sessionRehome(session.id));
+        } else {
+          const status = useUiStore.getState().statuses[session.id]?.state ?? session.status;
+          await openStoredSession(qc, { workspace, session: { ...session, status } });
+        }
       } else if (row.claude) {
         await openStoredSession(qc, await api.claudeOpen(row.claude.claude_session_id, row.claude.workspace_id ?? undefined));
         void qc.invalidateQueries({ queryKey: ['history-claude'] });
+      } else if (row.codex) {
+        await openStoredSession(qc, await api.codexHistoryOpen(row.codex.id, row.codex.cwd, codexHistoryTitle(row.codex), workspaceId ?? undefined));
+        void qc.invalidateQueries({ queryKey: qk.historySessions });
       }
     } catch (error) {
       setOpenError(errMsg(error));
@@ -203,7 +207,7 @@ export function HistoryPanel({ workspaceId, selectedSessionId, active }: {
               return (
                 <li key={id} className="min-w-0">
                   <Button type="button" variant={current ? 'secondary' : 'ghost'} aria-current={current || undefined}
-                    aria-disabled={opening || (!!codex && !stored && scopedStoredPending)} onClick={(event) => void open(row, event.currentTarget)}
+                    aria-disabled={opening || (!!codex && !stored && scopedStoredPending)} onClick={() => void open(row)}
                     className="h-auto w-full min-w-0 flex-col items-start gap-0.5 whitespace-normal px-2 py-2 text-left">
                     <span className="flex w-full items-center gap-2">
                       <TruncatedText className="min-w-0 truncate text-sm font-medium">{title}</TruncatedText>
@@ -232,8 +236,6 @@ export function HistoryPanel({ workspaceId, selectedSessionId, active }: {
           </Empty>
         )}
       </div>
-      {preview && <CodexHistoryDialog entry={preview} onClose={() => setPreview(null)}
-        restoreFocus={() => previewTrigger.current?.focus()} />}
     </section>
   );
 }

@@ -20,7 +20,6 @@ import type {
   StoredHistoryEntry,
   ClaudeHit,
   CodexHistoryEntry,
-  CodexHistoryMessage,
   Session,
   Workspace,
 } from './types';
@@ -400,12 +399,12 @@ export const api = {
     invoke<{ hits: ClaudeHit[]; partial: boolean }>('history_claude', { query, workspaceId }),
   historyClaudeRunning: () => invoke<string[]>('history_claude_running'),
   historyCodex: (workspaceId?: string) => invoke<CodexHistoryEntry[]>('history_codex', { workspaceId }),
-  historyCodexRead: (threadId: string, cwd: string) =>
-    invoke<CodexHistoryMessage[]>('history_codex_read', { threadId, cwd }),
   claudeSearch: (query: string, scope?: { workspaceId?: string; projectId?: string }) =>
     invoke<ClaudeHit[]>('claude_search', { query, ...scope, palette: !!scope }),
   codexThreads: (workspaceId: string) => invoke<{ id: string; name: string }[]>('codex_threads', { workspaceId }),
   codexOpen: (workspaceId: string, threadId: string) => invoke<Session>('codex_open', { workspaceId, threadId }),
+  codexHistoryOpen: (threadId: string, cwd: string, title: string, workspaceId?: string) =>
+    invoke<{ workspace: Workspace; session: Session }>('codex_history_open', { threadId, cwd, title, workspaceId }),
   claudeOpen: (claudeSessionId: string, workspaceId?: string) =>
     invoke<{ workspace: Workspace; session: Session }>('claude_open', { claudeSessionId, workspaceId }),
   sessionRehome: (id: string) => invoke<{ workspace: Workspace; session: Session }>('session_rehome', { id }),

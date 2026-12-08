@@ -75,11 +75,6 @@ export interface CodexHistoryEntry {
   updated_at: number;
 }
 
-export interface CodexHistoryMessage {
-  role: 'user' | 'assistant';
-  text: string;
-}
-
 export interface ClaudeHit {
   claude_session_id: string;
   session_id?: string | null;
