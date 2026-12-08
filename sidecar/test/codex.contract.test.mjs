@@ -317,7 +317,7 @@ readline.createInterface({ input: process.stdin }).on('line', (line) => {
 });
 `;
 
-test('Codex can list and read CLI history without opening a thread', async (t) => {
+test('Codex can list CLI history without opening a thread', async (t) => {
   const cwd = fs.realpathSync(tmpDataDir());
   t.after(() => fs.rmSync(cwd, { recursive: true, force: true }));
   const binary = path.join(cwd, 'codex-fixture');
@@ -337,14 +337,8 @@ test('Codex can list and read CLI history without opening a thread', async (t) =
     { id: 'thread-from-cli', cwd, name: 'CLI conversation', preview: 'Old prompt', updated_at: 1700000000000 },
     { id: 'other', cwd: '/', name: '', preview: 'Outside prompt', updated_at: 1700000001000 },
   ]);
-  assert.deepEqual(await probeCodex(binary, cwd, 'history-read', 'thread-from-cli', cwd), [
-    { role: 'user', text: 'Old prompt' }, { role: 'assistant', text: 'Old reply' },
-  ]);
-  assert.deepEqual(await probeCodex(binary, cwd, 'history-read', 'other', '/'), []);
-  await assert.rejects(probeCodex(binary, cwd, 'history-read', 'other', cwd), /no longer available/);
-  await assert.rejects(probeCodex(binary, cwd, 'history-read', 'foreign-account', cwd), /no longer available/);
   assert.deepEqual(fs.readFileSync(log, 'utf8').split('\n').filter((method) => method.startsWith('thread/')), [
-    'thread/list', 'thread/list', 'thread/list', 'thread/read', 'thread/list', 'thread/read', 'thread/list', 'thread/list',
+    'thread/list', 'thread/list',
   ]);
 });
 

@@ -112,15 +112,6 @@ async function* cliThreads(rpc, cwd) {
   } while (cursor);
 }
 
-function historyMessages(thread) {
-  return thread.turns.flatMap((turn) => turn.items.flatMap((item) => {
-    if (item.type === 'agentMessage' && item.text) return [{ role: 'assistant', text: item.text }];
-    if (item.type !== 'userMessage') return [];
-    const text = item.content.filter((part) => part.type === 'text').map((part) => part.text).join('\n');
-    return text ? [{ role: 'user', text }] : [];
-  }));
-}
-
 export async function probeCodexUsage(binary, cwd) {
   const ts = Date.now();
   const rpc = connectCodex(binary, cwd);
@@ -167,7 +158,7 @@ async function readModels(connection, includeHidden = false) {
   return { models, default_model: defaultModel ?? null };
 }
 
-export async function probeCodex(binary, cwd, action, threadId, threadCwd) {
+export async function probeCodex(binary, cwd, action, threadId) {
   const rpc = connectCodex(binary, cwd);
   try {
     await verifyAccount(rpc, binary);
@@ -176,15 +167,6 @@ export async function probeCodex(binary, cwd, action, threadId, threadCwd) {
     if (action === 'read') {
       const thread = await readThread(rpc, cwd, threadId, false);
       return { id: thread.id, name: thread.name || thread.preview || thread.id };
-    }
-    if (action === 'history-read') {
-      for await (const candidate of cliThreads(rpc, threadCwd)) {
-        if (candidate.id !== threadId || candidate.cwd !== threadCwd) continue;
-        const { thread } = await rpc.request('thread/read', { threadId, includeTurns: true });
-        if (thread.id === candidate.id && thread.cwd === candidate.cwd) return historyMessages(thread);
-        break;
-      }
-      throw new Error('This Codex CLI conversation is no longer available.');
     }
     const threads = [];
     const history = action === 'history';
