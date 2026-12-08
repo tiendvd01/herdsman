@@ -328,6 +328,7 @@ pub fn run() {
             pull_requests::pull_request_open,
             pull_requests::detail::pull_request_detail,
             workspace_terminal::open_terminal_window,
+            workspace_terminal::open_in_rex,
             workspace_terminal::floating_terminal_create,
             workspace_terminal::floating_terminal_list,
             workspace_terminal::floating_terminal_attach,

@@ -13,13 +13,13 @@ vi.mock('@tauri-apps/api/core', () => ({
   invoke: vi.fn(),
 }));
 
-it('opens a themed terminal window in context and reports launch errors', async () => {
+it('opens the workspace in Rex and reports launch errors', async () => {
   const appInfo = vi.spyOn(api, 'appInfo').mockImplementation(() => new Promise(() => {}));
   const client = new QueryClient({ defaultOptions: { queries: { staleTime: Infinity } } });
   const info = { hc_connected: true, hc_path: '/bin/hc', node_path: '/bin/node' };
-  const open = vi.spyOn(api, 'openTerminalWindow')
+  const open = vi.spyOn(api, 'openInRex')
     .mockResolvedValueOnce(undefined)
-    .mockRejectedValueOnce({ message: 'Could not open Terminal.' });
+    .mockRejectedValueOnce({ message: 'Could not open the folder in Rex.' });
   render(
     <QueryClientProvider client={client}>
       <TooltipProvider>
@@ -42,7 +42,7 @@ it('opens a themed terminal window in context and reports launch errors', async 
   fireEvent.click(button);
   expect(open).toHaveBeenCalledExactlyOnceWith('workspace', 'project');
   fireEvent.click(button);
-  expect(await screen.findByText('Could not open Terminal.')).toBeTruthy();
+  expect(await screen.findByText('Could not open the folder in Rex.')).toBeTruthy();
   open.mockRestore();
   appInfo.mockRestore();
 });

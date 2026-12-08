@@ -7,13 +7,13 @@ import type { ClaudeHit, Engine, Session, Workspace } from './types';
 import { useUiStore, type Theme } from '@/stores/useUiStore';
 import { toast } from '@/components/ui/toast';
 
-export async function openInTerminal(workspaceId: string | null, projectId: string | null = null) {
+export async function openInRex(workspaceId: string | null, projectId: string | null = null) {
   if (!isTauri()) {
-    toast('Terminal is available in the desktop app.', 'error');
+    toast('Rex is available in the desktop app.', 'error');
     return;
   }
   try {
-    await api.openTerminalWindow(workspaceId, projectId);
+    await api.openInRex(workspaceId, projectId);
   } catch (error) {
     toast(errMsg(error), 'error');
   }

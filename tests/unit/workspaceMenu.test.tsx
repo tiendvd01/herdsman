@@ -11,7 +11,7 @@ vi.mock('@/lib/api', () => ({
     workspaceDelete: vi.fn(async () => undefined),
     workspaceArchive: vi.fn(async () => ({})),
     workspaceRename: vi.fn(async () => ({})),
-    openTerminalWindow: vi.fn(async () => undefined),
+    openInRex: vi.fn(async () => undefined),
     workspaceOpenInZed: vi.fn(async () => undefined),
     workspaceDirtyCheck: vi.fn(async () => ({ dirty: false, files: [] })),
   },
@@ -97,7 +97,7 @@ describe('WorkspaceMenu (sidebar)', () => {
     renderMenu(ws('other', 'Refactor store'));
     await openMenu('Refactor store');
     fireEvent.click(screen.getByRole('menuitem', { name: 'Open in Terminal' }));
-    expect(api.openTerminalWindow).toHaveBeenCalledExactlyOnceWith('other', null);
+    expect(api.openInRex).toHaveBeenCalledExactlyOnceWith('other', null);
     expect(useUiStore.getState().workspaceId).toBe('open-ws');
   });
 
