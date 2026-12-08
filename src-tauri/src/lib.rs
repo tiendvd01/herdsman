@@ -320,6 +320,7 @@ pub fn run() {
             pull_requests::github_accounts,
             pull_requests::mentions::issue_mentions,
             pull_requests::mentions::issue_mention_open,
+            pull_requests::mentions::issue_mention_mark_read,
             pull_requests::mentions::issue_mention_context,
             pull_requests::pull_requests_refresh,
             pull_requests::pull_requests_read,

@@ -5,6 +5,7 @@ use serde_json::Value;
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct IssueMention {
+    thread_id: String,
     repository: String,
     number: u64,
     title: String,
@@ -27,6 +28,7 @@ fn issue_mention(thread: &Value) -> Option<IssueMention> {
     }
 
     Some(IssueMention {
+        thread_id: thread["id"].as_str()?.to_owned(),
         repository,
         number,
         title: subject["title"].as_str()?.to_owned(),
@@ -50,6 +52,26 @@ pub async fn issue_mentions(github_account: Option<String>) -> AppResult<Vec<Iss
     Ok(pages.iter().flatten().filter_map(issue_mention).collect())
 }
 
+#[tauri::command]
+pub async fn issue_mention_mark_read(
+    github_account: Option<String>,
+    thread_id: String,
+) -> AppResult<()> {
+    if thread_id.is_empty() || !thread_id.bytes().all(|b| b.is_ascii_digit()) {
+        return Err(error("thread", "Invalid notification."));
+    }
+    let gh = github_cli()
+        .await?
+        .with_account(github_account.as_deref())
+        .await?;
+    let endpoint = format!("notifications/threads/{thread_id}");
+    // GitHub answers 205 with an empty body, which `api` cannot parse as JSON.
+    match api(&gh, &["--method", "PATCH", &endpoint]).await {
+        Err(e) if e.code != "json" => Err(e),
+        _ => Ok(()),
+    }
+}
+
 const ISSUE_CONTEXT_QUERY: &str = r#"
 query($owner: String!, $name: String!, $number: Int!) {
   viewer { login }
@@ -57,7 +79,7 @@ query($owner: String!, $name: String!, $number: Int!) {
     issue(number: $number) {
       title
       body
-      comments(last: 20) { nodes { author { login } body } }
+      comments(last: 50) { nodes { databaseId url author { login } body } }
     }
   }
 }
@@ -104,12 +126,34 @@ pub async fn issue_mention_context(
             "Could not load the GitHub issue discussion.",
         ));
     };
+    let comments: Vec<&Value> = comments
+        .iter()
+        .filter(|comment| comment["body"].is_string())
+        .collect();
+    let mentioned = comments
+        .iter()
+        .rev()
+        .find(|comment| mentions(comment["body"].as_str().unwrap_or_default(), viewer));
+    let recent = &comments[comments.len().saturating_sub(20)..];
     Ok(serde_json::json!({
         "viewer": viewer,
         "title": title,
         "body": issue["body"].as_str().unwrap_or_default(),
-        "comments": comments.iter().filter(|comment| comment["body"].is_string()).collect::<Vec<_>>(),
+        "comments": recent,
+        "mentionedComment": mentioned,
     }))
+}
+
+/// True when `text` contains `@login` as a whole handle (GitHub logins are case-insensitive).
+fn mentions(text: &str, login: &str) -> bool {
+    let text = text.to_ascii_lowercase();
+    let handle = format!("@{}", login.to_ascii_lowercase());
+    text.match_indices(&handle).any(|(at, _)| {
+        let before = text[..at].chars().next_back();
+        let after = text[at + handle.len()..].chars().next();
+        !before.is_some_and(|c| c.is_ascii_alphanumeric() || c == '/' || c == '`')
+            && !after.is_some_and(|c| c.is_ascii_alphanumeric() || c == '-' || c == '/')
+    })
 }
 
 fn issue_repository(repository: &str, number: u64) -> AppResult<String> {
@@ -119,10 +163,17 @@ fn issue_repository(repository: &str, number: u64) -> AppResult<String> {
 }
 
 #[tauri::command]
-pub async fn issue_mention_open(repository: String, number: u64) -> AppResult<()> {
+pub async fn issue_mention_open(
+    repository: String,
+    number: u64,
+    comment_id: Option<u64>,
+) -> AppResult<()> {
     let repo = issue_repository(&repository, number)?;
+    let anchor = comment_id
+        .map(|id| format!("#issuecomment-{id}"))
+        .unwrap_or_default();
     open_github_url(
-        format!("https://github.com/{repo}/issues/{number}"),
+        format!("https://github.com/{repo}/issues/{number}{anchor}"),
         "issue",
     )
     .await
@@ -134,8 +185,19 @@ mod tests {
     use serde_json::json;
 
     #[test]
+    fn detects_whole_handle_mentions() {
+        assert!(mentions("Hi @Alice, can you look?", "alice"));
+        assert!(mentions("@alice", "alice"));
+        assert!(!mentions("@alice-bot please", "alice"));
+        assert!(!mentions("mail me at x@alice.com", "alice"));
+        assert!(!mentions("@alicex", "alice"));
+        assert!(!mentions("org/@alice", "alice"));
+    }
+
+    #[test]
     fn accepts_only_direct_mentions_on_matching_issue_threads() {
         let mut thread = json!({
+            "id": "123",
             "reason": "mention",
             "unread": true,
             "updated_at": "2026-12-01T02:15:00Z",
@@ -148,8 +210,8 @@ mod tests {
         });
         let item = issue_mention(&thread).unwrap();
         assert_eq!(
-            (item.repository.as_str(), item.number, item.unread),
-            ("org/repo", 42, true)
+            (item.thread_id.as_str(), item.repository.as_str(), item.number, item.unread),
+            ("123", "org/repo", 42, true)
         );
 
         thread["reason"] = json!("team_mention");

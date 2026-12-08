@@ -22,27 +22,39 @@ it('loads mentions for the selected account and opens the issue matching both fi
   useUiStore.getState().setGitHubAccount('alice');
   invoke.mockImplementation(async (command) => {
     if (command === 'issue_mentions') return [
-      { repository: 'org/app', number: 42, title: 'New issue', unread: true, updatedAt: '2026-12-01T02:15:00Z' },
-      { repository: 'org/app', number: 43, title: 'Read issue', unread: false, updatedAt: '2026-12-01T02:10:00Z' },
-      { repository: 'org/tools', number: 2, title: 'Tools issue', unread: true, updatedAt: '2026-12-01T02:00:00Z' },
+      { threadId: '1', repository: 'org/app', number: 42, title: 'New issue', unread: true, updatedAt: '2026-12-01T02:15:00Z' },
+      { threadId: '2', repository: 'org/app', number: 43, title: 'Read issue', unread: false, updatedAt: '2026-12-01T02:10:00Z' },
+      { threadId: '3', repository: 'org/tools', number: 2, title: 'Tools issue', unread: true, updatedAt: '2026-12-01T02:00:00Z' },
     ];
+    if (command === 'issue_mention_context') return {
+      viewer: 'alice', title: 'New issue', body: '', comments: [],
+      mentionedComment: { databaseId: 777, author: { login: 'bob' }, body: '@alice ping' },
+    };
   });
 
   render(<QueryClientProvider client={new QueryClient()}><IssueMentionsView /></QueryClientProvider>);
   await screen.findByRole('heading', { name: 'New issue' });
   expect(invoke).toHaveBeenCalledWith('issue_mentions', { githubAccount: 'alice' });
+  expect(screen.queryByRole('heading', { name: 'Read issue' })).toBeNull();
 
-  fireEvent.change(screen.getByRole('combobox', { name: 'Read status' }), { target: { value: 'unread' } });
   fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'org/app' } });
   expect(screen.getAllByRole('listitem')).toHaveLength(1);
   fireEvent.click(screen.getByRole('button', { name: 'Open org/app #42 on GitHub' }));
-  expect(invoke).toHaveBeenCalledWith('issue_mention_open', { repository: 'org/app', number: 42 });
+  await waitFor(() => expect(invoke).toHaveBeenCalledWith('issue_mention_open', { repository: 'org/app', number: 42, commentId: 777 }));
+  await waitFor(() => expect(invoke).toHaveBeenCalledWith('issue_mention_mark_read', { githubAccount: 'alice', threadId: '1' }));
+  await waitFor(() => expect(screen.queryByRole('heading', { name: 'New issue' })).toBeNull());
+
+  fireEvent.change(screen.getByRole('combobox', { name: 'Read status' }), { target: { value: 'all' } });
+  fireEvent.change(screen.getByRole('searchbox'), { target: { value: '' } });
+  expect(screen.getAllByRole('listitem')).toHaveLength(3);
+  fireEvent.click(screen.getByRole('button', { name: 'Mark org/tools #2 as read' }));
+  await waitFor(() => expect(invoke).toHaveBeenCalledWith('issue_mention_mark_read', { githubAccount: 'alice', threadId: '3' }));
 
   fireEvent.click(screen.getByRole('button', { name: 'Refresh' }));
   await waitFor(() => expect(invoke.mock.calls.filter(([command]) => command === 'issue_mentions')).toHaveLength(2));
 });
 
-it('opens the chosen workspace session with an editable draft and sends no prompt', async () => {
+it('creates a new workspace with an editable draft and sends no prompt', async () => {
   const ui = useUiStore.getState();
   ui.setGitHubAccount('alice');
   ui.selectWorkspace('project', null);
@@ -55,7 +67,7 @@ it('opens the chosen workspace session with an editable draft and sends no promp
   let fail = true;
   invoke.mockImplementation(async (command) => {
     if (command === 'issue_mentions') return [
-      { repository: 'org/app', number: 42, title: 'Fix the issue', unread: true },
+      { threadId: '1', repository: 'org/app', number: 42, title: 'Fix the issue', unread: true },
     ];
     if (command === 'project_list') return [{ id: 'project', name: 'App' }];
     if (command === 'workspace_list') return [
@@ -66,10 +78,11 @@ it('opens the chosen workspace session with an editable draft and sends no promp
       if (fail) throw { message: 'GitHub is unavailable' };
       return {
         viewer: 'alice', title: 'Fix the issue', body: 'The save button is broken.',
-        comments: [{ author: { login: 'bob' }, body: '@alice can you take a look?' }],
+        comments: [{ databaseId: 1, author: { login: 'carol' }, body: 'Earlier note' }],
+        mentionedComment: { databaseId: 2, url: 'https://github.com/org/app/issues/42#issuecomment-2', author: { login: 'bob' }, body: '@alice can you take a look?' },
       };
     }
-    if (command === 'session_create') return session;
+    if (command === 'workspace_create') return { workspace: { id: 'w3', project_id: 'project', name: 'Check org/app #42' }, session: { ...session, workspace_id: 'w3' } };
     if (command === 'session_list_models') return { models: [] };
     if (command === 'session_list_commands') return { commands: [] };
   });
@@ -81,26 +94,28 @@ it('opens the chosen workspace session with an editable draft and sends no promp
   }
   render(<QueryClientProvider client={client}><TooltipProvider><View /></TooltipProvider></QueryClientProvider>);
   fireEvent.click(await screen.findByRole('button', { name: 'Check with AI for org/app #42' }));
-  await screen.findByRole('option', { name: 'App · Feature' });
+  await screen.findByRole('option', { name: 'App' });
   const open = screen.getByRole<HTMLButtonElement>('button', { name: 'Open session' });
-  expect(open.disabled).toBe(true);
-  fireEvent.change(screen.getByLabelText('Workspace'), { target: { value: 'w1' } });
+  expect(screen.queryByLabelText('Workspace')).toBeNull();
   fireEvent.change(screen.getByLabelText('Engine'), { target: { value: 'codex' } });
   fireEvent.click(open);
   expect((await screen.findByRole('alert')).textContent).toContain('GitHub is unavailable');
-  expect(invoke.mock.calls.some(([command]) => command === 'session_create')).toBe(false);
+  expect(invoke.mock.calls.some(([command]) => command === 'workspace_create')).toBe(false);
 
   fail = false;
   fireEvent.click(open);
   const draft = await screen.findByLabelText<HTMLTextAreaElement>('Message the agent');
   expect(draft.value).toContain('https://github.com/org/app/issues/42');
   expect(draft.value).toContain('The save button is broken.');
+  expect(draft.value).toContain('Comment that mentions @alice (by bob)');
   expect(draft.value).toContain('@alice can you take a look?');
+  expect(draft.value).toContain('#issuecomment-2');
+  expect(draft.value).toContain('Earlier note');
   expect(invoke).toHaveBeenCalledWith('issue_mention_context', { githubAccount: 'alice', repository: 'org/app', number: 42 });
-  expect(invoke).toHaveBeenCalledWith('session_create', {
-    workspaceId: 'w1', engine: 'codex', permissionMode: undefined, title: 'Check org/app #42',
+  expect(invoke).toHaveBeenCalledWith('workspace_create', {
+    projectId: 'project', name: 'Check org/app #42', dir: { kind: 'project' }, engine: 'codex',
   });
-  expect(useUiStore.getState().sessionByWorkspace.w1).toBe(session.id);
+  expect(useUiStore.getState().sessionByWorkspace.w3).toBe(session.id);
   expect(invoke.mock.calls.some(([command]) => command === 'session_prompt')).toBe(false);
   fireEvent.change(draft, { target: { value: 'Edited before sending' } });
   expect(draft.value).toBe('Edited before sending');

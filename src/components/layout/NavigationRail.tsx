@@ -8,7 +8,7 @@ import { Tooltip } from '@/components/ui/tooltip';
 import { effectiveShortcut, shortcutLabel, useShortcutBindings } from '@/lib/keyboardShortcuts';
 import { useUiStore, type Screen } from '@/stores/useUiStore';
 
-export function NavigationRail({ unread }: { unread: number }) {
+export function NavigationRail({ unread, mentionsUnread = 0 }: { unread: number; mentionsUnread?: number }) {
   const screen = useUiStore((s) => s.screen);
   const setScreen = useUiStore((s) => s.setScreen);
   const settingsKey = effectiveShortcut('settings', useShortcutBindings());
@@ -21,7 +21,7 @@ export function NavigationRail({ unread }: { unread: number }) {
     previousScreen.current = screen;
   }, [screen]);
 
-  const label = unread ? `Pull Requests, ${unread} unread` : 'Pull Requests';
+  const unreadCount: Partial<Record<Screen, number>> = { 'pull-requests': unread, 'issue-mentions': mentionsUnread };
   const toggleLabel = expanded ? 'Collapse navigation' : 'Expand navigation';
   const ToggleIcon = expanded ? PanelLeftClose : PanelLeftOpen;
   const items = [
@@ -42,16 +42,18 @@ export function NavigationRail({ unread }: { unread: number }) {
       transition={interfaceTransition(reduced, !expanded)}
     >
       <SidebarLayout as="nav" aria-label="Views" className="gap-1">
-        {items.map(({ id, name, Icon }) => (
-          <Tooltip key={id} content={id === 'pull-requests' && unread > 0 ? 'Pull Requests, unread notifications' : name} side="right">
+        {items.map(({ id, name, Icon }) => {
+          const count = unreadCount[id] ?? 0;
+          return (
+          <Tooltip key={id} content={count > 0 ? `${name}, unread notifications` : name} side="right">
             <Button ref={id === 'projects' ? projectsButton : undefined}
               variant={screen === id ? 'secondary' : 'muted'} size="sm" className="min-w-0 justify-start px-2"
-              aria-label={id === 'pull-requests' ? label : name} aria-current={screen === id ? 'page' : undefined}
+              aria-label={count > 0 ? `${name}, ${count} unread` : name} aria-current={screen === id ? 'page' : undefined}
               aria-keyshortcuts={id === 'settings' ? shortcutLabel(settingsKey, true) : undefined}
               onClick={() => setScreen(id)}>
               <span className="relative inline-flex shrink-0">
                 <Icon aria-hidden="true" />
-                {id === 'pull-requests' && unread > 0 && (
+                {count > 0 && (
                   <span aria-hidden="true" data-slot="unread-dot"
                     className="pointer-events-none absolute -right-1 -top-0.5 size-1.5 rounded-full bg-primary" />
                 )}
@@ -65,7 +67,8 @@ export function NavigationRail({ unread }: { unread: number }) {
               )}
             </Button>
           </Tooltip>
-        ))}
+          );
+        })}
         <Tooltip content={toggleLabel} side="right">
           <Button variant="muted" size="icon" aria-label={toggleLabel} aria-expanded={expanded}
             className="mb-2 mt-auto self-end" onClick={() => setExpanded((value) => !value)}>

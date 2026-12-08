@@ -20,7 +20,7 @@ import { useThemeColors } from '@/lib/theme';
 import { cn } from '@/lib/utils';
 import { useZoomEffect } from '@/lib/zoomShortcuts';
 import { ZoomIndicator } from './ZoomIndicator';
-import { IssueMentionsView } from './IssueMentions';
+import { IssueMentionsView, useIssueMentions } from './IssueMentions';
 import { allProjects, PullRequestsView, usePullRequests } from './PullRequests';
 import { readProjectOrder } from '@/lib/useNavigationOrder';
 import { ProjectPickerSidebar } from './ProjectPickerSidebar';
@@ -55,6 +55,7 @@ export function AppShell() {
   });
   const { appearance } = useThemeColors();
   const pullRequests = usePullRequests();
+  const mentionsUnread = useIssueMentions().data?.filter(({ unread }) => unread).length ?? 0;
   const screen = useUiStore((s) => s.screen);
   const [settingsSection, setSettingsSection] = useState<SettingsSection>('appearance');
   const projectsVisible = screen === 'projects';
@@ -136,7 +137,7 @@ export function AppShell() {
           <img src={appearance === 'dark' ? darkIconUrl : lightIconUrl} alt="Herdsman" className="size-6 rounded-sm" />
         </div>
         {fileClose.dialog}
-        <NavigationRail unread={pullRequests.unread} />
+        <NavigationRail unread={pullRequests.unread} mentionsUnread={mentionsUnread} />
         <div hidden={!projectsVisible} className={!projectsVisible ? undefined : 'contents'}><Sidebar pullRequestsByProject={pullRequests.worktreePullsByProject} /></div>
         {(pullRequestsVisible || projectSettingsVisible) && (
           <ProjectPickerSidebar

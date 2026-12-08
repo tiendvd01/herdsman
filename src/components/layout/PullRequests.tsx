@@ -2,7 +2,7 @@ import { ModuleHeader } from './ModuleHeader';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { invoke, isTauri } from '@tauri-apps/api/core';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { ArrowLeft, Bell, ChevronRight, CircleCheck, CircleX, GitPullRequest, Info, RefreshCw, TriangleAlert } from 'lucide-react';
+import { ArrowLeft, Bell, ChevronDown, ChevronRight, CircleCheck, CircleX, GitPullRequest, Info, RefreshCw, TriangleAlert } from 'lucide-react';
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -341,6 +341,12 @@ export function PullRequestsView({ tracker }: { tracker: Tracker }) {
   const { detail, projectLists, notifications, choice, view } = tracker;
   const [notificationFilter, setNotificationFilter] = useState<NotificationFilter>('Unread');
   const [selection, setSelection] = useState<Set<string>>(new Set());
+  const [collapsed, setCollapsed] = useState<Set<string>>(() => new Set());
+  const toggleProject = (id: string) => setCollapsed((old) => {
+    const next = new Set(old);
+    if (!next.delete(id)) next.add(id);
+    return next;
+  });
   const filteredNotifications = notifications.filter(({ event }) =>
     notificationFilter === 'All' || event.read === (notificationFilter === 'Read'));
   const selectedNotifications = filteredNotifications.filter((item) => selection.has(notificationKey(item)));
@@ -467,9 +473,16 @@ export function PullRequestsView({ tracker }: { tracker: Tracker }) {
                 return (
                   <section key={id} aria-label={name} className="flex min-w-0 flex-col gap-2">
                     <header className="flex min-w-0 flex-wrap items-baseline gap-x-2">
-                      <h3 className="wrap-anywhere text-sm font-semibold">{name}</h3>
+                      <h3 className="min-w-0 text-sm font-semibold">
+                        <button type="button" aria-expanded={!collapsed.has(id)} onClick={() => toggleProject(id)}
+                          className="flex min-w-0 cursor-pointer items-center gap-1 rounded-sm text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
+                          <ChevronDown aria-hidden="true" className={`size-4 shrink-0 text-muted-foreground transition-transform ${collapsed.has(id) ? '-rotate-90' : ''}`} />
+                          <span className="wrap-anywhere">{name}</span>
+                        </button>
+                      </h3>
                       {repository && <span className="wrap-anywhere text-xs text-muted-foreground">{repository}</span>}
                     </header>
+                    {!collapsed.has(id) && <>
                     {current?.error && <Alert variant={current.stale ? 'default' : 'destructive'}><AlertDescription>{messageFor(current.error, current.stale)}</AlertDescription></Alert>}
                     {!current && <p role="status" className="text-sm text-muted-foreground">Loading pull requests…</p>}
                     {repository && current && (!current.error || current.stale) && (
@@ -513,6 +526,7 @@ export function PullRequestsView({ tracker }: { tracker: Tracker }) {
                         })}
                       </div>
                     )}
+                    </>}
                   </section>
                 );
               })}

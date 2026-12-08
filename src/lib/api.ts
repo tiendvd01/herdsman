@@ -120,10 +120,20 @@ export interface IssueMentionContext {
   viewer: string;
   title: string;
   body: string;
-  comments: { author: { login: string } | null; body: string }[];
+  comments: IssueComment[];
+  /** Most recent comment that @-mentions the viewer; null when the mention is in the issue description. */
+  mentionedComment: IssueComment | null;
+}
+
+export interface IssueComment {
+  databaseId?: number | null;
+  url?: string;
+  author: { login: string } | null;
+  body: string;
 }
 
 export interface IssueMention {
+  threadId: string;
   repository: string;
   number: number;
   title: string;
@@ -251,7 +261,10 @@ export const api = {
   issueMentions: (githubAccount: string | null) => invoke<IssueMention[]>('issue_mentions', { githubAccount }),
   issueMentionContext: (githubAccount: string | null, repository: string, number: number) =>
     invoke<IssueMentionContext>('issue_mention_context', { githubAccount, repository, number }),
-  issueMentionOpen: (repository: string, number: number) => invoke<void>('issue_mention_open', { repository, number }),
+  issueMentionMarkRead: (githubAccount: string | null, threadId: string) =>
+    invoke<void>('issue_mention_mark_read', { githubAccount, threadId }),
+  issueMentionOpen: (repository: string, number: number, commentId?: number | null) =>
+    invoke<void>('issue_mention_open', { repository, number, commentId: commentId ?? null }),
   githubAccounts: () => invoke<string[]>('github_accounts'),
   fontFamilies: () => invoke<string[]>('font_families'),
   terminalFontData: (family: string) => invoke<ArrayBuffer>('terminal_font_data', { family }),

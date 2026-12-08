@@ -21,6 +21,7 @@ vi.mock('@/lib/platform', async (importOriginal) => ({
   get IS_MAC() { return native.isMac; },
 }));
 vi.mock('@/components/layout/PullRequests', () => ({ usePullRequests: () => ({ unread: 0, projectQuery: { data: [] } }) }));
+vi.mock('@/components/layout/IssueMentions', () => ({ IssueMentionsView: () => null, useIssueMentions: () => ({}) }));
 vi.mock('@/components/layout/NavigationRail', () => ({ NavigationRail: () => null }));
 vi.mock('@/components/layout/StatusBar', () => ({
   StatusBar: ({ updateVersion, onRestartToUpdate }: { updateVersion?: string; onRestartToUpdate: () => void }) =>
