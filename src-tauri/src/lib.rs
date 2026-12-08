@@ -296,45 +296,6 @@ fn exit_after_file_review(app: tauri::AppHandle, restart: Option<bool>) {
     }
 }
 
-#[cfg(target_os = "macos")]
-fn prompt_for_full_disk_access(app: &tauri::App) {
-    use tauri_plugin_dialog::{DialogExt, MessageDialogButtons};
-
-    let Ok(home) = app.path().home_dir() else {
-        return;
-    };
-    // One readable protected directory is enough. Another may have its own
-    // filesystem restrictions even with Full Disk Access enabled.
-    let mut access_denied = false;
-    for path in ["Library/Safari", "Library/Mail"] {
-        match std::fs::read_dir(home.join(path)).and_then(|mut entries| entries.next().transpose()) {
-            Ok(_) => return,
-            Err(error) => access_denied |= error.kind() == std::io::ErrorKind::PermissionDenied,
-        }
-    }
-    if !access_denied {
-        return;
-    }
-
-    app.dialog()
-        .message("To let Herdsman access protected files, enable Herdsman under System Settings → Privacy & Security → Full Disk Access, then reopen Herdsman.")
-        .title("Full Disk Access")
-        .buttons(MessageDialogButtons::OkCancelCustom(
-            "Open System Settings".into(),
-            "Not Now".into(),
-        ))
-        .show(|open_settings| {
-            if open_settings {
-                if let Err(error) = std::process::Command::new("/usr/bin/open")
-                    .arg("x-apple.systempreferences:com.apple.preference.security?Privacy_AllFiles")
-                    .spawn()
-                {
-                    eprintln!("Could not open Full Disk Access settings: {error}");
-                }
-            }
-        });
-}
-
 pub fn run() {
     // Before any thread starts: every program Herdsman spawns inherits the login shell PATH.
     shell_env::apply_to_process();
@@ -399,8 +360,6 @@ pub fn run() {
             let st_index = st.clone();
             tauri::async_runtime::spawn_blocking(move || agent::backfill_index(&st_index));
             tauri::async_runtime::spawn(agent::watch_claude_titles(st));
-            #[cfg(target_os = "macos")]
-            prompt_for_full_disk_access(app);
             Ok(())
         })
         .manage(workspace_terminal::Viewers::default())
