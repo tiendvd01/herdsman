@@ -28,3 +28,7 @@ Use short imperative commit subjects, such as “Add session history side panel.
 ## Code Navigation
 
 If `.codegraph/` exists at the repository root, use `codegraph_explore` or `codegraph explore "<symbol or question>"` before text search or file reads when locating or understanding code. If the index is absent, use normal repository search.
+
+## Cross-Feature Changes
+
+If a change could affect features beyond the requested scope (shared flows, API or schema, existing data, or other paths such as worktree versus project workspaces), stop and ask the user to confirm before editing. Briefly state the impact and the options.

@@ -357,6 +357,7 @@ export const api = {
     dir: DirChoice;
     engine: Engine;
     permissionMode?: PermissionMode;
+    nameFromPrompt?: boolean;
   }) => invoke<{ workspace: Workspace; session: Session }>('workspace_create', args),
   workspaceRename: (id: string, name: string) => invoke<Workspace>('workspace_rename', { id, name }),
   workspaceOpenInZed: (id: string) => invoke<void>('workspace_open_in_zed', { id }),

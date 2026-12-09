@@ -111,7 +111,9 @@ export function CreateWorkspaceDialog({ project, open, onOpenChange }: {
     const name = Array.from(prompt.text.replace(/\s+/g, ' ')).slice(0, 80).join('').trimEnd();
     try {
       const result = created ?? await api.workspaceCreate({
-        projectId: project.id, name, dir, engine, permissionMode: mode || undefined,
+        projectId: project.id, engine, permissionMode: mode || undefined, dir,
+        // Worktrees keep their branch name; project workspaces take Claude's title later.
+        ...(dir.kind === 'project' && { name, nameFromPrompt: true }),
       });
       setCreated(result);
       const { session } = result;

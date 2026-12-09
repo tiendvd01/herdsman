@@ -2,7 +2,7 @@ import { ModuleHeader } from './ModuleHeader';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { invoke, isTauri } from '@tauri-apps/api/core';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { ArrowLeft, Bell, ChevronDown, ChevronRight, CircleCheck, CircleX, GitPullRequest, Info, RefreshCw, TriangleAlert } from 'lucide-react';
+import { ArrowLeft, Bell, ChevronDown, ChevronRight, CircleCheck, CircleX, GitPullRequest, Info, Mail, MailOpen, RefreshCw, Trash2, TriangleAlert } from 'lucide-react';
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -602,7 +602,7 @@ export function PullRequestsView({ tracker }: { tracker: Tracker }) {
                         const key = notificationKey(item);
 
                         return (
-                          <li key={key} className={event.read ? undefined : 'bg-primary/5'}>
+                          <li key={key} className={`group ${event.read ? '' : 'bg-primary/5'}`}>
                             <div className="flex min-w-0 items-center gap-2 px-3 py-2">
                               <input type="checkbox" className="size-4 shrink-0 accent-primary"
                                 aria-label={`Select ${event.title} · ${repository}#${event.number}`}
@@ -617,7 +617,6 @@ export function PullRequestsView({ tracker }: { tracker: Tracker }) {
                                     return next;
                                   });
                                 }} />
-                              <span aria-hidden="true" className={`size-1.5 shrink-0 rounded-full ${event.read ? '' : 'bg-primary'}`} />
                               <div className="flex min-w-0 flex-1 flex-col items-start gap-1 @[42rem]:flex-row @[42rem]:items-center @[42rem]:gap-3">
                                 <button type="button"
                                   aria-label={`${event.title} · #${event.number} · Open on GitHub${event.read ? '' : ' (Unread)'}`}
@@ -640,10 +639,23 @@ export function PullRequestsView({ tracker }: { tracker: Tracker }) {
                                 {!event.read && <span className="sr-only">Unread</span>}
                               </div>
                               {event.at && (
-                                <span className="hidden w-28 shrink-0 text-right text-xs tabular-nums text-muted-foreground @[42rem]:block">
+                                <span className="hidden w-28 shrink-0 text-right text-xs tabular-nums text-muted-foreground @[42rem]:block @[42rem]:group-hover:hidden @[42rem]:group-focus-within:hidden">
                                   <NotificationTime at={event.at} />
                                 </span>
                               )}
+                              <div role="group" aria-label="Notification actions"
+                                className="flex shrink-0 items-center gap-0.5 opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 @[42rem]:hidden @[42rem]:group-hover:flex @[42rem]:group-focus-within:flex">
+                                <Button variant="ghost" size="icon-sm" disabled={tracker.updatingNotifications}
+                                  aria-label={`${event.read ? 'Mark as unread' : 'Mark as read'}: ${event.title}`} title={event.read ? 'Mark as unread' : 'Mark as read'}
+                                  onClick={() => void tracker.updateNotifications([item], event.read ? 'unread' : 'read')}>
+                                  {event.read ? <Mail /> : <MailOpen />}
+                                </Button>
+                                <Button variant="ghost" size="icon-sm" className="text-destructive" disabled={tracker.updatingNotifications}
+                                  aria-label={`Delete: ${event.title}`} title="Delete"
+                                  onClick={() => void tracker.updateNotifications([item], 'delete')}>
+                                  <Trash2 />
+                                </Button>
+                              </div>
                             </div>
                           </li>
                         );

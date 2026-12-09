@@ -102,7 +102,7 @@ it('creates in the project folder and sends the first prompt after configuring t
   fireEvent.keyDown(prompt(), { key: 'Enter' });
   await waitFor(() => expect(onOpenChange).toHaveBeenCalledWith(false));
   expect(api.workspaceCreate).toHaveBeenCalledWith({
-    projectId: 'p1', dir: { kind: 'project' }, engine: 'codex', name: 'Continue login Add a regression test',
+    projectId: 'p1', dir: { kind: 'project' }, engine: 'codex', name: 'Continue login Add a regression test', nameFromPrompt: true,
     permissionMode: 'accept_edits',
   });
   expect(api.sessionSetModel).toHaveBeenCalledWith('s1', 'advanced');
@@ -153,6 +153,7 @@ it('creates a new worktree from the default base for a typed branch', async () =
   expect(api.workspaceCreate).toHaveBeenCalledWith(expect.objectContaining({
     dir: { kind: 'worktree', branch: 'feature/new' },
   }));
+  expect(vi.mocked(api.workspaceCreate).mock.calls[0][0]).not.toHaveProperty('name');
   await waitFor(() => expect(api.sessionPromptQueue).toHaveBeenCalled());
 });
 

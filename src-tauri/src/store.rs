@@ -20,6 +20,7 @@ const MIGRATIONS: &[&str] = &[
     include_str!("../migrations/0011_codex_reasoning_effort.sql"),
     include_str!("../migrations/0012_slack_threads.sql"),
     include_str!("../migrations/0013_notes.sql"),
+    include_str!("../migrations/0014_workspace_name_from_prompt.sql"),
 ];
 
 pub fn now_ms() -> i64 {
@@ -248,8 +249,14 @@ pub fn workspace_insert(
     workspace_get(c, id)
 }
 
+/// Lets Claude's generated session title replace a name taken from the first prompt.
+pub fn workspace_mark_name_from_prompt(c: &Connection, id: &str) -> AppResult<()> {
+    c.execute("UPDATE workspaces SET name_from_prompt = 1 WHERE id = ?1", [id])?;
+    Ok(())
+}
+
 pub fn workspace_rename(c: &Connection, id: &str, name: &str) -> AppResult<Workspace> {
-    c.execute("UPDATE workspaces SET name = ?2 WHERE id = ?1", params![id, name])?;
+    c.execute("UPDATE workspaces SET name = ?2, name_from_prompt = 0 WHERE id = ?1", params![id, name])?;
     workspace_get(c, id)
 }
 
@@ -377,7 +384,7 @@ pub fn update_conversation_title(c: &mut Connection, id: &str, workspace_id: &st
     let tx = c.transaction()?;
     let changed = tx.execute("UPDATE sessions SET title = ?2 WHERE id = ?1 AND title IS ?3", params![id, title, previous])?;
     if changed > 0 {
-        tx.execute("UPDATE workspaces SET name = ?2 WHERE id = ?1 AND name IS ?3", params![workspace_id, title, previous])?;
+        tx.execute("UPDATE workspaces SET name = ?2, name_from_prompt = 0 WHERE id = ?1 AND (name IS ?3 OR name_from_prompt = 1)", params![workspace_id, title, previous])?;
     }
     tx.commit()?;
     Ok(changed > 0)
@@ -642,8 +649,8 @@ mod tests {
         let one = session_insert(&c, &workspace.id, "codex", "custom", None).unwrap();
         let two = session_insert(&c, &workspace.id, "claude", "ask", None).unwrap();
         // Roll back to just before 0011 (reasoning effort); later migrations rerun too.
-        c.execute_batch("ALTER TABLE sessions DROP COLUMN reasoning_effort; DROP TABLE slack_threads; DROP TABLE notes").unwrap();
-        c.pragma_update(None, "user_version", MIGRATIONS.len() - 3).unwrap();
+        c.execute_batch("ALTER TABLE sessions DROP COLUMN reasoning_effort; DROP TABLE slack_threads; DROP TABLE notes; ALTER TABLE workspaces DROP COLUMN name_from_prompt").unwrap();
+        c.pragma_update(None, "user_version", MIGRATIONS.len() - 4).unwrap();
         drop(c);
 
         let c = open(&path).unwrap();
@@ -931,5 +938,20 @@ mod tests {
     fn fts_query_escapes() {
         assert_eq!(fts_query("  a \"b\" ").unwrap(), "\"a\" \"b\"");
         assert!(fts_query("   ").is_none());
+    }
+
+    #[test]
+    fn prompt_named_workspace_takes_generated_session_title() {
+        let mut c = open_memory().unwrap();
+        let project = project_add(&c, "P", "/p").unwrap();
+        workspace_insert(&c, "ws", &project.id, Some("Fix the login bug please"), "project", "/p", None, None).unwrap();
+        workspace_mark_name_from_prompt(&c, "ws").unwrap();
+        workspace_insert(&c, "named", &project.id, Some("Mine"), "project", "/p", None, None).unwrap();
+        let a = session_insert(&c, "ws", "claude", "ask", None).unwrap();
+        let b = session_insert(&c, "named", "claude", "ask", None).unwrap();
+        update_conversation_title(&mut c, &a.id, "ws", None, "Login bug fix").unwrap();
+        update_conversation_title(&mut c, &b.id, "named", None, "Other").unwrap();
+        assert_eq!(workspace_get(&c, "ws").unwrap().name.as_deref(), Some("Login bug fix"));
+        assert_eq!(workspace_get(&c, "named").unwrap().name.as_deref(), Some("Mine"));
     }
 }

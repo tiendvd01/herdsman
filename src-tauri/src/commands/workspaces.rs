@@ -147,8 +147,13 @@ pub async fn workspace_create(
     dir: DirChoice,
     engine: Option<String>,
     permission_mode: Option<String>,
+    name_from_prompt: Option<bool>,
 ) -> AppResult<CreatedWorkspace> {
-    create_workspace(st.inner(), project_id, name, dir, engine, permission_mode).await
+    let created = create_workspace(st.inner(), project_id, name, dir, engine, permission_mode).await?;
+    if name_from_prompt.unwrap_or(false) && created.workspace.name.is_some() {
+        store::workspace_mark_name_from_prompt(&st.db.lock(), &created.workspace.id)?;
+    }
+    Ok(created)
 }
 
 pub(crate) async fn create_workspace(
