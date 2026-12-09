@@ -77,6 +77,34 @@ test('Claude uses the inherited model before submitting the first prompt', { tim
   assert.equal(s.events.find((event) => event.type === 'turn_end').model, 'claude-sonnet');
 });
 
+test('Claude ends a turn the CLI started itself after a task notification', { timeout: 3000 }, async (t) => {
+  const start = { type: 'stream_event', parent_tool_use_id: null, event: { type: 'message_start', message: { id: 'm2' } } };
+  const s = fixture(t, undefined, () => [
+    { ...result(), uuid: 'r1' },
+    start,
+    assistant('claude-default'),
+    { ...result(), uuid: 'r2', origin: { kind: 'task_notification' } },
+  ]);
+  s.engine.prompt('first');
+  await s.waitForTurns(2);
+  assert.deepEqual(s.states, [
+    { state: 'idle', kind: 'turn_complete' },
+    { state: 'working', kind: undefined },
+    { state: 'idle', kind: 'turn_complete' },
+  ]);
+});
+
+test('Claude ignores a non-human result inside a prompted turn', { timeout: 3000 }, async (t) => {
+  const s = fixture(t, undefined, () => [
+    { ...result(), uuid: 'bg', origin: { kind: 'task_notification' } },
+    { ...result(), uuid: 'human' },
+  ]);
+  s.engine.prompt('first');
+  await s.waitForTurns(1);
+  assert.equal(s.events.filter((event) => event.type === 'turn_end').length, 1);
+  assert.deepEqual(s.states, [{ state: 'idle', kind: 'turn_complete' }]);
+});
+
 test('Claude routes a direct subagent message without submitting a main prompt', { timeout: 3000 }, async (t) => {
   const requests = [];
   const s = fixture(t, undefined, () => [result()], {

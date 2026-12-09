@@ -182,6 +182,8 @@ export function createClaudeEngine(ctx, runQuery = query) {
   let interrupted = false;
   // true between a result and the next prompt; a main response then means Claude started a turn by itself (e.g. after a background task notification)
   let betweenTurns = false;
+  // the CLI began this turn by itself (e.g. after a task notification), so no human prompt will end it.
+  let selfStartedTurn = false;
   let models = null; // cache supportedModels()
   let commands = null; // cache supportedCommands(), thay khi engine báo commands_changed
   let lastTurnModel = null;
@@ -410,6 +412,7 @@ export function createClaudeEngine(ctx, runQuery = query) {
             if (ev?.type === 'message_start') {
               if (betweenTurns) {
                 betweenTurns = false;
+                selfStartedTurn = true;
                 ctx.onTurnState('working');
               }
               mainMessageId = ev.message?.id ?? null;
@@ -489,7 +492,8 @@ export function createClaudeEngine(ctx, runQuery = query) {
           activity.rateLimit(msg.rate_limit_info);
           break;
         case 'result': {
-          if (msg.origin?.kind && msg.origin.kind !== 'human') break;
+          if (msg.origin?.kind && msg.origin.kind !== 'human' && !selfStartedTurn) break;
+          selfStartedTurn = false;
           if (msg.uuid && msg.uuid === lastResultId) break;
           if (queuedPromptId && msg.user_message_uuids?.length && !msg.user_message_uuids.includes(queuedPromptId)) break;
           lastResultId = msg.uuid;
@@ -544,6 +548,7 @@ export function createClaudeEngine(ctx, runQuery = query) {
     },
     prompt(text, images = [], submission) {
       betweenTurns = false;
+      selfStartedTurn = false;
       if (!running) start(rewindSourceId ? submission?.effort : undefined);
       const content = [];
       for (const img of images) {
