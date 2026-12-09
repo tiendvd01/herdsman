@@ -1,17 +1,35 @@
 import { useRef, useState } from 'react';
 import { isTauri } from '@tauri-apps/api/core';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { AtSign, Check, ChevronDown, ExternalLink, RefreshCw, Sparkles } from 'lucide-react';
+import { AtSign, ChevronDown, ExternalLink, Mail, MailOpen, RefreshCw, Sparkles } from 'lucide-react';
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Empty, EmptyDescription, EmptyMedia } from '@/components/ui/empty';
 import { Input, NativeSelect } from '@/components/ui/input';
 import { toast } from '@/components/ui/toast';
+import { Tooltip, TooltipProvider } from '@/components/ui/tooltip';
 import { api, errMsg, type IssueMention, type IssueMentionContext } from '@/lib/api';
 import { useUiStore } from '@/stores/useUiStore';
 import { CheckWithAiDialog, promptExcerpt } from './CheckWithAiDialog';
 import { ModuleHeader } from './ModuleHeader';
+
+// GitHub has no API to mark a notification unread, so "Mark as unread" is kept locally (thread ids).
+const UNREAD_KEY = 'herdsman-issue-mentions-unread';
+function readLocalUnread(): Set<string> {
+  try {
+    return new Set(JSON.parse(localStorage.getItem(UNREAD_KEY) ?? '[]'));
+  } catch {
+    return new Set();
+  }
+}
+function writeLocalUnread(ids: Set<string>) {
+  try {
+    localStorage.setItem(UNREAD_KEY, JSON.stringify([...ids]));
+  } catch {
+    /* storage unavailable: the flag lasts until the next refresh */
+  }
+}
 
 const dateFormat = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' });
 
@@ -64,7 +82,18 @@ export function IssueMentionsView() {
     return next;
   });
   const query = useIssueMentions();
+  const [localUnread, setLocalUnread] = useState(readLocalUnread);
+  function setUnreadLocally(threadId: string, on: boolean) {
+    setLocalUnread((prev) => {
+      const next = new Set(prev);
+      if (on) next.add(threadId);
+      else next.delete(threadId);
+      writeLocalUnread(next);
+      return next;
+    });
+  }
   async function markRead({ threadId }: IssueMention) {
+    setUnreadLocally(threadId, false);
     try {
       await api.issueMentionMarkRead(account, threadId);
       qc.setQueryData<IssueMention[]>(['issue-mentions', account], (old) =>
@@ -74,11 +103,12 @@ export function IssueMentionsView() {
     }
   }
   const term = search.trim().toLowerCase();
-  const mentions = (query.data ?? []).filter(({ unread, repository, number, title }) =>
+  const mentions = (query.data ?? []).map((m) => (localUnread.has(m.threadId) ? { ...m, unread: true } : m)).filter(({ unread, repository, number, title }) =>
     (!unreadOnly || unread) && `${repository} #${number} ${title}`.toLowerCase().includes(term),
   );
 
   return (
+    <TooltipProvider delayDuration={300}>
     <section aria-labelledby="issue-mentions-title" className="flex min-h-0 min-w-0 flex-1 flex-col">
       <ModuleHeader id="issue-mentions-title" title="Issue Mentions" />
       {desktop && (
@@ -135,29 +165,38 @@ export function IssueMentionsView() {
                       {Number.isFinite(date.getTime()) && <time dateTime={updatedAt}>{dateFormat.format(date)}</time>}
                     </div>
                   </div>
-                  <div className="flex flex-wrap gap-2">
-                    {unread && (
-                      <Button variant="outline" size="sm" aria-label={`Mark ${repository} #${number} as read`} onClick={() => void markRead(mention)}>
-                        <Check aria-hidden="true" data-icon="inline-start" />
-                        Mark as read
-                      </Button>
+                  <div className="flex gap-1">
+                    {unread ? (
+                      <Tooltip content="Mark as read">
+                        <Button variant="ghost" size="icon-sm" className="text-st-done hover:text-st-done" aria-label={`Mark ${repository} #${number} as read`} onClick={() => void markRead(mention)}>
+                          <MailOpen aria-hidden="true" />
+                        </Button>
+                      </Tooltip>
+                    ) : (
+                      <Tooltip content="Mark as unread">
+                        <Button variant="ghost" size="icon-sm" className="text-st-working hover:text-st-working" aria-label={`Mark ${repository} #${number} as unread`} onClick={() => setUnreadLocally(mention.threadId, true)}>
+                          <Mail aria-hidden="true" />
+                        </Button>
+                      </Tooltip>
                     )}
-                    <Button size="sm" aria-label={`Check with AI for ${repository} #${number}`} onClick={(event) => {
-                      checkTrigger.current = event.currentTarget;
-                      setChecking(mention);
-                    }}>
-                      <Sparkles aria-hidden="true" data-icon="inline-start" />
-                      Check with AI
-                    </Button>
-                    <Button variant="outline" size="sm" aria-label={`Open ${repository} #${number} on GitHub`} onClick={() => {
-                      void api.issueMentionContext(account, repository, number)
-                        .then((context) => context.mentionedComment?.databaseId, () => undefined)
-                        .then((commentId) => api.issueMentionOpen(repository, number, commentId)).then(() => { if (unread) void markRead(mention); })
-                        .catch((error) => toast(errMsg(error), 'error'));
-                    }}>
-                      <ExternalLink aria-hidden="true" data-icon="inline-start" />
-                      Open in GitHub
-                    </Button>
+                    <Tooltip content="Check with AI">
+                      <Button variant="ghost" size="icon-sm" className="text-primary hover:text-primary" aria-label={`Check with AI for ${repository} #${number}`} onClick={(event) => {
+                        checkTrigger.current = event.currentTarget;
+                        setChecking(mention);
+                      }}>
+                        <Sparkles aria-hidden="true" />
+                      </Button>
+                    </Tooltip>
+                    <Tooltip content="Open in GitHub">
+                      <Button variant="ghost" size="icon-sm" className="text-st-blocked hover:text-st-blocked" aria-label={`Open ${repository} #${number} on GitHub`} onClick={() => {
+                        void api.issueMentionContext(account, repository, number)
+                          .then((context) => context.mentionedComment?.databaseId, () => undefined)
+                          .then((commentId) => api.issueMentionOpen(repository, number, commentId)).then(() => { if (unread) void markRead(mention); })
+                          .catch((error) => toast(errMsg(error), 'error'));
+                      }}>
+                        <ExternalLink aria-hidden="true" />
+                      </Button>
+                    </Tooltip>
                   </div>
                 </li>
               );
@@ -178,5 +217,6 @@ export function IssueMentionsView() {
         />
       )}
     </section>
+    </TooltipProvider>
   );
 }

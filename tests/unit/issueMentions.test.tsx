@@ -12,6 +12,7 @@ vi.mock('@tauri-apps/api/core', () => ({ isTauri: () => true, invoke }));
 
 afterEach(() => {
   cleanup();
+  localStorage.clear();
   invoke.mockReset();
   useUiStore.getState().setGitHubAccount(null);
   useUiStore.getState().selectWorkspace('project', null);
@@ -49,6 +50,10 @@ it('loads mentions for the selected account and opens the issue matching both fi
   expect(screen.getAllByRole('listitem')).toHaveLength(3);
   fireEvent.click(screen.getByRole('button', { name: 'Mark org/tools #2 as read' }));
   await waitFor(() => expect(invoke).toHaveBeenCalledWith('issue_mention_mark_read', { githubAccount: 'alice', threadId: '3' }));
+
+  fireEvent.click(await screen.findByRole('button', { name: 'Mark org/app #43 as unread' }));
+  expect(screen.getByRole('button', { name: 'Mark org/app #43 as read' })).toBeTruthy();
+  expect(JSON.parse(localStorage.getItem('herdsman-issue-mentions-unread') ?? '[]')).toContain('2');
 
   fireEvent.click(screen.getByRole('button', { name: 'Refresh' }));
   await waitFor(() => expect(invoke.mock.calls.filter(([command]) => command === 'issue_mentions')).toHaveLength(2));
@@ -96,11 +101,12 @@ it('creates a new workspace with an editable draft and sends no prompt', async (
   fireEvent.click(await screen.findByRole('button', { name: 'Check with AI for org/app #42' }));
   await screen.findByRole('option', { name: 'App' });
   const open = screen.getByRole<HTMLButtonElement>('button', { name: 'Open session' });
-  expect(screen.queryByLabelText('Workspace')).toBeNull();
-  fireEvent.change(screen.getByLabelText('Open in'), { target: { value: 'existing' } });
-  expect(screen.getByLabelText('Workspace')).toBeTruthy();
-  fireEvent.change(screen.getByLabelText('Open in'), { target: { value: 'new' } });
-  expect(screen.queryByLabelText('Workspace')).toBeNull();
+  const target = screen.getByLabelText<HTMLSelectElement>('Workspace');
+  expect(target.value).toBe('__new__');
+  expect([...target.options].map((option) => option.text)).toEqual(['New workspace', 'Feature', 'Main']);
+  fireEvent.change(target, { target: { value: 'w1' } });
+  expect(target.value).toBe('w1');
+  fireEvent.change(target, { target: { value: '__new__' } });
   fireEvent.change(screen.getByLabelText('Engine'), { target: { value: 'codex' } });
   fireEvent.click(open);
   expect((await screen.findByRole('alert')).textContent).toContain('GitHub is unavailable');

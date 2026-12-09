@@ -11,6 +11,8 @@ import { qk, useProjects } from '@/lib/queries';
 import { useFileStore } from '@/stores/useFileStore';
 import { useUiStore } from '@/stores/useUiStore';
 
+const NEW = '__new__';
+
 export function promptExcerpt(text: string, limit: number) {
   return text.length > limit ? `${text.slice(0, limit)}\n[Truncated. See GitHub for the full text.]` : text;
 }
@@ -38,28 +40,26 @@ export function CheckWithAiDialog({
     queryKey: projectId ? qk.workspaces(projectId) : [...qk.allWorkspaces, 'active'],
     queryFn: () => api.workspaceList(projectId),
   });
-  const projectNames = new Map(projects.data?.filter((project) => !project.missing).map(({ id, name }) => [id, name]));
-  const available = workspaces.data?.filter((workspace) =>
-    (!projectId || workspace.project_id === projectId) && projectNames.has(workspace.project_id)
-    && !workspace.worktree_removed && workspace.archived_at == null && workspace.deleted_at == null,
-  ) ?? [];
-  const [chosenWorkspace, setChosenWorkspace] = useState<string>();
-  const preferredWorkspace = (preferredBranch ? available.find(({ branch }) => branch === preferredBranch) : undefined)
-    ?? available.find(({ id }) => id === currentWorkspace)
-    ?? (available.length === 1 ? available[0] : undefined);
-  const workspace = chosenWorkspace === undefined
-    ? preferredWorkspace : available.find(({ id }) => id === chosenWorkspace);
   const projectOptions = projects.data?.filter((project) => !project.missing) ?? [];
   const [chosenProject, setChosenProject] = useState<string>();
   const project = projectOptions.find(({ id }) => id === (chosenProject ?? projectId ?? currentProject))
     ?? (chosenProject === undefined && projectOptions.length === 1 ? projectOptions[0] : undefined);
+  const available = project ? workspaces.data?.filter((workspace) =>
+    workspace.project_id === project.id
+    && !workspace.worktree_removed && workspace.archived_at == null && workspace.deleted_at == null,
+  ) ?? [] : [];
+  // undefined = not chosen yet (use preferred), NEW = create a new workspace, otherwise a workspace id.
+  const [chosenWorkspace, setChosenWorkspace] = useState<string | undefined>(newWorkspace ? NEW : undefined);
+  const preferredWorkspace = (preferredBranch ? available.find(({ branch }) => branch === preferredBranch) : undefined)
+    ?? available.find(({ id }) => id === currentWorkspace)
+    ?? (available.length === 1 ? available[0] : undefined);
+  const createNew = chosenWorkspace === NEW || (chosenWorkspace === undefined && !preferredWorkspace);
+  const workspace = createNew ? undefined
+    : chosenWorkspace === undefined ? preferredWorkspace : available.find(({ id }) => id === chosenWorkspace);
   const [engine, setEngine] = useState<'claude' | 'codex'>('claude');
   const [pending, setPending] = useState(false);
   const [failure, setFailure] = useState<string>();
   const inFlight = useRef(false);
-
-  const [mode, setMode] = useState<'existing' | 'new'>(newWorkspace ? 'new' : 'existing');
-  const createNew = mode === 'new';
 
   async function openSession() {
     if ((createNew ? !project : !workspace) || inFlight.current) return;
@@ -104,27 +104,22 @@ export function CheckWithAiDialog({
       }}>
         <DialogHeader title={action === 'Rebase' ? 'Rebase' : 'Check with AI'} description={`${repository} #${number} · ${title}`} />
         <div className="flex flex-col gap-2">
-          <Label htmlFor="ai-check-target">Open in</Label>
-          <NativeSelect id="ai-check-target" value={mode} disabled={pending} onChange={(event) => setMode(event.target.value === 'new' ? 'new' : 'existing')}>
-            <option value="existing">Existing workspace</option>
-            <option value="new">New workspace</option>
-          </NativeSelect>
-          {createNew ? (<>
           <Label htmlFor="ai-check-project">Project</Label>
-          <NativeSelect id="ai-check-project" value={project?.id ?? ''} disabled={pending || !projectOptions.length} onChange={(event) => setChosenProject(event.target.value)}>
+          <NativeSelect id="ai-check-project" value={project?.id ?? ''} disabled={pending || !projectOptions.length} onChange={(event) => {
+            setChosenProject(event.target.value);
+            if (chosenWorkspace !== NEW) setChosenWorkspace(undefined);
+          }}>
             <option value="" disabled>{projects.isPending ? 'Loading projects…' : 'Choose a project'}</option>
             {projectOptions.map(({ id, name }) => <option key={id} value={id}>{name}</option>)}
           </NativeSelect>
-          <p className="text-xs text-muted-foreground">A new workspace is created in the project folder.</p>
-          </>) : (<>
           <Label htmlFor="ai-check-workspace">Workspace</Label>
-          <NativeSelect id="ai-check-workspace" value={workspace?.id ?? ''} disabled={pending || !available.length} onChange={(event) => setChosenWorkspace(event.target.value)}>
-            <option value="" disabled>{loading ? 'Loading workspaces…' : 'Choose a workspace'}</option>
-            {available.map(({ id, project_id, name, branch, work_dir }) => (
-              <option key={id} value={id}>{projectNames.get(project_id)} · {name || branch || work_dir}</option>
+          <NativeSelect id="ai-check-workspace" value={createNew ? NEW : workspace?.id ?? ''} disabled={pending || !project} onChange={(event) => setChosenWorkspace(event.target.value)}>
+            <option value={NEW}>New workspace</option>
+            {available.map(({ id, name, branch, work_dir }) => (
+              <option key={id} value={id}>{name || branch || work_dir}</option>
             ))}
           </NativeSelect>
-          </>)}
+          {createNew && <p className="text-xs text-muted-foreground">A new workspace is created in the project folder.</p>}
           <Label htmlFor="ai-check-engine">Engine</Label>
           <NativeSelect id="ai-check-engine" value={engine} disabled={pending} onChange={(event) => setEngine(event.target.value === 'codex' ? 'codex' : 'claude')}>
             <option value="claude">Claude</option>
@@ -132,11 +127,10 @@ export function CheckWithAiDialog({
           </NativeSelect>
         </div>
         {loadError && <Alert variant="destructive"><AlertDescription>Could not load workspaces.</AlertDescription></Alert>}
-        {!createNew && !loading && !loadError && !available.length && <p className="text-sm text-muted-foreground">Add an active workspace in Projects to continue.</p>}
         {failure && <Alert variant="destructive"><AlertDescription>{failure}</AlertDescription></Alert>}
         <DialogFooter>
           <Button variant="outline" disabled={pending} onClick={onClose}>Cancel</Button>
-          <Button disabled={(createNew ? !project : !workspace) || pending} onClick={() => void openSession()}>
+          <Button disabled={loading || (createNew ? !project : !workspace) || pending} onClick={() => void openSession()}>
             {pending ? 'Preparing session…' : 'Open session'}
           </Button>
         </DialogFooter>
