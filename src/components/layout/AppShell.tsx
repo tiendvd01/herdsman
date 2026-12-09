@@ -154,7 +154,10 @@ export function AppShell() {
         {screen === 'settings' && <SettingsSidebar section={settingsSection} onSelect={setSettingsSection} />}
         <main tabIndex={-1} className="flex min-h-0 min-w-0 flex-1 flex-col outline-none">
           <div data-tauri-drag-region className="h-11 shrink-0 border-b border-border bg-surface" />
-          <div hidden={!projectsVisible} className={!projectsVisible ? undefined : 'flex min-h-0 flex-1 flex-col'}>
+          <div className="relative flex min-h-0 flex-1 flex-col">
+          {/* Keep the chat laid out (not display:none) so its virtualized list keeps measurements and scroll when switching screens. */}
+          <div aria-hidden={!projectsVisible || undefined} {...(!projectsVisible && { inert: '' })}
+            className={cn('absolute inset-0 flex min-h-0 flex-col', !projectsVisible && 'invisible')}>
             <WorkspaceView visible={projectsVisible} />
           </div>
           {screen === 'pull-requests' && <PullRequestsView tracker={pullRequests} />}
@@ -187,6 +190,7 @@ export function AppShell() {
               </div>
             </section>
           )}
+          </div>
         </main>
         <div hidden={!projectsVisible} className={!projectsVisible ? undefined : 'contents'}><RightPanel /></div>
         <ZoomIndicator />

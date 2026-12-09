@@ -649,3 +649,21 @@ test('Claude resends with the previous transcript entry as the resume anchor', a
   assert.notEqual(options.sessionId, sessionId);
   assert.deepEqual(events, [sessionId, options.sessionId]);
 });
+
+test('Claude reports working when it starts a turn by itself after a background task notification', { timeout: 3000 }, async (t) => {
+  const start = (id) => ({ type: 'stream_event', parent_tool_use_id: null, event: { type: 'message_start', message: { id } } });
+  const s = fixture(t, undefined, () => [
+    start('prompted'),
+    result(),
+    { type: 'system', subtype: 'task_notification', task_id: 'bg', status: 'completed' },
+    start('notified'),
+    result(),
+  ]);
+  s.engine.prompt('run in background');
+  await s.waitForTurns(2);
+  assert.deepEqual(s.states, [
+    { state: 'idle', kind: 'turn_complete' },
+    { state: 'working', kind: undefined },
+    { state: 'idle', kind: 'turn_complete' },
+  ]);
+});

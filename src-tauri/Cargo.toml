@@ -40,7 +40,7 @@ sysinfo = { version = "0.39", default-features = false, features = ["system"] }
 tauri-plugin-updater = "2"
 core-text = "21"
 block2 = "0.6"
-objc2-user-notifications = { version = "0.3", default-features = false, features = ["std", "UNUserNotificationCenter", "UNNotification", "UNNotificationContent", "UNNotificationRequest", "UNNotificationSound", "UNNotificationTrigger", "block2"] }
+objc2-user-notifications = { version = "0.3", default-features = false, features = ["std", "UNUserNotificationCenter", "UNNotification", "UNNotificationContent", "UNNotificationRequest", "UNNotificationResponse", "UNNotificationSound", "UNNotificationTrigger", "block2"] }
 
 # Dock icon in `tauri dev` (no .app bundle → macOS shows a generic icon).
 [target.'cfg(target_os = "macos")'.dependencies.objc2]

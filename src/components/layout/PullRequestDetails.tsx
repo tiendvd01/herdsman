@@ -110,7 +110,8 @@ export const PullRequestDetails = forwardRef<HTMLHeadingElement, {
   const open = pull && !(current?.summary?.state === 'closed' || current?.summary?.state === 'merged'
     || pull.state === 'closed' || pull.state === 'merged');
   const rebasable = open && pull.mergeStateStatus === 'BEHIND';
-  const checkable = open && (rebasable || pull.reviewDecision === 'CHANGES_REQUESTED');
+  const unresolved = current?.threads.data?.some((thread) => !thread.isResolved) ?? false;
+  const checkable = open && (rebasable || pull.reviewDecision === 'CHANGES_REQUESTED' || unresolved);
   const summary = pull ?? current?.summary;
   const previousCommit = Boolean(current && pull?.headRefOid && current.headSha !== pull.headRefOid && summaryUpdatedAt > activity.dataUpdatedAt);
   const ci = current?.checks.data && !previousCommit ? current.checks.data.state

@@ -316,7 +316,8 @@ export const api = {
   terminalFontData: (family: string) => invoke<ArrayBuffer>('terminal_font_data', { family }),
   themeFiles: () => invoke<ThemeFile[]>('theme_files'),
   notificationsRequestPermission: () => invoke<void>('notifications_request_permission'),
-  notify: (title: string, body: string, sound: boolean) => invoke<boolean>('notify', { title, body, sound }),
+  notify: (title: string, body: string, sound: boolean, sessionId?: string) =>
+    invoke<boolean>('notify', { title, body, sound, sessionId: sessionId ?? null }),
   settingsGet: (key: string) => invoke<string | null>('settings_get', { key }),
   settingsSet: (key: string, value: string) => invoke<void>('settings_set', { key, value }),
 

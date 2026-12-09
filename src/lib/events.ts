@@ -1,12 +1,13 @@
 // Bridges events from the Rust backend into stores/query cache, plus OS notifications.
 import { useEffect } from 'react';
 import { listen } from '@tauri-apps/api/event';
-import { useQueryClient } from '@tanstack/react-query';
+import { useQueryClient, type QueryClient } from '@tanstack/react-query';
 import { isPermissionGranted, requestPermission, sendNotification } from '@tauri-apps/plugin-notification';
 import contract from '../../sidecar/src/runtime-contract.json';
 import { runtimeContract } from '../../sidecar/src/runtime-contract.mjs';
 import { useSessionStore } from '@/stores/useSessionStore';
 import { useUiStore } from '@/stores/useUiStore';
+import { openStoredSession } from './actions';
 import { api } from './api';
 import { IS_MAC } from './platform';
 import { qk } from './queries';
@@ -28,12 +29,21 @@ interface Completion {
 }
 
 let notifyReady: Promise<boolean> | null = null;
-async function notify(title: string, body: string, sound?: string) {
+async function notify(title: string, body: string, sound?: string, sessionId?: string) {
   // The plugin's macOS path uses the retired NSUserNotificationCenter and fails silently.
-  if (IS_MAC && await api.notify(title, body, !!sound).catch(() => false)) return;
+  if (IS_MAC && await api.notify(title, body, !!sound, sessionId).catch(() => false)) return;
   notifyReady ??= (async () => (await isPermissionGranted()) || (await requestPermission()) === 'granted')()
     .finally(() => { notifyReady = null; });
   if (await notifyReady) sendNotification({ title, body, ...(sound ? { sound } : {}) });
+}
+
+async function openSessionFromNotification(qc: QueryClient, sessionId: string) {
+  const session = await api.sessionGet(sessionId);
+  const workspaces = await api.workspaceList(undefined, true);
+  const workspace = workspaces.find((w) => w.id === session.workspace_id);
+  if (!workspace) return;
+  useUiStore.getState().setScreen('projects');
+  await openStoredSession(qc, { workspace, session });
 }
 
 export function useBackendEvents() {
@@ -97,15 +107,20 @@ export function useBackendEvents() {
           if (ui.completionNotifications) {
             const sound = ui.completionSound ? (IS_MAC ? 'Tink' : 'message-new-instant') : undefined;
             const body = completion ? Promise.resolve(completion.title ?? 'Session') : sessionTitle();
-            void body.then((title) => notify('Agent finished', title, sound)).catch(console.error);
+            void body.then((title) => notify('Agent finished', title, sound, session_id)).catch(console.error);
           }
         }
         const title = NOTIFY[state];
         const viewingSession = ui.screen === 'projects' && !ui.sessionLauncherOpen
           && ui.workspaceId === workspace_id && ui.sessionByWorkspace[workspace_id] === session_id;
         if (title && prev !== state && (!document.hasFocus() || !viewingSession)) {
-          void sessionTitle().then((body) => notify(title, body)).catch(console.error);
+          void sessionTitle().then((body) => notify(title, body, undefined, session_id)).catch(console.error);
         }
+      }),
+      listen<{ session_id: string }>('notification:open', (e) => {
+        const sessionId = e.payload?.session_id;
+        if (typeof sessionId !== 'string' || !sessionId) return;
+        void openSessionFromNotification(qc, sessionId).catch(console.error);
       }),
       listen('workspace:changed', () => {
         qc.invalidateQueries({ queryKey: qk.allWorkspaces });

@@ -153,9 +153,43 @@ mod mac_notifications {
     use objc2::runtime::{NSObject, NSObjectProtocol, ProtocolObject};
     use objc2::{define_class, msg_send, AllocAnyThread};
     use objc2_user_notifications::{
-        UNNotification, UNNotificationPresentationOptions, UNUserNotificationCenter, UNUserNotificationCenterDelegate,
+        UNNotification, UNNotificationPresentationOptions, UNNotificationResponse, UNUserNotificationCenter,
+        UNUserNotificationCenterDelegate,
     };
     use std::sync::OnceLock;
+    use tauri::{Emitter, Manager};
+
+    /// Request identifiers carry the session so a click can open it: `session:<id>:<unique>`.
+    const SESSION_PREFIX: &str = "session:";
+
+    static APP: OnceLock<tauri::AppHandle> = OnceLock::new();
+
+    pub fn set_app(app: tauri::AppHandle) {
+        let _ = APP.set(app);
+    }
+
+    pub fn request_id(session_id: Option<&str>, unique: &str) -> String {
+        match session_id {
+            Some(session) if !session.is_empty() && !session.contains(':') => format!("{SESSION_PREFIX}{session}:{unique}"),
+            _ => unique.to_string(),
+        }
+    }
+
+    pub fn session_from_request_id(id: &str) -> Option<&str> {
+        id.strip_prefix(SESSION_PREFIX)?.split(':').next().filter(|s| !s.is_empty())
+    }
+
+    fn open_session(session_id: Option<String>) {
+        let Some(app) = APP.get() else { return };
+        if let Some(window) = app.get_webview_window("main") {
+            let _ = window.unminimize();
+            let _ = window.show();
+            let _ = window.set_focus();
+            if let Some(session_id) = session_id {
+                let _ = window.emit("notification:open", serde_json::json!({ "session_id": session_id }));
+            }
+        }
+    }
 
     define_class!(
         // Without a delegate macOS drops notifications while the app is frontmost.
@@ -177,6 +211,18 @@ mod mac_notifications {
                     | UNNotificationPresentationOptions::List
                     | UNNotificationPresentationOptions::Sound,));
             }
+
+            #[unsafe(method(userNotificationCenter:didReceiveNotificationResponse:withCompletionHandler:))]
+            fn did_receive(
+                &self,
+                _center: &UNUserNotificationCenter,
+                response: &UNNotificationResponse,
+                handler: &block2::DynBlock<dyn Fn()>,
+            ) {
+                let id = response.notification().request().identifier().to_string();
+                open_session(session_from_request_id(&id).map(str::to_owned));
+                handler.call(());
+            }
         }
     );
 
@@ -190,12 +236,25 @@ mod mac_notifications {
         let held = DELEGATE.get_or_init(|| Held(unsafe { msg_send![Delegate::alloc(), init] }));
         center.setDelegate(Some(ProtocolObject::from_ref(&*held.0)));
     }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+
+        #[test]
+        fn request_id_round_trips_the_session() {
+            assert_eq!(session_from_request_id(&request_id(Some("abc"), "u1")), Some("abc"));
+            assert_eq!(request_id(None, "u1"), "u1");
+            assert_eq!(request_id(Some("a:b"), "u1"), "u1");
+            assert_eq!(session_from_request_id("u1"), None);
+        }
+    }
 }
 
 /// Shows a notification through `UNUserNotificationCenter`. Returns false when the app is not
 /// bundled, so the caller can fall back to the notification plugin.
 #[tauri::command]
-fn notify(title: String, body: String, sound: bool) -> bool {
+fn notify(title: String, body: String, sound: bool, session_id: Option<String>) -> bool {
     #[cfg(target_os = "macos")]
     {
         use block2::RcBlock;
@@ -215,7 +274,7 @@ fn notify(title: String, body: String, sound: bool) -> bool {
         if sound {
             content.setSound(Some(&UNNotificationSound::defaultSound()));
         }
-        let id = NSString::from_str(&store::new_id());
+        let id = NSString::from_str(&mac_notifications::request_id(session_id.as_deref(), &store::new_id()));
         let request = UNNotificationRequest::requestWithIdentifier_content_trigger(&id, &content, None);
         let on_result = RcBlock::new(|error: *mut NSError| {
             if !error.is_null() {
@@ -227,7 +286,7 @@ fn notify(title: String, body: String, sound: bool) -> bool {
     }
     #[cfg(not(target_os = "macos"))]
     {
-        let _ = (title, body, sound);
+        let _ = (title, body, sound, session_id);
         false
     }
 }
@@ -309,6 +368,16 @@ pub fn run() {
             #[cfg(target_os = "macos")]
             set_dock_icon();
             let handle = app.handle().clone();
+            #[cfg(target_os = "macos")]
+            {
+                mac_notifications::set_app(handle.clone());
+                // Installed at launch so clicks on notifications from a previous run still open their session.
+                if running_from_app_bundle() {
+                    mac_notifications::install_delegate(
+                        &objc2_user_notifications::UNUserNotificationCenter::currentNotificationCenter(),
+                    );
+                }
+            }
             let data_dir = match std::env::var_os("HERDSMAN_DATA_DIR") {
                 Some(path) => PathBuf::from(path),
                 None => app.path().app_data_dir()?,

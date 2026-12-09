@@ -180,6 +180,8 @@ export function createClaudeEngine(ctx, runQuery = query) {
   let mode = ctx.mode;
   let model = ctx.model;
   let interrupted = false;
+  // true between a result and the next prompt; a main response then means Claude started a turn by itself (e.g. after a background task notification)
+  let betweenTurns = false;
   let models = null; // cache supportedModels()
   let commands = null; // cache supportedCommands(), thay khi engine báo commands_changed
   let lastTurnModel = null;
@@ -406,6 +408,10 @@ export function createClaudeEngine(ctx, runQuery = query) {
           if (parent && ev?.type === 'message_stop') subagentMessageIds.delete(parent);
           if (!parent) {
             if (ev?.type === 'message_start') {
+              if (betweenTurns) {
+                betweenTurns = false;
+                ctx.onTurnState('working');
+              }
               mainMessageId = ev.message?.id ?? null;
               updateContext(ev.message?.usage);
               updateOutputTokens(mainMessageId, ev.message?.usage?.output_tokens);
@@ -523,6 +529,7 @@ export function createClaudeEngine(ctx, runQuery = query) {
           interrupted = false;
           const window = msg.modelUsage?.[lastTurnModel ?? model]?.contextWindow;
           void readContextUsage(stream, { usage: contextUsage, max: window, publish: true });
+          betweenTurns = true;
           ctx.onTurnState(isError && msg.subtype !== 'success' ? 'error' : 'idle', completed ? 'turn_complete' : undefined);
           break;
         }
@@ -536,6 +543,7 @@ export function createClaudeEngine(ctx, runQuery = query) {
       return resumeId;
     },
     prompt(text, images = [], submission) {
+      betweenTurns = false;
       if (!running) start(rewindSourceId ? submission?.effort : undefined);
       const content = [];
       for (const img of images) {

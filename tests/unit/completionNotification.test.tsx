@@ -26,7 +26,9 @@ vi.mock('@tauri-apps/plugin-notification', () => ({
   requestPermission: request,
   sendNotification: send,
 }));
-vi.mock('@/lib/api', () => ({ api: { sessionGet: async () => ({ title: 'Build project' }), sessionAckEvents: ack, notify: nativeNotify } }));
+const { openStored } = vi.hoisted(() => ({ openStored: vi.fn() }));
+vi.mock('@/lib/actions', () => ({ openStoredSession: openStored }));
+vi.mock('@/lib/api', () => ({ api: { workspaceList: async () => [{ id: 'workspace', project_id: 'p' }], sessionGet: async () => ({ title: 'Build project', workspace_id: 'workspace' }), sessionAckEvents: ack, notify: nativeNotify } }));
 vi.mock('@/lib/platform', () => ({ IS_MAC: true }));
 
 function mountEvents() {
@@ -207,6 +209,16 @@ it('uses the native macOS notification center when the app is bundled', async ()
   nativeNotify.mockResolvedValue(true);
   mountEvents();
   act(() => status('native', 'idle', { seq: 3, ts: Date.now(), title: 'Ship it' }));
-  await waitFor(() => expect(nativeNotify).toHaveBeenCalledWith('Agent finished', 'Ship it', true));
+  await waitFor(() => expect(nativeNotify).toHaveBeenCalledWith('Agent finished', 'Ship it', true, 'native'));
   expect(send).not.toHaveBeenCalled();
+});
+
+it('opens the notified session when its notification is clicked', async () => {
+  mountEvents();
+  act(() => listeners.get('notification:open')?.({ payload: { session_id: 'clicked' } }));
+  await waitFor(() => expect(openStored).toHaveBeenCalledWith(expect.anything(), {
+    workspace: { id: 'workspace', project_id: 'p' },
+    session: { title: 'Build project', workspace_id: 'workspace' },
+  }));
+  expect(useUiStore.getState().screen).toBe('projects');
 });
