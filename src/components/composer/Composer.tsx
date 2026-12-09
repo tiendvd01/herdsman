@@ -348,8 +348,9 @@ export function Composer({
   const sideQuestionCount = sideQuestion?.entries.length ?? 0;
   const sideQuestionOpen = visible && !!sideQuestion && !sideQuestion.hidden;
   // Switching to (or creating) a session tab puts the cursor in its chat box.
+  // The box is disabled while a new session opens, so retry once it becomes usable.
   useEffect(() => {
-    if (!visible) return;
+    if (!visible || disabled) return;
     const id = requestAnimationFrame(() => {
       const el = ta.current;
       if (!el || el.closest('[inert]')) return;
@@ -360,7 +361,7 @@ export function Composer({
       el.focus();
     });
     return () => cancelAnimationFrame(id);
-  }, [visible]);
+  }, [visible, disabled]);
   useEffect(() => {
     // Show the newest question when it is asked or the panel reopens.
     if (!sideQuestionOpen) return;

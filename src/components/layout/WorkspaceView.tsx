@@ -22,6 +22,7 @@ import { StatusDot } from '@/components/ui/status-dot';
 import { EngineIcon } from '@/components/ui/engine-icon';
 import { WorktreePostscriptStatus } from '@/components/workspace/WorktreePostscriptStatus';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
+import { OverlayScrollbarX } from '@/components/ui/overlay-scrollbar';
 import { SessionLog } from '@/components/conversation/SessionLog';
 import { SessionView } from '@/components/conversation/SessionView';
 import { api, errMsg } from '@/lib/api';
@@ -150,8 +151,11 @@ function WorkspacePane({ project, ws, visible }: { project: Project; ws?: Worksp
   const launcherOpen = useUiStore((s) => s.sessionLauncherOpen);
   const setLauncherOpen = useUiStore((s) => s.setSessionLauncherOpen);
   const launcherShortcut = effectiveShortcut('new-session', useShortcutBindings());
+  // Set when the launcher menu starts a session, so closing it leaves focus for the new composer.
+  const launched = useRef(false);
   function launchAgent(engine: 'claude' | 'codex') {
     if (!workspaceId) return;
+    launched.current = true;
     void createSession(qc, workspaceId, engine).then((session) => {
       if (!session) return;
       useFileStore.getState().activate(project.id);
@@ -501,7 +505,11 @@ function WorkspacePane({ project, ws, visible }: { project: Project; ws?: Worksp
           {showEmptySessionLauncher && 'Create new session'}
         </Button>
       </DropdownMenuTrigger>
-      <DropdownMenuContent onKeyDown={(event) => {
+      <DropdownMenuContent onCloseAutoFocus={(event) => {
+        if (!launched.current) return;
+        launched.current = false;
+        event.preventDefault();
+      }} onKeyDown={(event) => {
         if (event.defaultPrevented || event.nativeEvent.isComposing || event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return;
         const choice = event.key;
         if (choice !== '1' && choice !== '2') return;
@@ -537,9 +545,12 @@ function WorkspacePane({ project, ws, visible }: { project: Project; ws?: Worksp
       <header className="flex h-11 shrink-0 items-center gap-1 border-b border-border bg-surface px-4">
         <SidebarToggle />
         <LayoutGroup>
-          <motion.div layoutScroll ref={rowRef} data-workspace-tabs data-reorder-scroll onKeyDown={navigateTabs} className="flex min-w-0 items-center gap-1 overflow-x-auto overflow-y-hidden pb-0.5 pt-1.5 [&::-webkit-scrollbar]:h-1.5 [&::-webkit-scrollbar-thumb]:border [&::-webkit-scrollbar-thumb]:bg-transparent hover:[&::-webkit-scrollbar-thumb]:bg-[var(--scrollbar-thumb)] [&::-webkit-scrollbar-thumb:hover]:bg-[var(--scrollbar-thumb-hover)]" role="tablist" aria-label={ws ? "Workspace tabs" : "Project tabs"}>
-            {order.map((key) => tabNodes.get(key))}
-          </motion.div>
+          <div className="group/scroller relative flex min-w-0 items-center">
+            <motion.div layoutScroll ref={rowRef} data-workspace-tabs data-reorder-scroll onKeyDown={navigateTabs} className="flex min-w-0 max-w-full items-center gap-1 overflow-x-auto overflow-y-hidden py-0.5 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden" role="tablist" aria-label={ws ? "Workspace tabs" : "Project tabs"}>
+              {order.map((key) => tabNodes.get(key))}
+            </motion.div>
+            <OverlayScrollbarX target={rowRef} />
+          </div>
         </LayoutGroup>
         {!showEmptySessionLauncher && sessionLauncher}
         <span className="min-w-4 flex-1 self-stretch" />

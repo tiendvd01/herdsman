@@ -85,6 +85,22 @@ beforeEach(() => {
   vi.mocked(api.sessionListCommands).mockReset().mockResolvedValue({ commands: [] });
 });
 
+it('focuses the message box once a newly opened session stops being disabled', async () => {
+  const qc = new QueryClient();
+  const view = (disabled: boolean) => (
+    <QueryClientProvider client={qc}>
+      <TooltipProvider>
+        <Composer session={session} status="idle" mode="ask" disabled={disabled} visible />
+      </TooltipProvider>
+    </QueryClientProvider>
+  );
+  const { rerender } = render(view(true));
+  await new Promise((resolve) => requestAnimationFrame(resolve));
+  expect(document.activeElement).not.toBe(box());
+  rerender(view(false));
+  await waitFor(() => expect(document.activeElement).toBe(box()));
+});
+
 it('keeps Send and attachment controls in the same flex toolbar', () => {
   renderComposer();
   const footer = screen.getByRole('button', { name: 'Send' }).closest('[data-slot="input-group-addon"]');
