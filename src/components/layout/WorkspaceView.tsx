@@ -211,7 +211,8 @@ function WorkspacePane({ project, ws, visible }: { project: Project; ws?: Worksp
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [sessions, current, pendingClose, temp, statuses],
   );
-  const active = sessions.find((s) => s.id === current) ?? tabs[0];
+  // Never fall back to the tab being closed, or the effect below would select it again.
+  const active = sessions.find((s) => s.id === current) ?? tabs.find((s) => s.id !== pendingClose?.id);
   // Keep the selected tab (session, file or diff) visible in the scrolling tab row.
   useEffect(() => {
     activeFileTab.current?.scrollIntoView?.({ block: 'nearest', inline: 'nearest' });
