@@ -116,6 +116,10 @@ pub async fn spawn_new_sidecar(st: &AppState, s: &Session, ws: &Workspace) -> Ap
 }
 
 async fn spawn_with_skills(st: &AppState, s: &Session, ws: &Workspace, mut warnings: Vec<String>, fresh: bool, recovered: bool) -> AppResult<Terminal> {
+    if !fresh {
+        // Resuming replaces any failed background start.
+        st.starting.lock().remove(&s.id);
+    }
     let hc = st.hc()?;
     let node = st
         .node
@@ -209,6 +213,24 @@ async fn spawn_with_skills(st: &AppState, s: &Session, ws: &Workspace, mut warni
 }
 
 async fn connect(st: &AppState, sid: &str, attempts: u32) -> AppResult<UnixStream> {
+    wait_for_start(st, sid).await?;
+    connect_now(st, sid, attempts).await
+}
+
+async fn wait_for_start(st: &AppState, sid: &str) -> AppResult<()> {
+    let pending = st.starting.lock().get(sid).cloned();
+    if let Some(mut rx) = pending {
+        // A new session's sidecar is still launching; wait for it instead of timing out.
+        if let Ok(result) = rx.wait_for(|r| r.is_some()).await {
+            if let Some(Err((code, message))) = result.clone() {
+                return Err(AppError::new(&code, message));
+            }
+        }
+    }
+    Ok(())
+}
+
+async fn connect_now(st: &AppState, sid: &str, attempts: u32) -> AppResult<UnixStream> {
     let path = st.sock_path(sid);
     let startup_error = st.session_dir(sid).join("metadata-startup-error");
     let mut last = String::new();
@@ -237,6 +259,11 @@ async fn connect(st: &AppState, sid: &str, attempts: u32) -> AppResult<UnixStrea
 /// Gửi một lệnh tới sidecar (kết nối riêng, chờ phản hồi có cùng `req`).
 pub async fn command(st: &AppState, sid: &str, cmd: Value) -> AppResult<Value> {
     send_command(connect(st, sid, 25).await?, sid, cmd).await
+}
+
+/// `command` for the task that is itself starting the sidecar: skips the start gate.
+pub(crate) async fn command_while_starting(st: &AppState, sid: &str, cmd: Value) -> AppResult<Value> {
+    send_command(connect_now(st, sid, 25).await?, sid, cmd).await
 }
 
 pub(crate) async fn wait_for_sidecar(st: &AppState, sid: &str) -> AppResult<()> {
@@ -1376,6 +1403,24 @@ mod tests {
             assert_eq!(lengths, [100, 5]);
             lengths.clear();
         }
+    }
+
+    #[tokio::test]
+    async fn connect_waits_for_a_background_start_and_reports_its_error() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = store::open_memory().unwrap();
+        let st = Arc::new(AppState::new(Box::new(|_, _| {}), db, dir.path().into(), None, None, Default::default()));
+        let (tx, rx) = tokio::sync::watch::channel(None);
+        st.starting.lock().insert("s1".into(), rx);
+        let waiting = tokio::spawn({
+            let st = st.clone();
+            async move { connect(&st, "s1", 1).await.map(|_| ()) }
+        });
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        assert!(!waiting.is_finished(), "connect must wait while the sidecar is starting");
+        tx.send(Some(Err(("node_missing".into(), "no node".into())))).unwrap();
+        let error = waiting.await.unwrap().unwrap_err();
+        assert_eq!(error.code, "node_missing");
     }
 
     #[test]

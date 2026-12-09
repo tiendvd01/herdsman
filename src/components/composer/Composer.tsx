@@ -347,6 +347,20 @@ export function Composer({
   const sideQuestionSheet = useRef<HTMLDivElement>(null);
   const sideQuestionCount = sideQuestion?.entries.length ?? 0;
   const sideQuestionOpen = visible && !!sideQuestion && !sideQuestion.hidden;
+  // Switching to (or creating) a session tab puts the cursor in its chat box.
+  useEffect(() => {
+    if (!visible) return;
+    const id = requestAnimationFrame(() => {
+      const el = ta.current;
+      if (!el || el.closest('[inert]')) return;
+      // Leave focus alone when the user is in a dialog or another text field.
+      const current = document.activeElement as HTMLElement | null;
+      if (current && current !== document.body && (current.closest('[role="dialog"],[role="alertdialog"]')
+        || current.isContentEditable || current.matches('input, textarea, select'))) return;
+      el.focus();
+    });
+    return () => cancelAnimationFrame(id);
+  }, [visible]);
   useEffect(() => {
     // Show the newest question when it is asked or the panel reopens.
     if (!sideQuestionOpen) return;

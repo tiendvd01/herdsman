@@ -159,9 +159,6 @@ function WorkspacePane({ project, ws, visible }: { project: Project; ws?: Worksp
   }
 
   const activeFileTab = useRef<HTMLButtonElement>(null);
-  useEffect(() => {
-    activeFileTab.current?.scrollIntoView?.({ block: 'nearest', inline: 'nearest' });
-  }, [fileId, workspaceId]);
   const rowRef = useRef<HTMLDivElement>(null);
   const newSessionRef = useRef<HTMLButtonElement>(null);
   const rightPanelRef = useRef<HTMLButtonElement>(null);
@@ -211,6 +208,10 @@ function WorkspacePane({ project, ws, visible }: { project: Project; ws?: Worksp
     [sessions, current, pendingClose, temp, statuses],
   );
   const active = sessions.find((s) => s.id === current) ?? tabs[0];
+  // Keep the selected tab (session, file or diff) visible in the scrolling tab row.
+  useEffect(() => {
+    activeFileTab.current?.scrollIntoView?.({ block: 'nearest', inline: 'nearest' });
+  }, [fileId, workspaceId, active?.id]);
   const visibleSession = visible && !selectedDocument ? active : undefined;
   const projectFiles = fileTabs.filter((file) => file.projectId === project.id);
   const sessionKey = (id: string) => `session:${id}`;
@@ -409,6 +410,7 @@ function WorkspacePane({ project, ws, visible }: { project: Project; ws?: Worksp
             tabIndex={selected ? 0 : -1}
             aria-selected={selected}
             className={tabTrigger}
+            ref={selected ? activeFileTab : undefined}
             onClick={() => {
               useFileStore.getState().activate(project.id);
               if (workspaceId) useUiStore.getState().selectSession(workspaceId, s.id);
@@ -535,7 +537,7 @@ function WorkspacePane({ project, ws, visible }: { project: Project; ws?: Worksp
       <header className="flex h-11 shrink-0 items-center gap-1 border-b border-border bg-surface px-4">
         <SidebarToggle />
         <LayoutGroup>
-          <motion.div layoutScroll ref={rowRef} data-workspace-tabs data-reorder-scroll onKeyDown={navigateTabs} className="flex min-w-0 items-center gap-1 overflow-x-auto overflow-y-hidden py-0.5 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden" role="tablist" aria-label={ws ? "Workspace tabs" : "Project tabs"}>
+          <motion.div layoutScroll ref={rowRef} data-workspace-tabs data-reorder-scroll onKeyDown={navigateTabs} className="flex min-w-0 items-center gap-1 overflow-x-auto overflow-y-hidden pb-0.5 pt-1.5 [&::-webkit-scrollbar]:h-1.5 [&::-webkit-scrollbar-thumb]:border [&::-webkit-scrollbar-thumb]:bg-transparent hover:[&::-webkit-scrollbar-thumb]:bg-[var(--scrollbar-thumb)] [&::-webkit-scrollbar-thumb:hover]:bg-[var(--scrollbar-thumb-hover)]" role="tablist" aria-label={ws ? "Workspace tabs" : "Project tabs"}>
             {order.map((key) => tabNodes.get(key))}
           </motion.div>
         </LayoutGroup>

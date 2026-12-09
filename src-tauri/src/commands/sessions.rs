@@ -6,6 +6,7 @@ use crate::store::{self, Session};
 use serde::Deserialize;
 use serde_json::{json, Value};
 use std::path::Path;
+use std::sync::Arc;
 
 const ENGINES: &[&str] = &["claude", "codex", "echo"];
 const MODES: &[&str] = &["ask", "accept_edits", "auto", "bypass"];
@@ -64,20 +65,38 @@ pub async fn session_create(
         let s = store::new_conversation_insert(&db, &workspace_id, &engine, mode, title)?;
         (ws, s, preferred_effort)
     };
-    if let Err(e) = agent::spawn_new_sidecar(&st, &s, &ws).await {
-        let _ = st.db.lock().execute("DELETE FROM sessions WHERE id = ?1", [&s.id]);
-        let _ = std::fs::remove_dir_all(crate::project_skills::plugin_path(&st.session_dir(&s.id)));
-        return Err(e);
-    }
+    // Start the sidecar in the background so the tab opens at once. Commands to the
+    // session wait on `starting` until the launch finishes (see agent::connect).
+    let (tx, rx) = tokio::sync::watch::channel(None);
+    st.starting.lock().insert(s.id.clone(), rx);
+    let state: Arc<AppState> = st.inner().clone();
+    let session = s.clone();
+    tokio::spawn(async move {
+        let _lifecycle = _lifecycle;
+        let result = start_new_session(&state, &session, &ws, preferred_effort).await;
+        match &result {
+            Ok(()) => { state.starting.lock().remove(&session.id); }
+            Err(e) => {
+                state.emit("session:events", json!({"session_id": session.id, "events": [], "closed": true, "error": e}));
+            }
+        }
+        let _ = tx.send(Some(result.map_err(|e| (e.code, e.message))));
+        state.emit("workspace:changed", json!({"project_id": ws.project_id, "workspace_id": ws.id}));
+    });
+    Ok(s)
+}
+
+async fn start_new_session(st: &AppState, s: &Session, ws: &store::Workspace, preferred_effort: Option<String>) -> AppResult<()> {
+    agent::spawn_new_sidecar(st, s, ws).await?;
     if let Some(effort) = preferred_effort {
         let command = json!({"cmd": "check_reasoning", "effort": effort});
-        if agent::command(&st, &s.id, command).await.is_ok() {
+        if agent::command_while_starting(st, &s.id, command).await.is_ok() {
             let db = st.db.lock();
             let session = store::session_get(&db, &s.id)?;
             store::session_set_reasoning_effort(&db, &s.id, Some(&effort), session.model.as_deref(), None, false)?;
         }
     }
-    store::session_get(&st.db.lock(), &s.id)
+    Ok(())
 }
 
 #[tauri::command]

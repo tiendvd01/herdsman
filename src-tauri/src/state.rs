@@ -7,6 +7,9 @@ use std::path::PathBuf;
 use std::sync::atomic::AtomicBool;
 use std::sync::Arc;
 
+/// Result of a background sidecar start: None while starting, then Ok or (code, message).
+pub type StartResult = Option<Result<(), (String, String)>>;
+
 type PendingAcks = HashMap<String, (String, tokio::sync::oneshot::Sender<u64>)>;
 
 pub struct AppState {
@@ -26,6 +29,8 @@ pub struct AppState {
     pub hc_version: Mutex<Option<String>>,
     /// Keychain in the app; in-memory for tests.
     pub secrets: Arc<dyn crate::secrets::SecretStore>,
+    /// Sessions whose sidecar is starting in the background (or failed to start).
+    pub starting: Mutex<HashMap<String, tokio::sync::watch::Receiver<StartResult>>>,
 }
 
 impl AppState {
@@ -50,6 +55,7 @@ impl AppState {
             hc_connected: AtomicBool::new(false),
             hc_version: Mutex::new(None),
             secrets: Arc::new(crate::secrets::MemorySecrets::default()),
+            starting: Mutex::new(HashMap::new()),
         }
     }
 

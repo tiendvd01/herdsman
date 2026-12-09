@@ -413,6 +413,7 @@ pub fn run() {
                 hc_connected: AtomicBool::new(false),
                 hc_version: Mutex::new(None),
                 secrets: Arc::new(secrets::Keychain),
+                starting: Mutex::new(HashMap::new()),
             });
             if let Err(error) = tauri::async_runtime::block_on(commands::workspaces::import_startup_worktrees(&st)) {
                 eprintln!("Could not import worktrees: {error}");
