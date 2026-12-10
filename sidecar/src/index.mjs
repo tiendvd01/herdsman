@@ -128,6 +128,8 @@ try {
 }
 let mode = MODES.has(meta.permission_mode) ? meta.permission_mode : MODES.has(args['permission-mode']) ? args['permission-mode'] : 'auto';
 let status = 'idle';
+let publishedStatus = status;
+let shellRunning = false;
 const pending = new Map();
 
 let server;
@@ -148,12 +150,19 @@ function emit(type, fields = {}, { live = false } = {}) {
   return event;
 }
 
+function publishStatus(kind) {
+  // Shells keep the session visibly active while the prompt queue follows the agent turn.
+  const state = status === 'idle' && shellRunning ? 'working' : status;
+  if (publishedStatus === state && !kind) return;
+  emit('status', { state, kind: kind ?? null });
+  publishedStatus = state;
+  reportStatus(state, { kind });
+}
+
 function setStatus(state, kind) {
-  if (status === state && !kind) return;
   if (metadataFailure && state !== 'done') return;
   status = state;
-  emit('status', { state, kind: kind ?? null });
-  reportStatus(state, { kind });
+  publishStatus(kind);
 }
 
 let metadataFailure;
@@ -319,6 +328,10 @@ const ctx = {
   },
   onInitialModelSettled() {
     if (meta.inherited_model) saveMeta({ inherited_model: false });
+  },
+  onShellActivity(running) {
+    shellRunning = running;
+    if (!metadataFailure) publishStatus();
   },
   onTurnState(state, kind) {
     if (pending.size === 0) setStatus(state, kind);
@@ -636,7 +649,7 @@ async function drainQueue() {
         error.code === 'message_storage' ? error.message : 'Could not send the queued message. Check storage and agent status.');
     } catch {
       // A failed write leaves the last committed queue for restart recovery.
-      status = 'error';
+      status = publishedStatus = 'error';
       reportStatus('error', { kind: 'message_storage' });
     }
     if (handedOff && status === 'working') setStatus('error');

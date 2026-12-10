@@ -100,7 +100,7 @@ export function useBackendEvents() {
           retry: false,
         }).then((session) => session.title ?? 'Session', () => 'Session');
         if (
-          state === 'idle' && seq !== undefined && ts !== undefined && ts >= performance.timeOrigin
+          (state === 'idle' || kind === 'turn_complete') && seq !== undefined && ts !== undefined && ts >= performance.timeOrigin
           && seq > (notifiedTurns.get(session_id) ?? 0)
         ) {
           notifiedTurns.set(session_id, seq);

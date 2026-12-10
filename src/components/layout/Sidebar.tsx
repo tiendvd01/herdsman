@@ -7,16 +7,14 @@ import { TruncatedText } from '@/components/ui/truncated-text';
 // Left sidebar: app header, ⌘K search, projects → workspaces, hc status.
 import { useEffect, useState, type ReactNode } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
-import { AlertTriangle, Check, ChevronsUpDown, ChevronRight, GitBranch, GitMerge, GitPullRequest, GitPullRequestClosed, GitPullRequestDraft, MoreHorizontal, Plus, Search, Square } from 'lucide-react';
+import { AlertTriangle, Check, ChevronsUpDown, ChevronRight, MoreHorizontal, Plus, Search } from 'lucide-react';
 import { api } from '@/lib/api';
 import { qk, usePaletteWorkspaces, useProjects, useWorkspaces } from '@/lib/queries';
 import type { Project } from '@/lib/types';
 import { cn } from '@/lib/utils';
 import { effectiveShortcut, shortcutLabel, useShortcutBindings } from '@/lib/keyboardShortcuts';
 import { useUiStore } from '@/stores/useUiStore';
-import { Badge } from '@/components/ui/badge';
 import { Button, Kbd } from '@/components/ui/button';
-import { Spinner } from '@/components/ui/spinner';
 import { Tooltip } from '@/components/ui/tooltip';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
 import { CreateWorkspaceDialog } from '@/components/workspace/CreateWorkspaceDialog';
@@ -25,21 +23,14 @@ import { WorktreePostscriptDialog } from '@/components/project/WorktreePostscrip
 import { RenameDialog } from '@/components/project/RenameDialog';
 import { DeleteProjectDialog } from '@/components/project/DeleteProjectDialog';
 import { AddProjectDialog } from '@/components/project/AddProjectDialog';
-import { WorkspaceMenu } from '@/components/workspace/WorkspaceMenu';
+import { WorkspaceTreeItem } from '@/components/workspace/WorkspaceTreeItem';
 import { ResizeHandle } from '@/components/layout/ResizeHandle';
 import { LEFT } from '@/lib/layout';
 import { useLayoutWidths } from '@/lib/useLayoutWidths';
 import { useNavigationOrder } from '@/lib/useNavigationOrder';
-import { openOriginal, type WorktreePull } from './PullRequests';
+import type { WorktreePull } from './PullRequests';
 
 type ProjectPulls = { repository?: string; error?: string; stale?: boolean; worktreePulls?: WorktreePull[] };
-
-const pullStatuses = {
-  OPEN: { label: 'Open', icon: GitPullRequest, variant: 'success' },
-  DRAFT: { label: 'Draft', icon: GitPullRequestDraft, variant: 'outline' },
-  MERGED: { label: 'Merged', icon: GitMerge, variant: 'outline' },
-  CLOSED: { label: 'Closed', icon: GitPullRequestClosed, variant: 'danger' },
-} as const;
 
 const focusDemo = import.meta.env.DEV
   && new URLSearchParams(location.search).has('mock') && new URLSearchParams(location.search).has('project-focus');
@@ -188,8 +179,8 @@ function ProjectNode({ project, reorder, switcher, pulls }: {
 
   return (
     <div className="flex flex-col">
-      <div {...(switcher ? {} : reorder.row(project.id))} className={cn('group flex items-center rounded-lg hover:bg-sidebar-accent hover:text-sidebar-accent-foreground',
-        selectedProject && (selectedWs ? 'bg-muted' : 'bg-sidebar-accent font-medium text-sidebar-accent-foreground ring-1 ring-inset ring-sidebar-primary/25'), reorder.indicator)}>
+      <div {...(switcher ? {} : reorder.row(project.id))} className={cn('group flex items-center rounded-lg transition-colors motion-reduce:transition-none hover:bg-sidebar-accent hover:text-sidebar-accent-foreground',
+        selectedProject && (selectedWs ? 'bg-muted/55' : 'bg-sidebar-accent font-medium text-sidebar-accent-foreground ring-1 ring-inset ring-sidebar-primary/25'), reorder.indicator)}>
         {!switcher && (
           <Button type="button" variant="ghost" size="icon-sm" className="shrink-0"
             aria-label={`${collapsed ? 'Expand' : 'Collapse'} ${project.name}`} aria-expanded={!collapsed}
@@ -218,7 +209,7 @@ function ProjectNode({ project, reorder, switcher, pulls }: {
         </button>}
         <DropdownMenu>
           <DropdownMenuTrigger asChild>
-            <Button variant="muted" size="icon-sm" className="shrink-0 opacity-0 group-hover:opacity-100 focus-visible:opacity-100 data-[state=open]:opacity-100" aria-label="Project options">
+            <Button variant="muted" size="icon-sm" className="shrink-0 opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 data-[state=open]:opacity-100" aria-label="Project options">
               <MoreHorizontal />
             </Button>
           </DropdownMenuTrigger>
@@ -260,54 +251,17 @@ function ProjectNode({ project, reorder, switcher, pulls }: {
             const isWt = w.dir_kind === 'worktree';
             const linkedPulls = isWt && !w.worktree_removed && w.branch ? pullsByBranch.get(w.branch) : undefined;
             return (
-              <li key={w.id} {...workspaceOrder.row(w.id)} className={cn(workspaceOrder.indicator,
-                'group rounded-md hover:bg-sidebar-accent hover:text-sidebar-accent-foreground has-[[data-state=open]]:bg-sidebar-accent has-[[data-state=open]]:text-sidebar-accent-foreground',
-                on && 'bg-sidebar-accent text-sidebar-accent-foreground ring-1 ring-inset ring-sidebar-primary/25')}>
-                <div className="flex min-h-8 items-center">
-                  <button
-                    {...workspaceOrder.item(w.id)}
-                    type="button"
-                    aria-current={on ? 'page' : undefined}
-                    title={isWt ? `Worktree · ${w.branch ?? w.work_dir}` : 'Project folder'}
-                    className="flex min-w-0 flex-1 items-center gap-1.5 self-stretch touch-none select-none rounded-md pl-1.5 text-left focus-visible:outline-2 focus-visible:outline-sidebar-ring focus-visible:-outline-offset-2"
-                    onClick={() => useUiStore.getState().selectWorkspace(project.id, w.id)}
-                  >
-                    {running ? (
-                      <Spinner className="size-3.5" label="Agent running" />
-                    ) : isWt ? (
-                      <GitBranch className="size-3.5 shrink-0 text-muted-foreground" aria-label="Worktree" />
-                    ) : (
-                      <Square className="size-3.5 shrink-0 text-muted-foreground" aria-label="Project folder" />
-                    )}
-                    <TruncatedText className={cn('min-w-0 flex-1 truncate text-xs', on && 'font-medium underline underline-offset-2')}>{w.name ?? 'New workspace'}</TruncatedText>
-                    {needs ? <span className="size-1.5 shrink-0 rounded-full bg-st-blocked" role="img" aria-label="Session awaiting approval" /> : null}
-                  </button>
-                  <WorkspaceMenu ws={w} variant="sidebar" />
-                </div>
-                {repository && linkedPulls?.length ? (
-                  <div className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 pb-1 pl-6 pr-1.5">
-                    {linkedPulls.map((pull) => {
-                      const status = pullStatuses[pull.state === 'OPEN' && pull.isDraft ? 'DRAFT' : pull.state];
-                      return (
-                        <button
-                          key={pull.number}
-                          type="button"
-                          aria-label={`Open pull request #${pull.number} on GitHub · ${status.label}`}
-                          title={`${status.label} pull request #${pull.number}`}
-                          className={cn('inline-flex min-h-6 cursor-pointer items-center rounded-full hover:underline focus-visible:outline-2 focus-visible:outline-sidebar-ring focus-visible:-outline-offset-2',
-                            pull.state === 'MERGED' && 'text-[color:color-mix(in_srgb,var(--git-graph-purple),var(--foreground)_25%)]')}
-                          onClick={() => void openOriginal(repository, pull.number)}
-                        >
-                          <Badge variant={status.variant} className={cn('gap-1 rounded-full px-1.5 tabular-nums', pull.state === 'MERGED' && 'text-inherit')}>
-                            <status.icon aria-hidden="true" />
-                            #{pull.number}
-                          </Badge>
-                        </button>
-                      );
-                    })}
-                  </div>
-                ) : null}
-              </li>
+              <WorkspaceTreeItem
+                key={w.id}
+                workspace={w}
+                reorder={workspaceOrder}
+                selected={on}
+                running={running}
+                needsAttention={needs}
+                repository={repository}
+                linkedPulls={linkedPulls}
+                onSelect={() => useUiStore.getState().selectWorkspace(project.id, w.id)}
+              />
             );
           })}
         </ProjectList>}
@@ -334,7 +288,7 @@ function ProjectList({ children }: { children: React.ReactNode }) {
   const present = useIsPresent();
   return (
     <motion.ul
-      className="ml-3 flex flex-col gap-0.5 overflow-clip border-l border-border pl-1 before:pointer-events-none before:h-0.5 before:shrink-0 before:content-['']"
+      className="ml-4 flex flex-col gap-0.5 overflow-clip before:pointer-events-none before:h-0.5 before:shrink-0 before:content-['']"
       {...(!present && { inert: '' })}
       aria-hidden={!present || undefined}
       initial={{ height: reduced ? 'auto' : 0 }}

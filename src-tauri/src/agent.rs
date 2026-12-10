@@ -790,11 +790,12 @@ fn persist_events(st: &AppState, sid: &str, events: &[Value]) {
         match if fresh { ev.get("type").and_then(|t| t.as_str()).unwrap_or("") } else { "" } {
             "status" => {
                 let state = ev.get("state").and_then(|s| s.as_str()).unwrap_or("idle");
-                if store::session_set_status(&db, sid, state).unwrap_or(false) {
-                    let kind = ev.get("kind").cloned().unwrap_or(Value::Null);
+                let kind = ev.get("kind").cloned().unwrap_or(Value::Null);
+                let completed = kind.as_str() == Some("turn_complete");
+                if store::session_set_status(&db, sid, state).unwrap_or(false) || completed {
                     let mut status = json!({"session_id": sid, "workspace_id": session.workspace_id, "state": state, "kind": kind});
-                    if state == "idle" && kind.as_str() == Some("turn_complete") {
-                        if let Some((seq, ts)) = completed_turn(&st.session_dir(sid).join("events.ndjson")) {
+                    if completed {
+                        if let Some((seq, ts)) = completed_turn_before(&st.session_dir(sid).join("events.ndjson"), Some(seq as u64)) {
                             status["completion_seq"] = json!(seq);
                             status["completion_ts"] = json!(ts);
                         }
@@ -1047,6 +1048,10 @@ pub(crate) fn derive_status(t: &Terminal) -> &'static str {
 // Some hc versions omit the kind on idle statuses. Read the latest turn from the
 // sidecar log, starting at the tail so long conversations usually cost one read.
 pub(crate) fn completed_turn(log: &Path) -> Option<(u64, i64)> {
+    completed_turn_before(log, None)
+}
+
+fn completed_turn_before(log: &Path, before_seq: Option<u64>) -> Option<(u64, i64)> {
     let read_tail = || -> std::io::Result<Option<(u64, i64)>> {
         let mut file = File::open(log)?;
         let end = file.metadata()?.len();
@@ -1063,6 +1068,9 @@ pub(crate) fn completed_turn(log: &Path) -> Option<(u64, i64)> {
             };
             for line in lines.rsplit(|byte| *byte == b'\n') {
                 let Ok(event) = serde_json::from_slice::<Value>(line) else { continue };
+                if before_seq.is_some_and(|before| safe_integer(&event["seq"]).is_some_and(|seq| seq >= before)) {
+                    continue;
+                }
                 match event["type"].as_str() {
                     Some("turn_end") if event["interrupted"] != true && event["is_error"] != true => {
                         return Ok(safe_integer(&event["seq"]).zip(event["ts"].as_i64()));
@@ -1099,25 +1107,23 @@ fn reconcile(st: &AppState, t: &Terminal) {
                 let _ = store::session_set_terminal(&db, sid, Some(&t.address));
             }
             let state = derive_status(t);
-            let changed = store::session_set_status(&db, sid, state).unwrap_or(false);
+            let _ = store::session_set_status(&db, sid, state);
             drop(db);
-            // The idle kind can change when a fast turn is missed or after reconnecting.
-            if changed || state == "idle" {
-                let mut kind = t.status.as_ref().and_then(|s| s.kind.as_deref());
-                let completion = if state == "idle" {
-                    completed_turn(&st.session_dir(sid).join("events.ndjson"))
-                } else {
-                    None
-                };
-                if completion.is_some() && kind.is_none() {
-                    kind = Some("turn_complete");
-                }
-                let mut event = json!({"session_id": sid, "workspace_id": s.workspace_id, "state": state, "kind": kind});
-                if let Some((seq, ts)) = completion {
-                    event["completion"] = json!({"seq": seq, "ts": ts, "title": s.title});
-                }
-                st.emit("status:changed", event);
+            // Each app instance has its own frontend, even when they share the database.
+            let mut kind = t.status.as_ref().and_then(|s| s.kind.as_deref());
+            let completion = if state == "idle" || kind == Some("turn_complete") {
+                completed_turn(&st.session_dir(sid).join("events.ndjson"))
+            } else {
+                None
+            };
+            if completion.is_some() && kind.is_none() {
+                kind = Some("turn_complete");
             }
+            let mut event = json!({"session_id": sid, "workspace_id": s.workspace_id, "state": state, "kind": kind});
+            if let Some((seq, ts)) = completion {
+                event["completion"] = json!({"seq": seq, "ts": ts, "title": s.title});
+            }
+            st.emit("status:changed", event);
         }
         _ => {}
     }
@@ -1474,6 +1480,20 @@ mod tests {
             std::fs::write(&log, format!("{previous_turn}\n{event}\n{idle}\n")).unwrap();
             assert_eq!(completed_turn(&log), expected);
         }
+    }
+
+    #[test]
+    fn completion_for_status_survives_a_queued_prompt_starting() {
+        let dir = tempfile::tempdir().unwrap();
+        let log = dir.path().join("events.ndjson");
+        let events = [
+            json!({"type": "turn_end", "seq": 1, "ts": 100}),
+            json!({"type": "status", "seq": 2, "state": "working", "kind": "turn_complete"}),
+            json!({"type": "user_message", "seq": 3}),
+        ];
+        std::fs::write(&log, events.map(|event| event.to_string()).join("\n")).unwrap();
+        assert_eq!(completed_turn(&log), None);
+        assert_eq!(completed_turn_before(&log, Some(2)), Some((1, 100)));
     }
 
     #[test]

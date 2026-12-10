@@ -74,6 +74,20 @@ it('notifies once per successful turn with sound across focus and sessions', asy
   expect(useUiStore.getState().statuses.first).toMatchObject({ completionSeq: 9, completionTs: completed.ts });
 });
 
+it('notifies for a finished turn while a shell keeps the session working', async () => {
+  mountEvents();
+  const completion = { seq: 5, ts: Date.now(), title: 'Run checks' };
+  act(() => {
+    listeners.get('status:changed')?.({
+      payload: { session_id: 'shell', workspace_id: 'workspace', state: 'working', kind: 'turn_complete', completion },
+    });
+  });
+  await waitFor(() => expect(send).toHaveBeenCalledTimes(1));
+  expect(useUiStore.getState().statuses.shell.state).toBe('working');
+  act(() => status('shell', 'idle', completion));
+  expect(send).toHaveBeenCalledTimes(1);
+});
+
 it('ignores historical completion and terminal exit and respects denied permission', async () => {
   granted.mockResolvedValue(false);
   vi.spyOn(document, 'hasFocus').mockReturnValue(false);

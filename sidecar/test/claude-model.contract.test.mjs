@@ -752,3 +752,37 @@ test('Claude reports working when it starts a turn by itself after a background 
     { state: 'idle', kind: 'turn_complete' },
   ]);
 });
+
+test('Claude marks a delivered shell notification working before streaming a response', { timeout: 3000 }, async (t) => {
+  const activity = [];
+  const s = fixture(t, undefined, () => [
+    { type: 'system', subtype: 'task_started', task_id: 'shell', tool_use_id: 'bash', task_type: 'local_bash', is_backgrounded: true },
+    { ...result(), uuid: 'prompted' },
+    { type: 'user', parent_tool_use_id: null, origin: { kind: 'task-notification' }, message: { content: 'Shell finished' } },
+    { type: 'system', subtype: 'task_notification', task_id: 'shell', status: 'completed' },
+    { ...result(), uuid: 'notified', origin: { kind: 'task-notification' } },
+  ], {}, { onShellActivity: (running) => activity.push(running) });
+  s.engine.prompt('Run checks in the background');
+  await s.waitForTurns(2);
+  assert.deepEqual(activity, [true, false]);
+  assert.deepEqual(s.states, [
+    { state: 'idle', kind: 'turn_complete' },
+    { state: 'working', kind: undefined },
+    { state: 'idle', kind: 'turn_complete' },
+  ]);
+});
+
+test('Claude composer interrupt stops background shells while the main turn is idle', { timeout: 3000 }, async (t) => {
+  const stopped = [];
+  const s = fixture(t, undefined, () => [
+    { type: 'system', subtype: 'task_started', task_id: 'shell-a', tool_use_id: 'bash-a', task_type: 'local_bash', is_backgrounded: true },
+    { type: 'system', subtype: 'task_started', task_id: 'shell-b', tool_use_id: 'bash-b', task_type: 'local_bash', is_backgrounded: true },
+    { type: 'system', subtype: 'task_started', task_id: 'agent', tool_use_id: 'agent-call', task_type: 'local_agent', is_backgrounded: true },
+    result(),
+  ], { async stopTask(id) { stopped.push(id); } });
+  s.engine.prompt('Run checks');
+  await s.waitForTurns(1);
+  await s.engine.interrupt();
+  assert.deepEqual(stopped, ['shell-a', 'shell-b']);
+  assert.equal(s.events.filter(({ type }) => type === 'turn_end').length, 1);
+});

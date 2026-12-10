@@ -166,6 +166,7 @@ export function createClaudeEngine(ctx, runQuery = query) {
   const activity = createClaudeActivity(ctx.emit, ctx.recordedClaudeTodos);
   let input = null;
   let q = null;
+  let shells;
   let tasks;
   let running = false;
   let appliedEffort = null;
@@ -270,7 +271,7 @@ export function createClaudeEngine(ctx, runQuery = query) {
     if (model) options.model = model;
     q = runQuery({ prompt: input, options });
     running = true;
-    const shells = trackClaudeShells(q, ctx.emit);
+    shells = trackClaudeShells(q, ctx.emit, ctx.onShellActivity);
     tasks = trackClaudeTasks(ctx.emit);
     pumpDone = pump(q, shells, tasks).catch((err) => {
       if (input?.closed) return;
@@ -350,6 +351,13 @@ export function createClaudeEngine(ctx, runQuery = query) {
     let lastContextUsed;
     let outputTokens = 0;
     const messageOutputTokens = new Map();
+    function startSelfStartedTurn() {
+      if (!betweenTurns) return;
+      stopEndedTurn = false;
+      betweenTurns = false;
+      selfStartedTurn = true;
+      ctx.onTurnState('working');
+    }
     function updateContext(usage) {
       const used = usedTokens(usage);
       if (used == null || used === lastContextUsed) return;
@@ -407,6 +415,8 @@ export function createClaudeEngine(ctx, runQuery = query) {
           } else if (msg.subtype === 'task_notification') {
             await shells.finish(msg);
             tasks.update(msg);
+          } else if (msg.subtype === 'session_state_changed' && msg.state === 'running') {
+            if (!stopEndedTurn) startSelfStartedTurn();
           } else {
             if (msg.subtype === 'compact_boundary') {
               contextRevision++;
@@ -425,11 +435,7 @@ export function createClaudeEngine(ctx, runQuery = query) {
           if (!parent) {
             if (ev?.type === 'message_start') {
               stopEndedTurn = false;
-              if (betweenTurns) {
-                betweenTurns = false;
-                selfStartedTurn = true;
-                ctx.onTurnState('working');
-              }
+              startSelfStartedTurn();
               mainMessageId = ev.message?.id ?? null;
               updateContext(ev.message?.usage);
               updateOutputTokens(mainMessageId, ev.message?.usage?.output_tokens);
@@ -445,6 +451,7 @@ export function createClaudeEngine(ctx, runQuery = query) {
           break;
         }
         case 'assistant': {
+          if (!msg.parent_tool_use_id && !stopEndedTurn) startSelfStartedTurn();
           if (initial?.prompt && !initial.hasOutput && !initial.retrying && !initial.overridden
               && !msg.parent_tool_use_id && msg.error === 'model_not_found') {
             initial.rejected = true;
@@ -489,6 +496,9 @@ export function createClaudeEngine(ctx, runQuery = query) {
           break;
         }
         case 'user': {
+          if (!msg.parent_tool_use_id && !stopEndedTurn && ['task-notification', 'task_notification'].includes(msg.origin?.kind)) {
+            startSelfStartedTurn();
+          }
           const content = msg.message?.content;
           if (Array.isArray(content)) {
             const results = content.filter((part) => part.type === 'tool_result');
@@ -600,14 +610,20 @@ export function createClaudeEngine(ctx, runQuery = query) {
     },
     async interrupt() {
       if (!q) return;
-      interrupted = true;
-      if (!betweenTurns) {
+      const activeTurn = !betweenTurns;
+      if (activeTurn) {
+        interrupted = true;
         // the CLI can sit idle without a result (seen after a turn it started for a task notification); end the turn here so stop always works.
         clearTimeout(stopTimer);
         stopTimer = setTimeout(endStoppedTurn, ctx.interruptGraceMs ?? 5000);
         stopTimer.unref?.();
       }
-      await q.interrupt();
+      const results = await Promise.allSettled([
+        activeTurn ? q.interrupt() : undefined,
+        shells?.stop(!activeTurn),
+      ]);
+      const failed = results.find(({ status }) => status === 'rejected');
+      if (failed) throw failed.reason;
     },
     async setPermissionMode(m) {
       mode = m;

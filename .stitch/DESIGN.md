@@ -236,6 +236,7 @@ for the app's current layout.
 | Palette for Light or another built-in theme | The corresponding file in `src/theme/builtin/`. Semantic roles are declared in `src/theme/roles.ts`. |
 | Workspace toolbar in empty and populated views | `src/components/workspace/WorkspaceToolbar.tsx`. |
 | Session, file, and diff tabs | `src/components/workspace/WorkspaceTab.tsx`. The frame, selected state, trigger, and close button are shared. |
+| Workspace rows in the project tree | `src/components/workspace/WorkspaceTreeItem.tsx`. The selected row uses a sidebar accent fill and a leading primary marker. Pull request badges align under the workspace name. |
 | Buttons, input fields, badges, or empty states | Their shared primitives in `src/components/ui/`. |
 
 Use semantic color utilities such as `bg-surface`, `border-border` and
