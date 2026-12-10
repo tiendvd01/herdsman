@@ -433,7 +433,6 @@ pub fn run() {
             Ok(())
         })
         .manage(workspace_terminal::Viewers::default())
-        .manage(project_codegraph::Codegraph::default())
         .manage(editor_lsp::EditorLsp::default())
         .manage(pull_requests::PullRequests::default())
         .invoke_handler(tauri::generate_handler![
@@ -498,6 +497,8 @@ pub fn run() {
             commands::workspaces::workspace_model_catalog,
             project_codegraph::project_codegraph_status,
             project_codegraph::project_codegraph_run,
+            project_codegraph::workspace_codegraph_status,
+            project_codegraph::workspace_codegraph_run,
             worktree_postscript::project_postscript_get,
             worktree_postscript::project_postscript_set,
             worktree_postscript::workspace_postscript_get,

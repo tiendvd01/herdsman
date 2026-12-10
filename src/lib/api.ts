@@ -346,6 +346,10 @@ export const api = {
     invoke<ProjectCodegraphStatus>('project_codegraph_status', { projectId }),
   projectCodegraphRun: (projectId: string, action: ProjectCodegraphAction) =>
     invoke<void>('project_codegraph_run', { projectId, action }),
+  workspaceCodegraphStatus: (workspaceId: string) =>
+    invoke<ProjectCodegraphStatus>('workspace_codegraph_status', { workspaceId }),
+  workspaceCodegraphRun: (workspaceId: string, action: ProjectCodegraphAction) =>
+    invoke<void>('workspace_codegraph_run', { workspaceId, action }),
   projectPostscriptGet: (projectId: string) => invoke<string | null>('project_postscript_get', { projectId }),
   projectPostscriptSet: (projectId: string, command: string) => invoke<void>('project_postscript_set', { projectId, command }),
   workspacePostscriptGet: (workspaceId: string) => invoke<WorktreePostscriptRun | null>('workspace_postscript_get', { workspaceId }),

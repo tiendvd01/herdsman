@@ -5,6 +5,7 @@ import { MoreHorizontal } from 'lucide-react';
 import { Button, Kbd } from '@/components/ui/button';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuGroup, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
 import { ConfirmDialog } from '@/components/ui/alert-dialog';
+import { ProjectCodegraphDialog } from '@/components/project/ProjectCodegraphDialog';
 import { RenameDialog } from '@/components/project/RenameDialog';
 import { toast } from '@/components/ui/toast';
 import { api, errMsg } from '@/lib/api';
@@ -19,6 +20,7 @@ export function WorkspaceMenu({ ws, variant = 'header' }: { ws: Workspace; varia
   const qc = useQueryClient();
   const zedShortcut = effectiveShortcut('open-in-zed', useShortcutBindings());
   const isCurrent = useUiStore((s) => s.screen === 'projects' && s.workspaceId === ws.id);
+  const [codegraphOpen, setCodegraphOpen] = useState(false);
   const [renaming, setRenaming] = useState(false);
   const [action, setAction] = useState<'archive' | 'delete' | null>(null);
   const [removeWt, setRemoveWt] = useState(false);
@@ -88,6 +90,9 @@ export function WorkspaceMenu({ ws, variant = 'header' }: { ws: Workspace; varia
               onSelect={() => void openInRex(ws.id)}>
               Open in Terminal
             </DropdownMenuItem>
+            {isWt && ws.deleted_at == null && (
+              <DropdownMenuItem onSelect={() => setCodegraphOpen(true)}>CodeGraph Index…</DropdownMenuItem>
+            )}
           </DropdownMenuGroup>
           <DropdownMenuSeparator />
           <DropdownMenuItem onSelect={() => setRenaming(true)}>Rename</DropdownMenuItem>
@@ -98,6 +103,9 @@ export function WorkspaceMenu({ ws, variant = 'header' }: { ws: Workspace; varia
           </DropdownMenuItem>
         </DropdownMenuContent>
       </DropdownMenu>
+      {codegraphOpen && isWt && ws.deleted_at == null && (
+        <ProjectCodegraphDialog workspace={ws} onClose={() => setCodegraphOpen(false)} />
+      )}
       <RenameDialog
         open={renaming}
         onOpenChange={setRenaming}

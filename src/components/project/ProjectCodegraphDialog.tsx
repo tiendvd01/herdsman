@@ -4,21 +4,24 @@ import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogFooter, DialogHeader } from '@/components/ui/dialog';
 import { Spinner } from '@/components/ui/spinner';
 import { api, errMsg, type ProjectCodegraphAction } from '@/lib/api';
-import type { Project } from '@/lib/types';
+import type { Project, Workspace } from '@/lib/types';
 
-export function ProjectCodegraphDialog({ project, onClose }: {
-  project: Pick<Project, 'id' | 'name'>;
-  onClose: () => void;
-}) {
+type Props = (
+  | { project: Pick<Project, 'id' | 'name'>; workspace?: never }
+  | { workspace: Pick<Workspace, 'id' | 'work_dir'>; project?: never }
+) & { onClose: () => void };
+
+export function ProjectCodegraphDialog({ project, workspace, onClose }: Props) {
+  const id = (workspace ?? project).id;
   const query = useQuery({
-    queryKey: ['project-codegraph', project.id],
-    queryFn: () => api.projectCodegraphStatus(project.id),
+    queryKey: [workspace ? 'workspace-codegraph' : 'project-codegraph', id],
+    queryFn: () => workspace ? api.workspaceCodegraphStatus(id) : api.projectCodegraphStatus(id),
     refetchInterval: (query) => query.state.data?.running ? 1500 : false,
     gcTime: 0,
     retry: false,
   });
   const action = useMutation({
-    mutationFn: (action: ProjectCodegraphAction) => api.projectCodegraphRun(project.id, action),
+    mutationFn: (action: ProjectCodegraphAction) => workspace ? api.workspaceCodegraphRun(id, action) : api.projectCodegraphRun(id, action),
     onSettled: () => query.refetch().then(() => undefined),
   });
   const status = query.data;
@@ -32,7 +35,7 @@ export function ProjectCodegraphDialog({ project, onClose }: {
   return (
     <Dialog open onOpenChange={(open) => { if (!open) onClose(); }}>
       <DialogContent>
-        <DialogHeader title="CodeGraph Index" description={project.name} />
+        <DialogHeader title="CodeGraph Index" description={workspace ? workspace.work_dir : project.name} />
         {query.isPending && <div role="status" className="flex items-center gap-2 text-sm"><Spinner /> Checking index…</div>}
         {status && (
           <div className="flex min-w-0 flex-col gap-3 text-sm">

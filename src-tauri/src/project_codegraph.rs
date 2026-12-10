@@ -13,15 +13,13 @@ use std::{
     process::Output,
     time::Duration,
 };
-use tauri::State;
 use tokio::{fs, io::AsyncWriteExt, process::Command, sync::Mutex, time::timeout};
 
 const RUN_LABEL: (&str, &str) = ("herdsman.task", "codegraph");
 const CHECKOUT_LABEL: &str = "herdsman.checkout";
 const EXCLUDE: &str = "/.codegraph/";
 
-#[derive(Default)]
-pub(crate) struct Codegraph(Mutex<()>);
+static LAUNCH: Mutex<()> = Mutex::const_new(());
 
 #[derive(Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -52,9 +50,27 @@ pub(crate) struct IndexStatus {
     stats: Option<IndexStats>,
 }
 
-async fn checkout(st: &AppState, project_id: &str) -> AppResult<PathBuf> {
+async fn project_checkout(st: &AppState, project_id: &str) -> AppResult<PathBuf> {
     let project = store::project_get(&st.db.lock(), project_id)?;
-    let root = fs::canonicalize(&project.path).await?;
+    checkout(&project.path).await
+}
+
+async fn worktree_checkout(st: &AppState, workspace_id: &str) -> AppResult<PathBuf> {
+    let workspace = store::workspace_get(&st.db.lock(), workspace_id)?;
+    if workspace.dir_kind != "worktree"
+        || workspace.worktree_removed
+        || workspace.deleted_at.is_some()
+    {
+        return Err(AppError::new(
+            "codegraph_worktree",
+            "CodeGraph requires an existing worktree workspace.",
+        ));
+    }
+    checkout(&workspace.work_dir).await
+}
+
+async fn checkout(path: &str) -> AppResult<PathBuf> {
+    let root = fs::canonicalize(path).await?;
     if root.to_str().is_none() {
         return Err(AppError::new(
             "codegraph_project",
@@ -250,7 +266,18 @@ pub(crate) async fn project_codegraph_status(
     st: St<'_>,
     project_id: String,
 ) -> AppResult<IndexStatus> {
-    let root = checkout(&st, &project_id).await?;
+    status(&st, project_checkout(&st, &project_id).await?).await
+}
+
+#[tauri::command]
+pub(crate) async fn workspace_codegraph_status(
+    st: St<'_>,
+    workspace_id: String,
+) -> AppResult<IndexStatus> {
+    status(&st, worktree_checkout(&st, &workspace_id).await?).await
+}
+
+async fn status(st: &AppState, root: PathBuf) -> AppResult<IndexStatus> {
     let tool = find_tool().await;
     let indexed = index_exists(&root).await?;
     let runtime = match st.hc() {
@@ -300,12 +327,34 @@ pub(crate) async fn project_codegraph_status(
 #[tauri::command]
 pub(crate) async fn project_codegraph_run(
     st: St<'_>,
-    state: State<'_, Codegraph>,
     project_id: String,
     action: Action,
 ) -> AppResult<()> {
-    let _guard = state.0.lock().await;
-    let root = checkout(&st, &project_id).await?;
+    let _guard = LAUNCH.lock().await;
+    run(&st, project_checkout(&st, &project_id).await?, action).await
+}
+
+#[tauri::command]
+pub(crate) async fn workspace_codegraph_run(
+    st: St<'_>,
+    workspace_id: String,
+    action: Action,
+) -> AppResult<()> {
+    let _guard = LAUNCH.lock().await;
+    run(&st, worktree_checkout(&st, &workspace_id).await?, action).await
+}
+
+pub(crate) async fn init_new_worktree(st: &AppState, workspace_id: &str) -> AppResult<()> {
+    let _lifecycle = crate::workspace_terminal::LIFECYCLE.lock().await;
+    let _guard = LAUNCH.lock().await;
+    let root = worktree_checkout(st, workspace_id).await?;
+    if index_exists(&root).await? || tracked(&root).await? {
+        return Ok(());
+    }
+    run(st, root, Action::Init).await
+}
+
+async fn run(st: &AppState, root: PathBuf, action: Action) -> AppResult<()> {
     let indexed = index_exists(&root).await?;
     if matches!(action, Action::Exclude) {
         if !indexed || tracked(&root).await? {
@@ -344,7 +393,7 @@ pub(crate) async fn project_codegraph_run(
             {
                 return Err(AppError::new(
                     "codegraph_indexed",
-                    "This project already has an index. Refresh it instead.",
+                    "This checkout already has an index. Refresh it instead.",
                 ));
             }
             ensure_excluded(&root).await?;
@@ -354,7 +403,7 @@ pub(crate) async fn project_codegraph_run(
         Action::Refresh => {
             return Err(AppError::new(
                 "codegraph_missing_index",
-                "Initialize the project index first.",
+                "Initialize the index first.",
             ))
         }
         Action::Exclude => unreachable!(),
@@ -408,6 +457,30 @@ mod tests {
         .await
         .unwrap();
 
+        let db = store::open(&temp.path().join("test.db")).unwrap();
+        let project = store::project_add(&db, "Test", root.to_str().unwrap()).unwrap();
+        store::workspace_insert(
+            &db,
+            "linked",
+            &project.id,
+            None,
+            "worktree",
+            worktree.to_str().unwrap(),
+            None,
+            None,
+        )
+        .unwrap();
+        let st = AppState::new(
+            Box::new(|_, _| {}),
+            db,
+            temp.path().into(),
+            None,
+            None,
+            temp.path().join("sidecar"),
+        );
+        let error = init_new_worktree(&st, "linked").await.unwrap_err();
+        assert_eq!(error.code, "hc_missing");
+
         let exclude = root.join(".git/info/exclude");
         fs::remove_file(&exclude).await.unwrap();
         ensure_excluded(&worktree).await.unwrap();
@@ -452,6 +525,7 @@ mod tests {
             .unwrap();
         assert!(tracked(&root).await.unwrap());
         assert!(!tracked(&worktree).await.unwrap());
+        init_new_worktree(&st, "linked").await.unwrap();
     }
 
     #[tokio::test]

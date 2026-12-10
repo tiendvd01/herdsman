@@ -250,6 +250,13 @@ pub(crate) async fn create_workspace(
         if let Err(error) = crate::worktree_postscript::start(st.clone(), &ws) {
             eprintln!("Could not reserve worktree postscript: {error}");
         }
+        let st = st.clone();
+        let workspace_id = ws.id.clone();
+        tauri::async_runtime::spawn(async move {
+            if let Err(error) = crate::project_codegraph::init_new_worktree(&st, &workspace_id).await {
+                eprintln!("Could not initialize CodeGraph for worktree {workspace_id}: {error}");
+            }
+        });
     }
     Ok(CreatedWorkspace { workspace: ws, session })
 }

@@ -14,6 +14,11 @@ vi.mock('@/lib/api', () => ({
     openInRex: vi.fn(async () => undefined),
     workspaceOpenInZed: vi.fn(async () => undefined),
     workspaceDirtyCheck: vi.fn(async () => ({ dirty: false, files: [] })),
+    workspaceCodegraphStatus: vi.fn(async () => ({
+      toolAvailable: true, indexed: false, ignored: false, tracked: false, running: false,
+      runtimeError: null, runError: null, stats: null,
+    })),
+    workspaceCodegraphRun: vi.fn(async () => undefined),
   },
   errMsg: (e: unknown) => String(e),
 }));
@@ -73,6 +78,17 @@ describe('WorkspaceMenu (sidebar)', () => {
     expect(screen.getByRole('menuitem', { name: 'Rename' })).toBeTruthy();
     expect(screen.getByRole('menuitem', { name: 'Archive' })).toBeTruthy();
     expect(screen.getByRole('menuitem', { name: 'Delete workspace' })).toBeTruthy();
+    expect(screen.queryByRole('menuitem', { name: /CodeGraph Index/ })).toBeNull();
+  });
+
+  it('initializes CodeGraph in the worktree selected in the menu', async () => {
+    renderMenu({ ...ws('other', 'Refactor store'), dir_kind: 'worktree', work_dir: '/tmp/linked worktree' });
+    await openMenu('Refactor store');
+    fireEvent.click(screen.getByRole('menuitem', { name: /CodeGraph Index/ }));
+    expect(await screen.findByText('/tmp/linked worktree')).toBeTruthy();
+    fireEvent.click(await screen.findByRole('button', { name: 'Initialize index' }));
+    await waitFor(() => expect(api.workspaceCodegraphRun).toHaveBeenCalledExactlyOnceWith('other', 'init'));
+    expect(api.workspaceCodegraphStatus).toHaveBeenCalledWith('other');
   });
 
   it('deleting a workspace that is not open keeps the open workspace selected', async () => {
