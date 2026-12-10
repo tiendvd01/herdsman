@@ -413,8 +413,8 @@ export function createClaudeEngine(ctx, runQuery = query) {
           } else if (msg.subtype === 'task_progress') {
             tasks.update(msg);
           } else if (msg.subtype === 'task_notification') {
-            await shells.finish(msg);
             tasks.update(msg);
+            await shells.finish(msg);
           } else if (msg.subtype === 'session_state_changed' && msg.state === 'running') {
             if (!stopEndedTurn) startSelfStartedTurn();
           } else {
@@ -746,6 +746,17 @@ export function createClaudeEngine(ctx, runQuery = query) {
     shutdown() {
       clearTimeout(stopTimer);
       input?.close();
+    },
+    async drainAndShutdown() {
+      const stream = q;
+      try {
+        if (stream) await tasks.drain(stream);
+      } finally {
+        clearTimeout(stopTimer);
+        input?.close();
+        stream?.close();
+        await pumpDone;
+      }
     },
   };
 }

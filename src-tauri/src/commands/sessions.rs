@@ -636,20 +636,30 @@ pub(crate) async fn stop_session_runtime(
     if expected.is_some_and(|identity| identity != (address.as_str(), owner.created_ms)) {
         return Err(AppError::new("process_changed", "This session has restarted. Refresh and try again."));
     }
-    let graceful = agent::command(st, &session.id, json!({"cmd": "shutdown"})).await.is_ok();
+    let shutdown = agent::command(st, &session.id, json!({"cmd": "shutdown", "drain": true})).await;
+    let graceful = shutdown.is_ok() || shutdown.as_ref().is_err_and(|error| error.code == "shutdown_unconfirmed");
     for forced in [false, true] {
         if forced || graceful {
-            for _ in 0..20 {
+            for _ in 0..if forced { 20 } else { 30 } {
                 if !hc.get(address).await.is_ok_and(|term| term.state == "live") {
                     break;
                 }
                 tokio::time::sleep(std::time::Duration::from_millis(100)).await;
             }
         }
-        if live_session_terminal(&agent::session_terminals(st, session).await?)?.is_none() {
+        let current_terms = agent::session_terminals(st, session).await?;
+        let Some(current) = live_session_terminal(&current_terms)? else {
             store::session_set_status(&st.db.lock(), &session.id, "done")?;
             st.emit("status:changed", json!({"session_id": session.id, "workspace_id": session.workspace_id, "state": "done"}));
+            if let Err(error) = shutdown {
+                return Err(AppError::new("shutdown_unconfirmed", format!(
+                    "The agent terminal exited, but task cleanup could not be confirmed. {}", error.message
+                )));
+            }
             return Ok(Some(address.clone()));
+        };
+        if current.address != *address || current.created_ms != owner.created_ms {
+            return Err(AppError::new("process_changed", "This session restarted while it was stopping."));
         }
         if !forced {
             if let Err(error) = hc.kill(address).await {

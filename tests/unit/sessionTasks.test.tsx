@@ -6,7 +6,10 @@ import { api } from '@/lib/api';
 import type { Session } from '@/lib/types';
 import { useSessionStore, type Item } from '@/stores/useSessionStore';
 
-vi.mock('@/lib/api', () => ({ api: { sessionStopTask: vi.fn() }, errMsg: (error: Error) => error.message }));
+vi.mock('@/lib/api', () => ({
+  api: { sessionStopTask: vi.fn(), sessionBackgroundTasks: vi.fn(async () => []) },
+  errMsg: (error: Error) => error.message,
+}));
 afterEach(() => {
   cleanup();
   vi.restoreAllMocks();
@@ -90,8 +93,8 @@ it('opens a task sheet, retries a failed stop and updates when the selected task
   fireEvent.click(sheet.getByRole('button', { name: 'Stop' }));
   await waitFor(() => expect((sheet.getByRole('button', { name: 'Stop requested' }) as HTMLButtonElement).disabled).toBe(true));
   expect(vi.mocked(api.sessionStopTask).mock.calls).toEqual([
-    ['session-1', 'claude-task:shell:1', undefined, undefined],
-    ['session-1', 'claude-task:shell:1', undefined, undefined],
+    ['session-1', 'claude-task:shell:1', undefined, undefined, undefined],
+    ['session-1', 'claude-task:shell:1', undefined, undefined, undefined],
   ]);
 
   fireEvent.keyDown(handle, { key: 'End' });
@@ -115,6 +118,33 @@ it('opens a task sheet, retries a failed stop and updates when the selected task
   fireEvent.click(within(reopened).getByRole('button', { name: 'Close' }));
   expect(screen.getByRole('button', { name: '1 active task' })).toBeTruthy();
   expect(screen.getByRole('button', { name: /Collect results/ })).toBeTruthy();
+});
+
+it('requires reopening a Codex task when its selected turn changes', async () => {
+  const session = { id: 'session-1', engine: 'codex' } as Session;
+  const client = new QueryClient();
+  const view = (turnId: string) => (
+    <QueryClientProvider client={client}>
+      <SessionTasks session={session} items={[{
+        kind: 'activity_status', key: 'agent', activityId: 'codex-agent:child', label: 'Review',
+        status: 'running', subagent: true, codex: true, agentId: 'child', agentTurnId: turnId, ts: 0,
+      }]} />
+    </QueryClientProvider>
+  );
+  const stop = vi.mocked(api.sessionStopTask);
+  stop.mockClear().mockResolvedValue(undefined);
+  const { rerender } = render(view('old-turn'));
+  fireEvent.click(screen.getByRole('button', { name: '1 active task' }));
+  fireEvent.click(screen.getByRole('button', { name: /Review/ }));
+  rerender(view('new-turn'));
+  const stale = screen.getByRole<HTMLButtonElement>('button', { name: 'Reopen task to stop' });
+  expect(stale.disabled).toBe(true);
+  expect(stop).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole('button', { name: 'Close' }));
+  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+  fireEvent.click(screen.getByRole('button', { name: /Review/ }));
+  fireEvent.click(screen.getByRole('button', { name: 'Stop' }));
+  await waitFor(() => expect(stop).toHaveBeenCalledWith('session-1', 'child', undefined, undefined, 'new-turn'));
 });
 
 it('renders the selected Claude subagent with the shared conversation viewport', () => {

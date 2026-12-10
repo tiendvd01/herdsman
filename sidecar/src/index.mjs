@@ -677,16 +677,64 @@ async function interrupt() {
 }
 
 let shuttingDown = false;
-function shutdown(code = 0) {
-  if (shuttingDown) return;
-  shuttingDown = true;
-  setTimeout(() => {
-    server?.close();
-    process.exit(code);
-  }, 200);
-  for (const id of pending.keys()) cancelPermission(id, 'shutdown');
-  engine.shutdown();
-  setStatus('done');
+let shutdownComplete;
+let shutdownTimedOut = false;
+let shutdownEscalated = false;
+function shutdown(code = 0, drain = false) {
+  if (!shutdownComplete) {
+    shuttingDown = true;
+    shutdownComplete = finishShutdown(code, drain);
+  }
+  if (!drain) return shutdownComplete;
+  return waitForShutdown();
+}
+
+async function finishShutdown(code, drain) {
+  try {
+    for (const id of pending.keys()) cancelPermission(id, 'shutdown');
+    if (drain && engine.drainAndShutdown) {
+      await engine.drainAndShutdown();
+    } else {
+      engine.shutdown();
+    }
+    setStatus('done');
+  } catch {
+    diagnostic('runtime_shutdown_unconfirmed', log.seq);
+    throw Object.assign(new Error('Could not confirm cleanup of all agent tasks.'), { code: 'shutdown_unconfirmed' });
+  } finally {
+    setTimeout(() => {
+      server?.close();
+      if (drain) {
+        // Let the SDK's referenced child finish its own close/exit path.
+        // The Rust caller escalates through the PTY if it stays alive.
+        if (process.stdin.isTTY) {
+          process.stdin.setRawMode(false);
+          process.stdin.pause();
+        }
+        process.exitCode = code;
+      } else {
+        process.exit(code);
+      }
+    }, 200);
+  }
+}
+
+async function waitForShutdown() {
+  let timeout;
+  try {
+    await Promise.race([
+      shutdownComplete,
+      new Promise((_, reject) => {
+        timeout = setTimeout(() => {
+          shutdownTimedOut = true;
+          diagnostic('runtime_shutdown_unconfirmed', log.seq);
+          reject(Object.assign(new Error('Could not confirm cleanup of all agent tasks.'), { code: 'shutdown_unconfirmed' }));
+        }, 4500);
+      }),
+    ]);
+  } finally {
+    clearTimeout(timeout);
+  }
 }
 
 let claudePrompts = Promise.resolve();
@@ -795,7 +843,7 @@ async function onCommand(cmd) {
       if (typeof cmd.target !== 'string' || !cmd.target || !engine.stopTask) {
         throw new Error('This task cannot be stopped in the current session.');
       }
-      await engine.stopTask(cmd.target, cmd.background === true);
+      await engine.stopTask(cmd.target, cmd.background === true, cmd.expected_turn_id);
       return;
     case 'read_subagent_output':
       if (cmd.rich && engine.readSubagentConversation) {
@@ -1024,7 +1072,7 @@ async function onCommand(cmd) {
       return;
     }
     case 'shutdown':
-      shutdown(0);
+      await shutdown(0, cmd.drain === true);
       return;
     default:
       throw Object.assign(new Error(`unknown command: ${cmd.cmd}`), { code: 'unknown_command' });
@@ -1108,7 +1156,13 @@ listenStdin({
   onInterrupt: interrupt,
 });
 
-for (const sig of ['SIGTERM', 'SIGHUP', 'SIGINT']) process.on(sig, () => shutdown(0));
+for (const sig of ['SIGTERM', 'SIGHUP', 'SIGINT']) process.on(sig, () => {
+  if (shutdownTimedOut && !shutdownEscalated) {
+    shutdownEscalated = true;
+    engine.shutdown();
+  }
+  void shutdown(0).catch(() => {});
+});
 process.on('uncaughtException', () => {
   diagnostic('runtime_unexpected_error', log.seq);
   const details = { code: 'sidecar', message: 'The agent encountered an unexpected error.', recoverable: false };

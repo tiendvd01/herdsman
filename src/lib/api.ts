@@ -1,5 +1,6 @@
 // Wrapper có kiểu cho các Tauri command.
 import { Channel, invoke } from '@tauri-apps/api/core';
+import { sessionScroll } from './sessionScroll';
 import type {
   AccountUsageSnapshot,
   AgentEvent,
@@ -410,7 +411,10 @@ export const api = {
   sessionSetReasoningEffort: (id: string, effort: string | null, model: string | null, previous: string | null, automatic?: boolean) =>
     invoke<void>('session_set_reasoning_effort', { id, effort, model, previous, automatic }),
   sessionResume: (id: string) => invoke<Session>('session_resume', { id }),
-  sessionClose: (id: string) => invoke<void>('session_close', { id }),
+  sessionClose: async (id: string) => {
+    await invoke<void>('session_close', { id });
+    sessionScroll.delete(id);
+  },
   sessionKill: (id: string) => invoke<void>('session_kill', { id }),
   sessionSetPinned: (id: string, pinned: boolean) => invoke<void>('session_set_pinned', { id, pinned }),
   search: (query: string, workspaceId?: string, projectId?: string) => invoke<SearchHit[]>('search', { query, workspaceId, projectId }),
@@ -438,8 +442,8 @@ export const api = {
   hcOutputRead: (sessionId: string, toolId: string, target: string) =>
     invoke<{ terminal: { address: string; name?: string; state: string; exit_code?: number }; text: string; complete: boolean }>('hc_output_read', { sessionId, toolId, target }),
   terminalRead: (terminal: string, lines = 2000) => invoke<string>('terminal_read', { terminal, lines }),
-  sessionStopTask: (sessionId: string, target: string, terminal = false, background = false) =>
-    invoke<void>('session_stop_task', { sessionId, target, terminal, background }),
+  sessionStopTask: (sessionId: string, target: string, terminal = false, background = false, expectedTurnId?: string) =>
+    invoke<void>('session_stop_task', { sessionId, target, terminal, background, expectedTurnId }),
   sessionBackgroundTasks: (sessionId: string) =>
     invoke<{ id: string; label: string; item_id?: string }[]>('session_background_tasks', { sessionId }),
   subagentOutput: (sessionId: string, target: string) =>

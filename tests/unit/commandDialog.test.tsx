@@ -1,4 +1,5 @@
 import { TooltipProvider } from '@/components/ui/tooltip';
+import { Toaster } from '@/components/ui/toast';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -130,6 +131,41 @@ it('opens nested workspace files and external home paths from Quick Open', async
   expect(useUiStore.getState().cmdOpen).toBe(false);
 });
 
+function openRecentProjects() {
+  fireEvent.click(screen.getByRole('button', { name: 'Recent projects' }));
+  return within(screen.getByRole('dialog', { name: 'Recent projects' }));
+}
+
+it('searches, opens and quickly removes projects from the sidebar picker', async () => {
+  vi.mocked(api.projectDelete).mockImplementation(async () => {
+    vi.mocked(api.projectList).mockResolvedValue([projects[0]]);
+    vi.mocked(api.removedProjects).mockResolvedValue([projects[1]]);
+  });
+  render(<QueryClientProvider client={new QueryClient()}><TooltipProvider>
+    <Sidebar />
+    <Toaster />
+  </TooltipProvider></QueryClientProvider>);
+
+  let picker = openRecentProjects();
+  expect(screen.queryByRole('dialog', { name: 'Projects' })).toBeNull();
+  await picker.findByRole('button', { name: 'Local' });
+  fireEvent.change(picker.getByRole('textbox', { name: 'Search projects' }), { target: { value: '/remote' } });
+  expect(picker.queryByRole('button', { name: 'Local' })).toBeNull();
+  fireEvent.click(picker.getByRole('button', { name: 'Remote' }));
+  expect(useUiStore.getState().projectId).toBe('p2');
+
+  picker = openRecentProjects();
+  expect(picker.getAllByRole('listitem')[0].textContent).toBe('Remote');
+  fireEvent.click(picker.getByRole('button', { name: 'Remove Remote' }));
+  await waitFor(() => expect(picker.queryByRole('button', { name: 'Remove Remote' })).toBeNull());
+  expect(api.projectDelete).toHaveBeenCalledWith('p2', false);
+  expect(useUiStore.getState().workspaceId).toBeNull();
+  expect(screen.queryByRole('alertdialog')).toBeNull();
+  expect(screen.queryByText('Removed project Remote')).toBeNull();
+  fireEvent.click(picker.getByRole('button', { name: 'Add project' }));
+  expect(await screen.findByRole('button', { name: 'Restore Remote' })).toBeTruthy();
+});
+
 it('manages saved projects from the sidebar and requires confirmation to delete', async () => {
   const removed = projects[1];
   let saved = [removed];
@@ -142,7 +178,7 @@ it('manages saved projects from the sidebar and requires confirmation to delete'
   render(<QueryClientProvider client={new QueryClient()}><TooltipProvider>
     <Sidebar />
   </TooltipProvider></QueryClientProvider>);
-  fireEvent.click(screen.getByRole('button', { name: 'Add or manage projects' }));
+  fireEvent.click(openRecentProjects().getByRole('button', { name: 'Add project' }));
   expect((await screen.findByRole<HTMLButtonElement>('button', { name: 'Restore Remote' })).disabled).toBe(false);
 
   fireEvent.click(screen.getByRole('button', { name: 'Delete Remote' }));
@@ -175,7 +211,7 @@ it('restores an inactive project to the sidebar by ID', async () => {
   render(<QueryClientProvider client={new QueryClient()}><TooltipProvider>
     <Sidebar />
   </TooltipProvider></QueryClientProvider>);
-  fireEvent.click(screen.getByRole('button', { name: 'Add or manage projects' }));
+  fireEvent.click(openRecentProjects().getByRole('button', { name: 'Add project' }));
   fireEvent.click(await screen.findByRole('button', { name: 'Restore Remote' }));
 
   const sidebarProjects = screen.getByRole('navigation', { name: 'Projects', hidden: true });

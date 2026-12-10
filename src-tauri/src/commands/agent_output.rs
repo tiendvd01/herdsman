@@ -113,14 +113,19 @@ pub async fn session_stop_task(
     target: String,
     terminal: bool,
     background: bool,
+    expected_turn_id: Option<String>,
 ) -> AppResult<()> {
     if terminal {
         let hc = child_terminal(&st, &session_id, &target).await?;
         return hc.kill(&target).await;
     }
-    crate::agent::command(&st, &session_id, json!({
+    let mut command = json!({
         "cmd": "stop_task", "target": target, "background": background,
-    })).await.map(|_| ())
+    });
+    if let Some(turn_id) = expected_turn_id {
+        command["expected_turn_id"] = json!(turn_id);
+    }
+    crate::agent::command(&st, &session_id, command).await.map(|_| ())
 }
 
 #[tauri::command]

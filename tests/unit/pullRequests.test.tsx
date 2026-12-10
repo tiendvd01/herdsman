@@ -318,7 +318,12 @@ it.each(['Overview', 'Notifications'])('opens a merged PR on GitHub from %s with
   const picker = within(screen.getByRole('navigation', { name: 'Select project' }));
   fireEvent.click(picker.getByRole('button', { name: 'All projects' }));
   chooseView(new RegExp(`^${view}`));
-  const notification = screen.getByRole('button', { name: /^No longer tracked.*Open on GitHub/ });
+  const notifications = within(screen.getByRole('region', { name: 'PR Notifications' }));
+  const projectA = within(notifications.getByRole('region', { name: 'Project A' }));
+  const projectB = within(notifications.getByRole('region', { name: 'Project B' }));
+  const name = /^No longer tracked.*Open on GitHub/;
+  const notification = projectA.getByRole('button', { name });
+  expect(projectB.getByRole('button', { name })).toBeTruthy();
   expect(notification.hasAttribute('aria-expanded')).toBe(false);
   fireEvent.click(notification);
   expect(native.invoke).toHaveBeenCalledWith('pull_request_open', { repository: 'me/shared', number: 4 });

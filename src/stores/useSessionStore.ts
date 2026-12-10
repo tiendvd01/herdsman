@@ -9,7 +9,7 @@ export type Item =
   | { kind: 'user'; key: string; submissionId?: string; seq?: number; text: string; images: ChatAttachment[]; source: string; ts: number }
   | { kind: 'assistant'; key: string; seq?: number; blocks: { kind: 'text' | 'thinking'; text: string }[]; ts: number }
   | { kind: 'activity'; key: string; activity: ActivityKind; sections: string[]; steps?: ActivityStep[]; complete?: boolean; ts: number }
-  | { kind: 'activity_status'; key: string; activityId?: string; label: string; status: ActivityStatus; detail?: string; background?: boolean; agentId?: string; agentToolUseId?: string; taskToolUseId?: string; subagent?: boolean; codex?: boolean; prompt?: string; model?: string; durationMs?: number; ts: number }
+  | { kind: 'activity_status'; key: string; activityId?: string; label: string; status: ActivityStatus; detail?: string; background?: boolean; agentId?: string; agentTurnId?: string; agentToolUseId?: string; taskToolUseId?: string; subagent?: boolean; codex?: boolean; prompt?: string; model?: string; durationMs?: number; ts: number }
   | {
       kind: 'tool';
       key: string;
@@ -258,6 +258,7 @@ export function applyEvent(v: SessionView, ev: AgentEvent) {
       const item = v.items[index[id]];
       if (item.kind !== 'activity_status') break;
       if (ev.agent_id) item.agentId = ev.agent_id;
+      if (ev.agent_turn_id) item.agentTurnId = ev.agent_turn_id;
       if (ev.subagent || ev.agent_id) item.subagent = true;
       if (ev.activity_id.startsWith('codex-agent:')) item.codex = true;
       if (ev.agent_prompt) item.prompt = ev.agent_prompt;

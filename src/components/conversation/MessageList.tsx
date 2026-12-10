@@ -7,6 +7,7 @@ import { ActivityTrace, activityStatusLabel, stepStatus, type Disclosure } from 
 import { conversationRows, type ActivityRow, type ItemPosition } from './conversationRows';
 import { skipToken, useQuery } from '@tanstack/react-query';
 import { useVirtualizer } from '@tanstack/react-virtual';
+import { saveSessionScroll, sessionScroll } from '@/lib/sessionScroll';
 import { AlertCircle, ArrowUp, Check, Copy, FileIcon, GitFork, Info, Pencil, Terminal, TriangleAlert } from 'lucide-react';
 import { selectSendingPrompt, useSessionStore, type Item, type SessionView } from '@/stores/useSessionStore';
 import { api, errMsg } from '@/lib/api';
@@ -42,8 +43,11 @@ function attachmentCountLabel(attachments: ChatAttachment[]) {
 
 export type ConversationTranscript = Pick<SessionView, 'items' | 'streaming'>;
 
-export function MessageList({ sessionId, working, agentName, transcript, onEditMessage, onFork }: {
+const estimatedRowHeight = 120;
+
+export function MessageList({ sessionId, workspaceId, working, agentName, transcript, onEditMessage, onFork }: {
   sessionId: string;
+  workspaceId?: string;
   working: boolean;
   agentName: string;
   transcript?: ConversationTranscript;
@@ -72,7 +76,7 @@ export function MessageList({ sessionId, working, agentName, transcript, onEditM
     previousConversation.current = { sessionId, rows: conversation, hasStreamText };
   }, [sessionId, conversation, hasStreamText]);
   const parentRef = useRef<HTMLDivElement>(null);
-  const { stick, awayFromLatest, updateScroll, followLatest } = useMessageScroller(parentRef);
+  const { stick, awayFromLatest, updateScroll, followLatest, restoreScroll } = useMessageScroller(parentRef);
   const [selection, setSelection] = useState<ImageSelection | null>(null);
   const fileRequest = useRef(0);
   useEffect(() => () => { fileRequest.current += 1; }, [sessionId]);
@@ -99,14 +103,54 @@ export function MessageList({ sessionId, working, agentName, transcript, onEditM
     setSelection(null);
   }
   const total = streamIndex + 1; // +1: streaming row / running indicator
+  const getItemKey = (index: number) => conversation[index]?.key
+    ?? (sending && index === count ? `prompt:${sending.id}` : `${sessionId}:stream`);
+  const [savedScroll] = useState(() => workspaceId ? sessionScroll.get(sessionId)?.position : undefined);
+  const [initialOffset] = useState(() => {
+    if (!savedScroll) return undefined;
+    // Rebuild the anchor's offset using the same row sizes as the virtualizer.
+    const heights = new Map(savedScroll.measurements.map(({ key, size }) => [key, size]));
+    let start = 0;
+    for (let index = 0; index < total; index++) {
+      const key = getItemKey(index);
+      if (key === savedScroll.key) return start + savedScroll.offset;
+      start += heights.get(key) ?? estimatedRowHeight;
+    }
+    return undefined;
+  });
 
   const v = useVirtualizer({
     count: total,
-    getItemKey: (index) => conversation[index]?.key ?? (sending && index === count ? `prompt:${sending.id}` : `${sessionId}:stream`),
+    getItemKey,
     getScrollElement: () => parentRef.current,
-    estimateSize: () => 120,
+    estimateSize: () => estimatedRowHeight,
+    initialOffset: initialOffset ?? 0,
+    initialMeasurementsCache: initialOffset === undefined ? undefined : savedScroll?.measurements,
     overscan: 6,
   });
+
+  useLayoutEffect(() => {
+    const viewport = parentRef.current;
+    if (!workspaceId || !viewport) return;
+    const entry = {};
+    sessionScroll.set(sessionId, entry);
+    if (initialOffset !== undefined) restoreScroll(viewport);
+    return () => {
+      // Closing a session can finish before React unmounts it.
+      if (sessionScroll.get(sessionId) !== entry) return;
+      if (useUiStore.getState().workspaceId === workspaceId || stick.current) {
+        sessionScroll.delete(sessionId);
+        return;
+      }
+      const top = Math.max(0, previewScrollTop.current ?? viewport.scrollTop);
+      const row = v.getVirtualItemForOffset(top);
+      if (row) {
+        saveSessionScroll(sessionId, { key: row.key, offset: top - row.start, measurements: v.takeSnapshot() });
+      } else {
+        sessionScroll.delete(sessionId);
+      }
+    };
+  }, [initialOffset, restoreScroll, sessionId, stick, v, workspaceId]);
 
   const [finding, setFinding] = useState(false);
   const [query, setQuery] = useState('');

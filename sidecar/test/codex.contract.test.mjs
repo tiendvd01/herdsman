@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
 import { test } from 'node:test';
+import { once } from 'node:events';
 import { randomUUID } from 'node:crypto';
 import { setTimeout as delay } from 'node:timers/promises';
 import { Client, startSidecar, tmpDataDir } from './helpers.mjs';
@@ -62,6 +63,10 @@ const thread = {
 };
 const outside = { id: 'other', cwd: '/', preview: 'Outside prompt', updatedAt: 1700000001, status: { type: 'active' }, turns: [] };
 let turn = 0;
+let childStatus = 'inProgress';
+let childBackground = true;
+let rootBackground = true;
+let lateBackground = false;
 let questionEnabled = false;
 let reasoningEffort = 'medium';
 let extraRoots = [];
@@ -107,7 +112,8 @@ readline.createInterface({ input: process.stdin }).on('line', (line) => {
     }
     case 'thread/read':
       if (msg.params.threadId === 'child-thread') {
-        result({ thread: { id: 'child-thread', turns: [{ id: 'child-turn', status: 'inProgress', items: [
+        const id = fs.existsSync(path.join(cwd, 'child-turn-replaced')) ? 'next-child-turn' : 'child-turn';
+        result({ thread: { id: 'child-thread', turns: [{ id, status: childStatus, items: [
           { id: 'child-reasoning', type: 'reasoning', summary: ['Inspecting'] },
           { id: 'child-reply', type: 'agentMessage', text: 'Child progress' },
         ] }] } });
@@ -125,12 +131,34 @@ readline.createInterface({ input: process.stdin }).on('line', (line) => {
       break;
     }
     case 'thread/backgroundTerminals/list':
+      if (msg.params.threadId === 'child-thread') {
+        result({ data: childBackground ? [{ processId: 'child-shell', command: 'Child checks' }] : [], nextCursor: null });
+        break;
+      }
       if (msg.params.threadId !== thread.id) throw new Error('Wrong background task thread');
-      result({ data: msg.params.cursor ? [] : [{ processId: 'background-one', itemId: 'background-item', command: 'Run checks' }], nextCursor: null });
+      result({ data: [
+        ...(rootBackground ? [{ processId: 'background-one', itemId: 'background-item', command: 'Run checks' }] : []),
+        ...(lateBackground ? [{ processId: 'background-late', command: 'Late checks' }] : []),
+      ], nextCursor: null });
       notify('item/commandExecution/outputDelta', { itemId: 'background-item', delta: 'Late output' });
       break;
     case 'thread/backgroundTerminals/terminate':
+      if (msg.params.threadId === 'child-thread' && msg.params.processId === 'child-shell') {
+        childBackground = false;
+        fs.writeFileSync(path.join(cwd, 'child-shell-stopped'), '');
+        result();
+        break;
+      }
+      if (msg.params.threadId === thread.id && msg.params.processId === 'background-late') {
+        lateBackground = false;
+        fs.writeFileSync(path.join(cwd, 'late-shell-stopped'), '');
+        result();
+        break;
+      }
       if (msg.params.threadId !== thread.id || msg.params.processId !== 'background-one') throw new Error('Wrong background task target');
+      rootBackground = fs.existsSync(path.join(cwd, 'background-still-running'));
+      lateBackground ||= fs.existsSync(path.join(cwd, 'late-shell-during-drain'));
+      if (!rootBackground) fs.writeFileSync(path.join(cwd, 'root-shell-stopped'), '');
       result();
       break;
     case 'turn/steer':
@@ -152,7 +180,11 @@ readline.createInterface({ input: process.stdin }).on('line', (line) => {
       ...extraRoots.flatMap((root) => skillAt(root, 'user')),
       ...skillsIn(path.join(msg.params.cwds[0], '.agents/skills'), 'repo'),
     ] }] }); break;
-    case 'thread/start': result({ thread, model: 'test-model' }); break;
+    case 'thread/start':
+      if (fs.existsSync(path.join(cwd, 'slow-shutdown-init'))) {
+        setTimeout(() => result({ thread, model: 'test-model' }), 5000);
+      } else result({ thread, model: 'test-model' });
+      break;
     case 'thread/resume':
       if (msg.params.threadId === 'unused-thread') send({ id: msg.id, error: { code: -32602, message: 'no rollout found' } });
       else result({ thread, model: msg.params.model ?? 'test-model', reasoningEffort });
@@ -181,6 +213,11 @@ readline.createInterface({ input: process.stdin }).on('line', (line) => {
       const itemId = hasSkill ? 'skill-' + process.pid + '-' + turn : textId(msg.params.input[0].text, turn);
       const entry = { id: String(turn), items: [{ type: 'userMessage', id: 'user-' + turn, content: msg.params.input }] };
       thread.turns.push(entry);
+      if (text === 'start during shutdown') {
+        fs.writeFileSync(path.join(cwd, 'starting-turn-sent'), entry.id);
+        setTimeout(() => result({ turn: { id: entry.id } }), 450);
+        break;
+      }
       result({ turn: { id: entry.id } });
       send({ method: 'account/rateLimits/updated', params: { rateLimits: {
         primary: { usedPercent: 43, windowDurationMins: 300, resetsAt: 1900000000 },
@@ -194,6 +231,7 @@ readline.createInterface({ input: process.stdin }).on('line', (line) => {
         send({ method: 'thread/started', params: { thread: {
           id: 'child-thread', parentThreadId: thread.id, agentNickname: 'Reviewer', model: 'test-model',
         } } });
+        send({ method: 'turn/started', params: { threadId: 'child-thread', turn: { id: 'child-turn' } } });
         notify('item/completed', { item: {
           id: 'spawn-child', type: 'collabAgentToolCall', tool: 'spawnAgent', status: 'completed',
           receiverThreadIds: ['child-thread'], agentsStates: { 'child-thread': { status: 'running' } },
@@ -268,9 +306,13 @@ readline.createInterface({ input: process.stdin }).on('line', (line) => {
     }
     case 'turn/interrupt':
       if (msg.params.threadId === 'child-thread' && msg.params.turnId === 'child-turn') {
+        childStatus = 'interrupted';
         result();
         send({ method: 'turn/completed', params: { threadId: 'child-thread', turn: { id: 'child-turn', status: 'interrupted' } } });
       } else if (msg.params.threadId === thread.id) {
+        if (fs.existsSync(path.join(cwd, 'starting-turn-sent'))) {
+          fs.writeFileSync(path.join(cwd, 'root-turn-interrupted'), msg.params.turnId);
+        }
         result();
         complete('interrupted');
       } else {
@@ -469,7 +511,7 @@ test('Codex reads and steers a child thread identified by the parent turn', asyn
   const binary = path.join(dataDir, 'codex-fixture');
   fs.writeFileSync(binary, `#!/bin/sh\nexec "${process.execPath}" "${binary}.mjs" "$@"\n`, { mode: 0o700 });
   fs.writeFileSync(binary + '.mjs', fixture);
-  const start = () => startSidecar({ dataDir, codexBinary: binary, engine: 'codex' });
+  const start = () => startSidecar({ dataDir, cwd: dataDir, codexBinary: binary, engine: 'codex' });
   let sidecar = await start();
   t.after(() => sidecar.stop());
   const client = await Client.connect(sidecar.sock);
@@ -495,14 +537,27 @@ test('Codex reads and steers a child thread identified by the parent turn', asyn
   assert.equal((await client.waitFor((e) => e.req === 13)).type, 'error');
   client.send({ req: 15, cmd: 'stop_task', target: 'unrelated' });
   assert.equal((await client.waitFor((e) => e.req === 15)).type, 'error');
-  client.send({ req: 16, cmd: 'stop_task', target: 'child-thread' });
+  const childTurn = await client.waitFor((e) => e.agent_id === 'child-thread' && e.agent_turn_id === 'child-turn');
+  const replacement = path.join(dataDir, 'child-turn-replaced');
+  fs.writeFileSync(replacement, '');
+  client.send({ req: 22, cmd: 'stop_task', target: 'child-thread', expected_turn_id: childTurn.agent_turn_id });
+  assert.equal((await client.waitFor((e) => e.req === 22)).code, 'task_changed');
+  assert.equal(fs.existsSync(path.join(dataDir, 'child-shell-stopped')), false);
+  fs.unlinkSync(replacement);
+  client.send({ req: 16, cmd: 'stop_task', target: 'child-thread', expected_turn_id: childTurn.agent_turn_id });
   assert.equal((await client.waitFor((e) => e.req === 16)).type, 'ack');
   await client.waitFor((e) => e.agent_id === 'child-thread' && e.status === 'stopped');
+  assert.equal(fs.existsSync(path.join(dataDir, 'child-shell-stopped')), true);
   client.send({ req: 20, cmd: 'interrupt' });
   await client.waitFor((e) => e.type === 'turn_end' && e.interrupted);
   client.send({ req: 17, cmd: 'list_background_tasks' });
   assert.deepEqual((await client.waitFor((e) => e.req === 17)).tasks, [{ id: 'background-one', label: 'Run checks', item_id: 'background-item' }]);
   await client.waitFor((e) => e.type === 'shell_update' && e.tool_use_id === 'background-item' && e.output_delta === 'Late output');
+  const survivor = path.join(dataDir, 'background-still-running');
+  fs.writeFileSync(survivor, '');
+  client.send({ req: 21, cmd: 'stop_task', target: 'background-one', background: true });
+  assert.equal((await client.waitFor((e) => e.req === 21)).type, 'error');
+  fs.unlinkSync(survivor);
   client.send({ req: 18, cmd: 'stop_task', target: 'background-one', background: true });
   assert.equal((await client.waitFor((e) => e.req === 18)).type, 'ack');
 
@@ -516,6 +571,51 @@ test('Codex reads and steers a child thread identified by the parent turn', asyn
   await reconnected.waitFor((e) => e.type === 'engine_session' && e.seq > child.seq);
   reconnected.send({ req: 14, cmd: 'read_subagent_output', target: 'child-thread' });
   assert.equal((await reconnected.waitFor((e) => e.req === 14)).text, 'Child progress');
+});
+
+test('Codex session shutdown drains background terminals before closing the connection', async (t) => {
+  const dataDir = tmpDataDir();
+  const binary = path.join(dataDir, 'codex-fixture');
+  fs.writeFileSync(binary, '#!/bin/sh\nexec "' + process.execPath + '" "' + binary + '.mjs" "$@"\n', { mode: 0o700 });
+  fs.writeFileSync(binary + '.mjs', fixture);
+  fs.writeFileSync(path.join(dataDir, 'late-shell-during-drain'), '');
+  const sidecar = await startSidecar({ dataDir, cwd: dataDir, codexBinary: binary, engine: 'codex' });
+  const client = await Client.connect(sidecar.sock);
+  t.after(async () => {
+    client.close();
+    await sidecar.stop();
+    fs.rmSync(dataDir, { recursive: true, force: true });
+  });
+  await client.hello();
+  client.send({ cmd: 'prompt', text: 'start during shutdown' });
+  const starting = path.join(dataDir, 'starting-turn-sent');
+  for (let i = 0; !fs.existsSync(starting) && i < 100; i++) await delay(20);
+  assert.ok(fs.existsSync(starting));
+  client.send({ req: 1, cmd: 'shutdown', drain: true });
+  assert.equal((await client.waitFor((e) => e.req === 1)).type, 'ack');
+  assert.equal(fs.readFileSync(path.join(dataDir, 'root-turn-interrupted'), 'utf8'), fs.readFileSync(starting, 'utf8'));
+  assert.equal(fs.existsSync(path.join(dataDir, 'root-shell-stopped')), true);
+  assert.equal(fs.existsSync(path.join(dataDir, 'late-shell-stopped')), true);
+});
+
+test('A late Codex shutdown still closes the sidecar after reporting a timeout', { timeout: 12000 }, async (t) => {
+  const dataDir = tmpDataDir();
+  const binary = path.join(dataDir, 'codex-fixture');
+  fs.writeFileSync(binary, '#!/bin/sh\nexec "' + process.execPath + '" "' + binary + '.mjs" "$@"\n', { mode: 0o700 });
+  fs.writeFileSync(binary + '.mjs', fixture);
+  fs.writeFileSync(path.join(dataDir, 'slow-shutdown-init'), '');
+  const sidecar = await startSidecar({ dataDir, cwd: dataDir, codexBinary: binary, engine: 'codex' });
+  const client = await Client.connect(sidecar.sock);
+  t.after(async () => {
+    client.close();
+    await sidecar.stop();
+    fs.rmSync(dataDir, { recursive: true, force: true });
+  });
+  const exit = once(sidecar.child, 'exit');
+  await client.hello();
+  client.send({ req: 1, cmd: 'shutdown', drain: true });
+  assert.equal((await client.waitFor((e) => e.req === 1, 6000)).code, 'shutdown_unconfirmed');
+  assert.deepEqual(await exit, [0, null]);
 });
 
 test('Codex history, live turns, approval reconnect and interrupt use the existing sidecar socket', async (t) => {

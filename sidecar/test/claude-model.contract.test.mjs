@@ -502,11 +502,15 @@ test('Claude projects streaming thinking, tool progress, and parallel task lifec
 
 test('Claude stops the selected background shell without interrupting the session', { timeout: 3000 }, async (t) => {
   const stopped = [];
-  const s = fixture(t, undefined, () => [
-    { type: 'system', subtype: 'task_started', task_id: 'shell', run_id: '1', task_type: 'local_bash', description: 'Run checks' },
-    { type: 'system', subtype: 'task_updated', task_id: 'shell', run_id: '1', patch: { is_backgrounded: true } },
-    result(),
-  ], { async stopTask(id) { stopped.push(id); } });
+  let notifyStopped;
+  const stopping = new Promise((resolve) => { notifyStopped = resolve; });
+  const s = fixture(t, undefined, async function* () {
+    yield { type: 'system', subtype: 'task_started', task_id: 'shell', run_id: '1', task_type: 'local_bash', description: 'Run checks' };
+    yield { type: 'system', subtype: 'task_updated', task_id: 'shell', run_id: '1', patch: { is_backgrounded: true } };
+    yield result();
+    await stopping;
+    yield { type: 'system', subtype: 'task_notification', task_id: 'shell', run_id: '1', status: 'stopped' };
+  }, { async stopTask(id) { stopped.push(id); notifyStopped(); } });
   s.engine.prompt('Run checks');
   await s.waitForTurns(1);
   const task = s.events.find((event) => event.type === 'activity_status');
@@ -515,6 +519,7 @@ test('Claude stops the selected background shell without interrupting the sessio
   await assert.rejects(s.engine.stopTask('claude-task:shell:0'), /no longer running/);
   await s.engine.stopTask(task.activity_id);
   assert.deepEqual(stopped, ['shell']);
+  assert.ok(s.events.some((event) => event.activity_id === task.activity_id && event.status === 'stopped'));
 });
 
 test('Claude shows an accepted checklist and plan and leaves the list intact after a failed update', { timeout: 3000 }, async (t) => {

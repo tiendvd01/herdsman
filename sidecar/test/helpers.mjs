@@ -32,11 +32,25 @@ export async function startSidecar({ dataDir, sid = 's1', mode = 'ask', engine =
   let stderr = '';
   child.stderr.on('data', (d) => (stderr += d));
   const sock = path.join(dataDir, 'sock', `${sid}.sock`);
-  for (let i = 0; i < 100; i++) {
-    if (fs.existsSync(sock)) break;
+  let ready = false;
+  for (let i = 0; i < 100 && child.exitCode === null && child.signalCode === null; i++) {
+    if (fs.existsSync(sock)) {
+      ready = await new Promise((resolve) => {
+        const probe = net.createConnection(sock);
+        probe.once('connect', () => {
+          probe.destroy();
+          resolve(true);
+        });
+        probe.once('error', () => resolve(false));
+      });
+      if (ready) break;
+    }
     await new Promise((r) => setTimeout(r, 30));
   }
-  if (!fs.existsSync(sock)) throw new Error('sidecar không mở socket: ' + stderr);
+  if (!ready) {
+    child.kill('SIGKILL');
+    throw new Error('sidecar không mở socket: ' + stderr);
+  }
   return {
     child,
     sock,

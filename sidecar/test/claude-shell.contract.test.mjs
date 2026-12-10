@@ -1,8 +1,47 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { trackClaudeShells } from '../src/engines/claude-shell.mjs';
+import { trackClaudeTasks } from '../src/engines/claude-activity.mjs';
 
 const flush = async () => new Promise((resolve) => setImmediate(resolve));
+
+test('Claude requires a terminal task event after a Stop ACK and can retry', async () => {
+  const tasks = trackClaudeTasks(() => {}, 150);
+  const shell = {
+    task_id: 'shell', run_id: '1', task_type: 'local_bash', is_backgrounded: true,
+  };
+  tasks.update({ ...shell, subtype: 'task_started' });
+  const target = 'claude-task:shell:1';
+  await assert.rejects(tasks.stop(target, { stopTask: async () => {} }), { code: 'task_stop_unknown' });
+
+  let requests = 0;
+  const stream = { stopTask: async (id) => {
+    assert.equal(id, 'shell');
+    requests++;
+  } };
+  const first = tasks.stop(target, stream);
+  const second = tasks.stop(target, stream);
+  await flush();
+  assert.equal(requests, 1);
+  tasks.update({ ...shell, subtype: 'task_notification', status: 'stopped' });
+  await Promise.all([first, second]);
+});
+
+test('Claude drains foreground shells and agent tasks even when a task is hidden', async () => {
+  const tasks = trackClaudeTasks(() => {});
+  for (const [task_id, task_type] of [['shell', 'local_bash'], ['agent', 'local_agent']]) {
+    tasks.update({ subtype: 'task_started', task_id, task_type, skip_transcript: true });
+  }
+  const stopped = [];
+  await tasks.drain({ async stopTask(task_id) {
+    stopped.push(task_id);
+    if (task_id === 'shell') {
+      tasks.update({ subtype: 'task_started', task_id: 'late-shell', task_type: 'local_bash' });
+    }
+    tasks.update({ subtype: 'task_notification', task_id, status: 'stopped' });
+  } });
+  assert.deepEqual(stopped, ['shell', 'agent', 'late-shell']);
+});
 
 test('Claude tracks independent Bash tasks and keeps output after interruption', async () => {
   const events = [];

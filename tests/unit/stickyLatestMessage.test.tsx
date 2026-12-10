@@ -1,10 +1,14 @@
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { clearMocks, mockIPC } from '@tauri-apps/api/mocks';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { MessageList } from '@/components/conversation/MessageList';
+import { api } from '@/lib/api';
 import { openFindInView } from '@/lib/findInView';
+import { saveSessionScroll, sessionScroll } from '@/lib/sessionScroll';
 import type { AgentEvent } from '@/lib/types';
 import { useSessionStore } from '@/stores/useSessionStore';
+import { useUiStore } from '@/stores/useUiStore';
 
 const jumpLabel = /^Jump to user message/;
 
@@ -49,6 +53,8 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup();
+  clearMocks();
+  sessionScroll.clear();
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
   Reflect.deleteProperty(HTMLDivElement.prototype, 'scrollTo');
@@ -68,6 +74,86 @@ it('animates a newly appended message when following the conversation', () => {
   const appended = container.querySelector<HTMLElement>('[data-index="1"] > div');
   expect(appended?.style.opacity).toBe('0.65');
   expect(history?.style.opacity).toBe('1');
+});
+
+it('restores the reading position and the latest message across repeated workspace switches', () => {
+  vi.spyOn(HTMLElement.prototype, 'offsetHeight', 'get').mockImplementation(function (this: HTMLElement) {
+    if (this.dataset.index === '0') return 150;
+    return this.hasAttribute('data-index') ? 120 : 360;
+  });
+  const { projectId, workspaceId, recentWorkspaceIds, sessionLauncherOpen } = useUiStore.getState();
+  const { applyEvents } = useSessionStore.getState();
+  applyEvents('codex', replies(1, 19));
+  applyEvents('claude', replies(1, 19));
+  const view = (sessionId: string) => (
+    <MessageList key={sessionId} sessionId={sessionId} workspaceId={sessionId} working={false} agentName={sessionId} />
+  );
+  const viewport = () => screen.getByRole('region', { name: 'Conversation' });
+  useUiStore.getState().selectWorkspace('project-a', 'codex');
+  const { rerender, unmount } = render(view('codex'));
+  const switchTo = (project: string, session: string) => {
+    useUiStore.getState().selectWorkspace(project, session);
+    rerender(view(session));
+  };
+
+  try {
+    scroll(viewport(), 0);
+    scroll(viewport(), 1127);
+    switchTo('project-b', 'claude');
+    expect(viewport().scrollTop).toBe(2040);
+    scroll(viewport(), 2040);
+
+    switchTo('project-a', 'codex');
+    expect(viewport().scrollTop).toBe(1127);
+    expect(viewport().querySelector('[data-index="9"]')?.getBoundingClientRect().top).toBe(-17);
+    switchTo('project-b', 'claude');
+    expect(viewport().scrollTop).toBe(2040);
+    switchTo('project-a', 'codex');
+    expect(viewport().scrollTop).toBe(1127);
+  } finally {
+    unmount();
+    useUiStore.setState({ projectId, workspaceId, recentWorkspaceIds, sessionLauncherOpen });
+  }
+});
+
+it('evicts the oldest saved positions while keeping a mounted session registered', () => {
+  const mounted = {};
+  sessionScroll.set('mounted', mounted);
+  const position = { key: 'message', offset: 17, measurements: [] };
+  for (let index = 0; index < 33; index++) {
+    saveSessionScroll(`session-${index}`, position);
+  }
+  expect(sessionScroll.has('session-0')).toBe(false);
+  expect(sessionScroll.get('session-1')?.position).toBe(position);
+  expect(sessionScroll.get('session-32')?.position).toBe(position);
+  expect(sessionScroll.get('mounted')).toBe(mounted);
+});
+
+it.each([true, false])('clears a closed session even when its chat unmounts after close: %s', async (closeFirst) => {
+  const ui = useUiStore.getState();
+  mockIPC((command) => {
+    expect(command).toBe('session_close');
+  });
+  useSessionStore.getState().applyEvents('codex', replies(1, 19));
+  ui.selectWorkspace('project-a', 'workspace-a');
+  const chat = render(<MessageList sessionId="codex" workspaceId="workspace-a" working={false} agentName="Codex" />);
+  try {
+    scroll(screen.getByRole('region', { name: 'Conversation' }), 1097);
+    if (closeFirst) await api.sessionClose('codex');
+    ui.selectWorkspace('project-b', 'workspace-b');
+    chat.unmount();
+    if (!closeFirst) {
+      expect(sessionScroll.get('codex')?.position).toBeDefined();
+      await api.sessionClose('codex');
+    }
+    expect(sessionScroll.has('codex')).toBe(false);
+  } finally {
+    chat.unmount();
+    useUiStore.setState({
+      projectId: ui.projectId, workspaceId: ui.workspaceId,
+      recentWorkspaceIds: ui.recentWorkspaceIds, sessionLauncherOpen: ui.sessionLauncherOpen,
+    });
+  }
 });
 
 it.each(['Codex', 'Claude'])('previews only the user message above the %s viewport and jumps back to it', async (agentName) => {
@@ -153,6 +239,42 @@ it('keeps the original prompt in view after jumping to it near the bottom', () =
   fireEvent.scroll(viewport);
   act(() => applyEvents('codex', [{ type: 'delta', seq: 7, ts: 7, message_id: 'live', text: 'More' }]));
   expect(viewport.scrollTop).toBe(240);
+});
+
+it('does not resume following the latest message when a workspace restores near the bottom', () => {
+  vi.spyOn(HTMLElement.prototype, 'offsetHeight', 'get').mockImplementation(function (this: HTMLElement) {
+    if (this.dataset.index === '2') return 40;
+    if (this.dataset.index === '6') return 20;
+    return this.hasAttribute('data-index') ? 120 : 360;
+  });
+  vi.spyOn(HTMLElement.prototype, 'scrollHeight', 'get').mockReturnValue(660);
+  const ui = useUiStore.getState();
+  const { applyEvents } = useSessionStore.getState();
+  applyEvents('codex', [...replies(1, 2), userMessage(3, 'Nearby prompt'), ...replies(4, 3)]);
+  const view = <MessageList sessionId="codex" workspaceId="workspace-a" working agentName="Codex" />;
+  const viewport = () => screen.getByRole('region', { name: 'Conversation' });
+  ui.selectWorkspace('project-a', 'workspace-a');
+  const { rerender, unmount } = render(view);
+  try {
+    scroll(viewport(), 0);
+    scroll(viewport(), 290);
+    fireEvent.click(screen.getByRole('button', { name: jumpLabel }));
+    expect(viewport().scrollTop).toBe(240);
+    ui.selectWorkspace('project-b', 'workspace-b');
+    rerender(null);
+    ui.selectWorkspace('project-a', 'workspace-a');
+    rerender(view);
+    expect(viewport().scrollTop).toBe(240);
+    fireEvent.scroll(viewport());
+    act(() => applyEvents('codex', replies(7, 1)));
+    expect(viewport().scrollTop).toBe(240);
+  } finally {
+    unmount();
+    useUiStore.setState({
+      projectId: ui.projectId, workspaceId: ui.workspaceId,
+      recentWorkspaceIds: ui.recentWorkspaceIds, sessionLauncherOpen: ui.sessionLauncherOpen,
+    });
+  }
 });
 
 it('highlights each matching phrase separately and navigates beyond the virtualized viewport', () => {

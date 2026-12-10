@@ -59,19 +59,26 @@ export function connectCodex(binary, cwd, onEvent = () => {}, onExit = () => {},
 
   const rpc = {
     get available() { return !ended; },
-    request(method, params) {
+    request(method, params, timeoutMs = 15000) {
       if (ended) return Promise.reject(Object.assign(new Error('Codex App Server is unavailable.'), { unavailable: true }));
       return new Promise((resolve, reject) => {
         const id = ++nextId;
         const timer = setTimeout(() => {
           requests.delete(id);
           reject(Object.assign(new Error(`Codex timed out during ${method}.`), { timedOut: true }));
-        }, 15000);
+        }, timeoutMs);
         requests.set(id, { method, resolve, reject, timer });
         write({ id, method, params });
       });
     },
     close() { child.kill(); },
+    closeAndWait() {
+      if (child.exitCode !== null || child.signalCode !== null || !child.pid) return;
+      return new Promise((resolve) => {
+        child.once('exit', resolve);
+        child.kill();
+      });
+    },
   };
   rpc.ready = rpc.request('initialize', {
     clientInfo: { name: 'herdsman', title: 'Herdsman', version: '0.1.0' },
@@ -219,6 +226,8 @@ export function createCodexEngine(ctx) {
   let acceptPrompt;
   let mode = ctx.mode;
   let active;
+  let startingTurn;
+  let pendingReplacement;
   let queue = Promise.resolve();
   let stopped = false;
   let hasTitle = false;
@@ -274,6 +283,7 @@ export function createCodexEngine(ctx) {
 
   function recordChildTurn(id, turn) {
     updateSubagent(id, {
+      agent_turn_id: turn?.id,
       status: childTurnStatus[turn?.status],
       duration_ms: turn?.durationMs,
       detail: turn?.error?.message ?? turn?.items?.findLast((item) => item.type === 'agentMessage')?.text?.slice(-16000),
@@ -284,6 +294,47 @@ export function createCodexEngine(ctx) {
     if (!subagents.has(id)) throw new Error('This Codex subagent is unavailable in the current session.');
     const { thread } = await rpc.request('thread/read', { threadId: id, includeTurns: true });
     return thread.turns ?? [];
+  }
+
+  async function backgroundTerminals(request, owner) {
+    const terminals = [];
+    const cursors = new Set();
+    let cursor;
+    do {
+      const page = await request('thread/backgroundTerminals/list', { threadId: owner, cursor });
+      terminals.push(...page.data);
+      cursor = page.nextCursor;
+      if (cursor && (cursors.has(cursor) || cursors.size >= 100)) {
+        throw new Error('Codex did not return a complete background task list.');
+      }
+      cursors.add(cursor);
+    } while (cursor);
+    return terminals;
+  }
+
+  async function stopTerminals(request, owner, processIds) {
+    const results = await Promise.allSettled([...new Set(processIds)].map((processId) =>
+      request('thread/backgroundTerminals/terminate', { threadId: owner, processId })));
+    const running = await backgroundTerminals(request, owner);
+    const targeted = new Set(processIds);
+    if (running.some(({ processId }) => targeted.has(processId))) {
+      const failed = results.find(({ status }) => status === 'rejected');
+      throw failed?.reason ?? new Error('Codex still lists the task as running.');
+    }
+    return running;
+  }
+
+  async function drainTerminals(request, owner, verifyTurn) {
+    try {
+      let terminals = await backgroundTerminals(request, owner);
+      while (terminals.length) {
+        await verifyTurn?.();
+        terminals = await stopTerminals(request, owner, terminals.map(({ processId }) => processId));
+      }
+    } catch (error) {
+      if (error.code !== -32601) throw error;
+      throw new Error('This Codex version cannot confirm that background commands stopped.');
+    }
   }
   const knownSkillNames = new Set();
   const recordedItems = new Set(ctx.recordedCodexItems);
@@ -392,12 +443,18 @@ export function createCodexEngine(ctx) {
     if (method === 'thread/started' && threadId && params.thread?.parentThreadId === threadId) {
       const child = params.thread;
       updateSubagent(child.id, { label: child.agentNickname || child.agentRole, agent_model: child.model, agent_prompt: child.preview });
+      const connection = rpc;
+      void readSubagent(child.id).then((turns) => {
+        if (rpc === connection && !subagents.get(child.id)?.agent_turn_id) {
+          updateSubagent(child.id, { agent_turn_id: turns.at(-1)?.id });
+        }
+      }).catch(() => {});
       return;
     }
     if (params?.threadId !== threadId) {
       const id = params?.threadId;
       if (!subagents.has(id)) return;
-      if (method === 'turn/started') updateSubagent(id, { status: 'running' });
+      if (method === 'turn/started') updateSubagent(id, { status: 'running', agent_turn_id: params.turn?.id });
       if (method === 'item/agentMessage/delta' && typeof params.delta === 'string') {
         ctx.emit('delta', { message_id: params.itemId, text: params.delta, parent_tool_use_id: `codex:${id}` }, { live: true });
       }
@@ -549,8 +606,9 @@ export function createCodexEngine(ctx) {
         void rpc.request('thread/read', { threadId: id, includeTurns: true }).then(({ thread }) => {
           if (subagents.get(id) !== child) return;
           const state = thread.status;
-          if (state?.type === 'active' && state.activeFlags?.length) updateSubagent(id, { status: 'blocked' });
-          else if (state?.type === 'active') updateSubagent(id, { status: 'running' });
+          const agent_turn_id = thread.turns?.at(-1)?.id;
+          if (state?.type === 'active' && state.activeFlags?.length) updateSubagent(id, { status: 'blocked', agent_turn_id });
+          else if (state?.type === 'active') updateSubagent(id, { status: 'running', agent_turn_id });
           else if (state?.type === 'systemError') updateSubagent(id, { status: 'failed' });
           else recordChildTurn(id, thread.turns?.at(-1));
         }).catch(() => {});
@@ -648,28 +706,60 @@ export function createCodexEngine(ctx) {
     },
     async listBackgroundTasks() {
       await initialized;
-      const tasks = [];
-      let cursor;
-      do {
-        const page = await rpc.request('thread/backgroundTerminals/list', { threadId, cursor });
-        for (const { processId, command, itemId, cwd } of page.data) {
-          if (itemId) activity.trackBackground({ id: itemId, type: 'commandExecution', processId, command, cwd, status: 'inProgress' });
-          tasks.push({ id: processId, label: command, item_id: itemId });
-        }
-        cursor = page.nextCursor;
-      } while (cursor);
-      return tasks;
+      const terminals = await backgroundTerminals(rpc.request, threadId);
+      return terminals.map(({ processId, command, itemId, cwd }) => {
+        if (itemId) activity.trackBackground({ id: itemId, type: 'commandExecution', processId, command, cwd, status: 'inProgress' });
+        return { id: processId, label: command, item_id: itemId };
+      });
     },
-    async stopTask(target, background) {
+    async stopTask(target, background, expectedTurnId) {
+      await initialized;
+      const connection = rpc;
+      const owner = threadId;
+      const deadline = performance.now() + 3500;
+      const request = async (method, params) => {
+        const remaining = deadline - performance.now();
+        if (stopped || rpc !== connection || threadId !== owner || remaining <= 0) {
+          throw new Error('Could not confirm that Codex stopped the task in the current session.');
+        }
+        const observed = subagents.get(target)?.agent_turn_id;
+        if (!background && observed && observed !== expectedTurnId) {
+          throw Object.assign(new Error('The Codex subagent turn changed. Reopen the task before stopping it.'), { code: 'task_changed' });
+        }
+        const result = await connection.request(method, params, remaining);
+        if (stopped || rpc !== connection || threadId !== owner) {
+          throw new Error('The Codex session changed while stopping the task.');
+        }
+        return result;
+      };
       if (background) {
-        await initialized;
-        await rpc.request('thread/backgroundTerminals/terminate', { threadId, processId: target });
+        const terminals = await backgroundTerminals(request, owner);
+        if (terminals.some(({ processId }) => processId === target)) await stopTerminals(request, owner, [target]);
         return;
       }
-      const turns = await readSubagent(target);
-      const turn = turns.at(-1);
-      if (turn?.status !== 'inProgress') throw new Error('This Codex subagent has no active turn.');
-      await rpc.request('turn/interrupt', { threadId: target, turnId: turn.id });
+      if (!subagents.has(target)) throw new Error('This Codex subagent is unavailable in the current session.');
+      const verifyTurn = async () => {
+        const { thread } = await request('thread/read', { threadId: target, includeTurns: true });
+        const latest = thread.turns?.at(-1);
+        const observed = subagents.get(target)?.agent_turn_id;
+        if (!expectedTurnId || latest?.id !== expectedTurnId || (observed && observed !== expectedTurnId)) {
+          throw Object.assign(new Error('The Codex subagent turn changed. Reopen the task before stopping it.'), { code: 'task_changed' });
+        }
+        return latest;
+      };
+      const turn = await verifyTurn();
+      // The interrupt can leave background commands owned by the child thread.
+      try {
+        if (turn?.status === 'inProgress') {
+          await request('turn/interrupt', { threadId: target, turnId: turn.id });
+        }
+      } finally {
+        await drainTerminals(request, target, verifyTurn);
+      }
+      const latest = await verifyTurn();
+      if (latest.status === 'inProgress') {
+        throw new Error('Could not confirm that the Codex subagent stopped.');
+      }
     },
     async readSubagentConversation(id) {
       const turns = await readSubagent(id);
@@ -754,7 +844,8 @@ export function createCodexEngine(ctx) {
         });
         try {
           if (text.trim() === '/compact' && !images.length) {
-            await rpc.request('thread/compact/start', { threadId });
+            startingTurn = rpc.request('thread/compact/start', { threadId });
+            await startingTurn.finally(() => { startingTurn = undefined; });
             await completed;
             return;
           }
@@ -763,12 +854,15 @@ export function createCodexEngine(ctx) {
           }))];
           const turnModel = submission ? (submission.model ?? resolvedModel) : model;
           if (effort) await checkReasoning(effort, turnModel);
+          if (stopped) throw new Error('The Codex session stopped before the turn began.');
           const { sandbox, ...approval } = permissions(mode);
           if ((!sandbox && hasPermissionOverride) || (submission && !effort && hasReasoningOverride)) {
             // A fresh connection with an explicit model restores workspace defaults on the same thread.
             const replacement = connect();
+            pendingReplacement = replacement;
             try {
               await verifyAccount(replacement, ctx.codexBinary);
+              if (stopped) throw new Error('The Codex session stopped before the turn began.');
               const { thread } = await replacement.request('thread/resume', { cwd: ctx.cwd, threadId, model: turnModel, excludeTurns: true });
               if (thread.id !== threadId || !sameDirectory(thread.cwd, ctx.cwd)) throw new Error('Could not resume the current Codex thread.');
               if (stopped) {
@@ -784,6 +878,8 @@ export function createCodexEngine(ctx) {
             } catch (error) {
               replacement.close();
               throw error;
+            } finally {
+              pendingReplacement = undefined;
             }
           }
           const skill = await requestedSkill(text);
@@ -799,10 +895,12 @@ export function createCodexEngine(ctx) {
           hasReasoningOverride ||= Boolean(effort);
           if (submission?.canStart && !submission.canStart()) throw new Error('The message queue is paused.');
           dispatched = true;
-          const { turn } = await rpc.request('turn/start', {
+          startingTurn = rpc.request('turn/start', {
             threadId, input, model: turnModel, effort, summary: 'auto',
             clientUserMessageId: submission?.id, ...approval, sandboxPolicy,
           });
+          const { turn } = await startingTurn.finally(() => { startingTurn = undefined; });
+          if (active) turnId ??= turn?.id;
           if (!accepted && submission) {
             accepted = true;
             submission.accept(turn?.id);
@@ -844,6 +942,57 @@ export function createCodexEngine(ctx) {
     get defaultModel() { return defaultModel; },
     checkReasoning,
     shutdown() { stopped = true; rpc.close(); },
+    async drainAndShutdown() {
+      stopped = true;
+      const connection = rpc;
+      const replacementExit = pendingReplacement?.closeAndWait();
+      const starting = startingTurn;
+      const deadline = performance.now() + 3500;
+      try {
+        await initialized;
+        const owner = threadId;
+        const request = (method, params) => {
+          const remaining = deadline - performance.now();
+          if (rpc !== connection || threadId !== owner || remaining <= 0) {
+            throw new Error('Could not finish draining the Codex session.');
+          }
+          return connection.request(method, params, Math.min(1000, remaining));
+        };
+        async function drainThread(id) {
+          try {
+            if (id === owner) {
+              const pendingTurnId = (await starting)?.turn?.id;
+              let rootTurnId = turnId ?? pendingTurnId;
+              if (!rootTurnId && active) {
+                const { thread } = await request('thread/read', { threadId: owner, includeTurns: true });
+                const latest = thread.turns?.at(-1);
+                if (latest?.status === 'inProgress') rootTurnId = latest.id;
+              }
+              if (rootTurnId) await request('turn/interrupt', { threadId: owner, turnId: rootTurnId });
+            } else if (['running', 'pending', 'blocked', 'unknown'].includes(subagents.get(id)?.status)) {
+              const { thread } = await request('thread/read', { threadId: id, includeTurns: true });
+              const childTurn = thread.turns?.at(-1);
+              if (childTurn?.status === 'inProgress') {
+                await request('turn/interrupt', { threadId: id, turnId: childTurn.id });
+              }
+            }
+          } finally {
+            await drainTerminals(request, id);
+          }
+        }
+        const drained = new Set();
+        let pending = [owner, ...subagents.keys()];
+        while (pending.length) {
+          const results = await Promise.allSettled(pending.map(drainThread));
+          const failed = results.find(({ status }) => status === 'rejected');
+          if (failed) throw failed.reason;
+          for (const id of pending) drained.add(id);
+          pending = [...subagents.keys()].filter((id) => !drained.has(id));
+        }
+      } finally {
+        await Promise.all([connection.closeAndWait(), replacementExit]);
+      }
+    },
   };
 }
 

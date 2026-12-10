@@ -26,6 +26,7 @@ type Task = {
   terminal?: boolean;
   background?: boolean;
   toolUseId?: string;
+  turnId?: string;
 };
 
 function isActive(task: Task) {
@@ -68,7 +69,7 @@ export function SessionTasks({ session, items }: { session: Session; items: Item
     if (item.kind !== 'activity_status' || !item.activityId) continue;
     const target = item.codex ? item.agentId : item.activityId.startsWith('claude-task:') ? item.activityId : undefined;
     if (!target || (!item.subagent && !item.background && selected?.key !== item.key)) continue;
-    tasks.push({ key: item.key, target, label: item.label, status: item.status, agent: item, toolUseId: item.taskToolUseId });
+    tasks.push({ key: item.key, target, label: item.label, status: item.status, agent: item, toolUseId: item.taskToolUseId, turnId: item.agentTurnId });
   }
   tasks.push(...terminalTasks(tree.data?.children ?? []));
   for (const { id, label, item_id } of background.data ?? []) {
@@ -110,8 +111,9 @@ export function SessionTasks({ session, items }: { session: Session; items: Item
           </Button>
         </div>
       )}
-      {task && (
-        <TaskSheet key={task.key} task={task} sessionId={session.id} open={open} restoreFocus={() => {
+      {task && selected && (
+        <TaskSheet key={JSON.stringify([task.key, selected.turnId])} task={task} expectedTurnId={selected.turnId}
+          sessionId={session.id} open={open} restoreFocus={() => {
           const button = opener.current?.isConnected ? opener.current : summary.current;
           button?.focus();
         }} onStopped={() => {
@@ -129,8 +131,9 @@ function defaultSheetHeight() {
   return Math.max(MIN_SHEET_HEIGHT, Math.round(window.innerHeight / currentZoomFactor() / 2));
 }
 
-function TaskSheet({ task, sessionId, open, restoreFocus, onStopped }: {
+function TaskSheet({ task, expectedTurnId, sessionId, open, restoreFocus, onStopped }: {
   task: Task;
+  expectedTurnId?: string;
   sessionId: string;
   open: boolean;
   restoreFocus: () => void;
@@ -165,9 +168,11 @@ function TaskSheet({ task, sessionId, open, restoreFocus, onStopped }: {
   }
 
   const stop = useMutation({
-    mutationFn: () => api.sessionStopTask(sessionId, task.target, task.terminal, task.background),
+    mutationFn: () => api.sessionStopTask(sessionId, task.target, task.terminal, task.background, expectedTurnId),
     onSuccess: onStopped,
   });
+  const turnChanged = agent?.codex && expectedTurnId !== task.turnId;
+  const waitingForTurn = agent?.codex && !expectedTurnId;
   return (
     <div className="pointer-events-none absolute inset-0 z-30 overflow-clip">
       <DialogContent ref={content}
@@ -193,7 +198,7 @@ function TaskSheet({ task, sessionId, open, restoreFocus, onStopped }: {
           className="task-sheet-handle top-0! h-3!" />
         <div className="flex shrink-0 items-center justify-between gap-2 px-4 pb-2 pt-4">
           <div className="min-w-0">
-            <DialogHeader title={<span className="line-clamp-1 break-all">{task.label}</span>} description={stop.isSuccess && (task.terminal || task.background) && task.status === 'unknown' ? 'Stopped' : activityStatusLabel[task.status]} />
+            <DialogHeader title={<span className="line-clamp-1 break-all">{task.label}</span>} description={stop.isPending ? 'Stopping…' : activityStatusLabel[task.status]} />
           </div>
           <div className="flex shrink-0 items-center gap-1">
             <Button variant="ghost" size="icon-sm" aria-label={collapsed ? 'Expand task sheet' : 'Collapse task sheet'}
@@ -215,9 +220,9 @@ function TaskSheet({ task, sessionId, open, restoreFocus, onStopped }: {
             {stop.error && <p role="alert" className="break-words text-xs text-destructive">{errMsg(stop.error)}</p>}
             {isActive(task) && (
               <Button type="button" className="self-end" variant="destructive" size="sm"
-                disabled={stop.isPending || stop.isSuccess} onClick={() => stop.mutate()}>
+                disabled={stop.isPending || stop.isSuccess || turnChanged || waitingForTurn} onClick={() => stop.mutate()}>
                 {stop.isPending ? <Spinner /> : <Square />}
-                {stop.isPending ? 'Stopping…' : stop.isSuccess ? 'Stop requested' : 'Stop'}
+                {stop.isPending ? 'Stopping…' : turnChanged ? 'Reopen task to stop' : waitingForTurn ? 'Waiting for turn…' : stop.isSuccess ? 'Stop requested' : 'Stop'}
               </Button>
             )}
           </div>

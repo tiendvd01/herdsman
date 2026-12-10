@@ -594,74 +594,83 @@ export function PullRequestsView({ tracker }: { tracker: Tracker }) {
                       <EmptyDescription>{waiting ? 'Loading notifications…' : notificationFilter === 'All' ? 'No PR notifications.' : `No ${notificationFilter.toLowerCase()} PR notifications.`}</EmptyDescription>
                     </Empty>
                   )}
-                  {filteredNotifications.length > 0 && (
-                    <ul className="@container min-w-0 divide-y divide-border overflow-hidden rounded-lg border bg-card">
-                      {filteredNotifications.map((item) => {
-                        const { event, repository } = item;
-                        const { variant, Icon } = getNotificationType(event.kind);
-                        const key = notificationKey(item);
+                  {projectLists.map(({ id, name }) => {
+                    const items = filteredNotifications.filter((item) => item.projects.some((project) => project.id === id));
+                    if (!items.length) return null;
+                    return (
+                      <section key={id} aria-label={name} className="flex min-w-0 flex-col gap-2">
+                        <h4 className="wrap-anywhere text-sm font-medium">{name}</h4>
+                        <ul className="@container min-w-0 divide-y divide-border overflow-hidden rounded-lg border bg-card">
+                          {items.map((item) => {
+                            const { event, repository } = item;
+                            const { variant, Icon } = getNotificationType(event.kind);
+                            const key = notificationKey(item);
 
-                        return (
-                          <li key={key} className={`group ${event.read ? '' : 'bg-primary/5'}`}>
-                            <div className="flex min-w-0 items-center gap-2 px-3 py-2">
-                              <input type="checkbox" className="size-4 shrink-0 accent-primary"
-                                aria-label={`Select ${event.title} · ${repository}#${event.number}`}
-                                checked={selection.has(key)}
-                                disabled={tracker.updatingNotifications}
-                                onChange={(input) => {
-                                  const checked = input.target.checked;
-                                  setSelection((current) => {
-                                    const next = new Set(current);
-                                    if (checked) next.add(key);
-                                    else next.delete(key);
-                                    return next;
-                                  });
-                                }} />
-                              <div className="flex min-w-0 flex-1 flex-col items-start gap-1 @[42rem]:flex-row @[42rem]:items-center @[42rem]:gap-3">
-                                <button type="button"
-                                  aria-label={`${event.title} · #${event.number} · Open on GitHub${event.read ? '' : ' (Unread)'}`}
-                                  className={`min-h-6 min-w-0 max-w-full cursor-pointer truncate rounded-sm text-left text-sm hover:text-primary hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring @[42rem]:flex-1 ${event.read ? 'font-normal' : 'font-semibold'}`}
-                                  title={event.title}
-                                  onClick={() => void tracker.openNotificationOnGitHub(item)}>
-                                  {event.title}
-                                </button>
-                                <div className="flex max-w-full flex-wrap items-center gap-x-2 gap-y-1 @[42rem]:max-w-[45%] @[42rem]:flex-nowrap">
-                                  <span className="min-w-0 truncate font-mono text-xs text-muted-foreground" title={`${repository}#${event.number}`}>
-                                    {repository}#{event.number}
-                                  </span>
-                                  <Badge variant={variant} className="h-auto min-h-5 max-w-full whitespace-normal">
-                                    <Icon aria-hidden="true" />{event.kind}
-                                  </Badge>
-                                  {event.at && (
-                                    <span className="text-xs text-muted-foreground @[42rem]:hidden"><NotificationTime at={event.at} /></span>
-                                  )}
+                            return (
+                              <li key={key} className={`group ${event.read ? '' : 'bg-primary/5'}`}>
+                                <div className="flex min-w-0 items-center gap-2 px-3 py-2">
+                                  <input type="checkbox" className="size-4 shrink-0 accent-primary"
+                                    aria-label={`Select ${event.title} · ${repository}#${event.number}`}
+                                    checked={selection.has(key)}
+                                    disabled={tracker.updatingNotifications}
+                                    onChange={(input) => {
+                                      const checked = input.target.checked;
+                                      setSelection((current) => {
+                                        const next = new Set(current);
+                                        if (checked) next.add(key);
+                                        else next.delete(key);
+                                        return next;
+                                      });
+                                    }} />
+                                  <div className="flex min-w-0 flex-1 flex-col items-start gap-1 @[42rem]:flex-row @[42rem]:items-center @[42rem]:gap-3">
+                                    <button type="button"
+                                      aria-label={`${event.title} · #${event.number} · Open on GitHub${event.read ? '' : ' (Unread)'}`}
+                                      className={`min-h-6 min-w-0 max-w-full cursor-pointer truncate rounded-sm text-left text-sm hover:text-primary hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring @[42rem]:flex-1 ${event.read ? 'font-normal' : 'font-semibold'}`}
+                                      title={event.title}
+                                      onClick={() => void tracker.openNotificationOnGitHub(item)}>
+                                      {event.title}
+                                    </button>
+                                    <div className="flex max-w-full flex-wrap items-center gap-x-2 gap-y-1 @[42rem]:max-w-[45%] @[42rem]:flex-nowrap">
+                                      <span className="min-w-0 truncate font-mono text-xs text-muted-foreground" title={`${repository}#${event.number}`}>
+                                        {repository}#{event.number}
+                                      </span>
+                                      <Badge variant={variant} className="h-auto min-h-5 max-w-full whitespace-normal">
+                                        <Icon aria-hidden="true" />{event.kind}
+                                      </Badge>
+                                      {event.at && (
+                                        <span className="text-xs text-muted-foreground @[42rem]:hidden"><NotificationTime at={event.at} /></span>
+                                      )}
+                                    </div>
+                                    {!event.read && <span className="sr-only">Unread</span>}
+                                  </div>
+                                  <div className="grid shrink-0 items-center @[42rem]:w-28">
+                                    {event.at && (
+                                      <span className="col-start-1 row-start-1 hidden text-right text-xs tabular-nums text-muted-foreground group-hover:invisible group-focus-within:invisible @[42rem]:block">
+                                        <NotificationTime at={event.at} />
+                                      </span>
+                                    )}
+                                    <div role="group" aria-label="Notification actions"
+                                      className="pointer-events-none col-start-1 row-start-1 flex items-center justify-end gap-0.5 opacity-0 group-hover:pointer-events-auto group-hover:opacity-100 group-focus-within:pointer-events-auto group-focus-within:opacity-100">
+                                      <Button variant="ghost" size="icon-sm" disabled={tracker.updatingNotifications}
+                                        aria-label={`${event.read ? 'Mark as unread' : 'Mark as read'}: ${event.title}`} title={event.read ? 'Mark as unread' : 'Mark as read'}
+                                        onClick={() => void tracker.updateNotifications([item], event.read ? 'unread' : 'read')}>
+                                        {event.read ? <Mail /> : <MailOpen />}
+                                      </Button>
+                                      <Button variant="ghost" size="icon-sm" className="text-destructive" disabled={tracker.updatingNotifications}
+                                        aria-label={`Delete: ${event.title}`} title="Delete"
+                                        onClick={() => void tracker.updateNotifications([item], 'delete')}>
+                                        <Trash2 />
+                                      </Button>
+                                    </div>
+                                  </div>
                                 </div>
-                                {!event.read && <span className="sr-only">Unread</span>}
-                              </div>
-                              {event.at && (
-                                <span className="hidden w-28 shrink-0 text-right text-xs tabular-nums text-muted-foreground @[42rem]:block @[42rem]:group-hover:hidden @[42rem]:group-focus-within:hidden">
-                                  <NotificationTime at={event.at} />
-                                </span>
-                              )}
-                              <div role="group" aria-label="Notification actions"
-                                className="flex shrink-0 items-center gap-0.5 opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 @[42rem]:hidden @[42rem]:group-hover:flex @[42rem]:group-focus-within:flex">
-                                <Button variant="ghost" size="icon-sm" disabled={tracker.updatingNotifications}
-                                  aria-label={`${event.read ? 'Mark as unread' : 'Mark as read'}: ${event.title}`} title={event.read ? 'Mark as unread' : 'Mark as read'}
-                                  onClick={() => void tracker.updateNotifications([item], event.read ? 'unread' : 'read')}>
-                                  {event.read ? <Mail /> : <MailOpen />}
-                                </Button>
-                                <Button variant="ghost" size="icon-sm" className="text-destructive" disabled={tracker.updatingNotifications}
-                                  aria-label={`Delete: ${event.title}`} title="Delete"
-                                  onClick={() => void tracker.updateNotifications([item], 'delete')}>
-                                  <Trash2 />
-                                </Button>
-                              </div>
-                            </div>
-                          </li>
-                        );
-                      })}
-                    </ul>
-                  )}
+                              </li>
+                            );
+                          })}
+                        </ul>
+                      </section>
+                    );
+                  })}
                 </section>
               )}
             </div>

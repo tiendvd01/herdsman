@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { setTimeout as delay } from 'node:timers/promises';
 import { stripVTControlCharacters } from 'node:util';
 
 const checklistId = 'claude-todos';
@@ -221,8 +222,9 @@ export function createClaudeActivity(emit, recordedTodos = []) {
   };
 }
 
-export function trackClaudeTasks(emit) {
+export function trackClaudeTasks(emit, stopTimeoutMs = 2000) {
   const tasks = new Map();
+  let closed = false;
 
   function update(msg) {
     if (!msg.task_id) return;
@@ -237,7 +239,6 @@ export function trackClaudeTasks(emit) {
     }
     if (msg.ambient || msg.skip_transcript) task.hidden = true;
     if (msg.task_type === 'local_bash') task.shell = true;
-    if (task.hidden) return;
     const patch = msg.patch ?? {};
     if (msg.task_type === 'local_agent') task.agent = true;
     if (msg.tool_use_id) task.toolUseId ??= msg.tool_use_id;
@@ -251,6 +252,7 @@ export function trackClaudeTasks(emit) {
     task.background = background ?? task.background;
     task.label = label ?? task.label;
     task.status = status ?? task.status ?? 'running';
+    if (task.hidden) return;
     if (task.shell && !task.visible && !task.background) return;
     if (!status && !label && !detail && background === undefined) return;
     emit('activity_status', {
@@ -263,15 +265,46 @@ export function trackClaudeTasks(emit) {
     task.visible = true;
   }
 
+  async function stopTask(id, task, stream, deadline = performance.now() + stopTimeoutMs) {
+    if (typeof stream?.stopTask !== 'function') throw new Error('This Claude SDK does not support stopping tasks.');
+    task.stopping ??= (async () => {
+      let refusal;
+      // A control ACK only says the CLI accepted the request. Task frames
+      // provide the completion evidence, including when the ACK is lost.
+      void Promise.resolve().then(() => stream.stopTask(id)).catch((error) => { refusal = error; });
+      while (!closed && tasks.get(id) === task && performance.now() < deadline) {
+        if (terminal(task.status)) return;
+        if (refusal) throw refusal;
+        await delay(Math.min(50, Math.max(0, deadline - performance.now())));
+      }
+      if (terminal(task.status)) return;
+      throw Object.assign(new Error('Claude did not confirm that the task stopped.'), { code: 'task_stop_unknown' });
+    })().finally(() => { task.stopping = undefined; });
+    await task.stopping;
+  }
+
   return {
     update,
     async stop(activityId, stream) {
       const entry = [...tasks].find(([, task]) => task.id === activityId && task.visible && !task.hidden && active(task.status));
       if (!entry) throw new Error('This Claude task is no longer running.');
-      if (typeof stream?.stopTask !== 'function') throw new Error('This Claude SDK does not support stopping tasks.');
-      await stream.stopTask(entry[0]);
+      await stopTask(...entry, stream);
+    },
+    async drain(stream) {
+      const deadline = performance.now() + stopTimeoutMs;
+      while (true) {
+        const running = [...tasks].filter(([, task]) => active(task.status));
+        if (!running.length) return;
+        if (performance.now() >= deadline) {
+          throw Object.assign(new Error('Claude still has tasks after the shutdown deadline.'), { code: 'task_stop_unknown' });
+        }
+        const results = await Promise.allSettled(running.map(([id, task]) => stopTask(id, task, stream, deadline)));
+        const failed = results.find(({ status }) => status === 'rejected');
+        if (failed) throw failed.reason;
+      }
     },
     close() {
+      closed = true;
       for (const task of tasks.values()) {
         if (task.visible && !task.hidden && active(task.status)) {
           emit('activity_status', { activity_id: task.id, status: 'unknown' });

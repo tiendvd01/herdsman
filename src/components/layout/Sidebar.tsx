@@ -6,22 +6,23 @@ import { SidebarLayout } from './SidebarLayout';
 import { TruncatedText } from '@/components/ui/truncated-text';
 // Left sidebar: app header, ⌘K search, projects → workspaces, hc status.
 import { useEffect, useState, type ReactNode } from 'react';
-import { useQueryClient } from '@tanstack/react-query';
-import { AlertTriangle, Check, ChevronsUpDown, ChevronRight, MoreHorizontal, Plus, Search } from 'lucide-react';
+import { useMutation, useQueryClient } from '@tanstack/react-query';
+import { AlertTriangle, Check, ChevronsUpDown, ChevronRight, MoreHorizontal, Plus, Search, X } from 'lucide-react';
 import { api } from '@/lib/api';
 import { qk, usePaletteWorkspaces, useProjects, useWorkspaces } from '@/lib/queries';
-import type { Project } from '@/lib/types';
+import type { Project, Workspace } from '@/lib/types';
 import { cn } from '@/lib/utils';
 import { effectiveShortcut, shortcutLabel, useShortcutBindings } from '@/lib/keyboardShortcuts';
 import { useUiStore } from '@/stores/useUiStore';
 import { Button, Kbd } from '@/components/ui/button';
+import { Input } from '@/components/ui/input';
+import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import { Tooltip } from '@/components/ui/tooltip';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
 import { CreateWorkspaceDialog } from '@/components/workspace/CreateWorkspaceDialog';
 import { ProjectCodegraphDialog } from '@/components/project/ProjectCodegraphDialog';
 import { WorktreePostscriptDialog } from '@/components/project/WorktreePostscriptDialog';
 import { RenameDialog } from '@/components/project/RenameDialog';
-import { DeleteProjectDialog } from '@/components/project/DeleteProjectDialog';
 import { AddProjectDialog } from '@/components/project/AddProjectDialog';
 import { WorkspaceTreeItem } from '@/components/workspace/WorkspaceTreeItem';
 import { ResizeHandle } from '@/components/layout/ResizeHandle';
@@ -48,6 +49,17 @@ export function Sidebar({ pullRequestsByProject }: { pullRequestsByProject?: Rec
   const creatingFor = projects.find((p) => p.id === newWsFor) ?? null;
   const { left: width, leftMax } = useLayoutWidths();
   const ui = useUiStore.getState;
+  const qc = useQueryClient();
+  const removeProject = useMutation({
+    mutationFn: (id: string) => api.projectDelete(id, false),
+    onSuccess: async (_, id) => {
+      await qc.cancelQueries({ queryKey: qk.projects, exact: true });
+      qc.setQueryData<Project[]>(qk.projects, (current) => current?.filter((project) => project.id !== id));
+      if (ui().projectId === id) ui().selectWorkspace('', null);
+      await qc.invalidateQueries();
+    },
+    onError: (error) => console.error('Could not remove project', error),
+  });
 
   return (
     <>
@@ -76,23 +88,19 @@ export function Sidebar({ pullRequestsByProject }: { pullRequestsByProject?: Rec
 
           {focusDemo && focusedProject ? (
             <nav className="mx-2 flex min-h-0 flex-1 flex-col overflow-y-auto py-1" aria-label="Project workspaces">
-              <ProjectNode key={focusedProject.id} project={focusedProject} reorder={projectOrder} pulls={pullRequestsByProject?.[focusedProject.id]}
+              <ProjectNode key={focusedProject.id} project={focusedProject} reorder={projectOrder} pulls={pullRequestsByProject?.[focusedProject.id]} removeProject={removeProject}
                 switcher={<FocusProjectSwitcher project={focusedProject} projects={projects} />} />
             </nav>
           ) : <div className="mx-2 flex min-h-0 flex-1 flex-col py-1">
             <div className="flex h-8 shrink-0 items-center justify-between pl-2">
               <span className="text-sm font-medium text-muted-foreground">Projects</span>
-              <Tooltip content="Add or manage projects">
-                <Button variant="muted" size="icon-sm" aria-label="Add or manage projects" onClick={() => ui().setAddProjectOpen(true)}>
-                  <Plus />
-                </Button>
-              </Tooltip>
+              <RecentProjects projects={projects} removeProject={removeProject} />
             </div>
             <nav data-reorder-scroll className="-mx-1 flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto px-1" aria-label="Projects">
               {projects.length === 0 ? (
                 <p className="px-2 py-6 text-center text-xs text-muted-foreground">No projects yet. Click + to add or restore a project.</p>
               ) : (
-                projectOrder.order.map((id) => <ProjectNode key={id} project={projectsById.get(id)!} reorder={projectOrder} pulls={pullRequestsByProject?.[id]} />)
+                projectOrder.order.map((id) => <ProjectNode key={id} project={projectsById.get(id)!} reorder={projectOrder} pulls={pullRequestsByProject?.[id]} removeProject={removeProject} />)
               )}
             </nav>
           </div>}
@@ -104,20 +112,91 @@ export function Sidebar({ pullRequestsByProject }: { pullRequestsByProject?: Rec
   );
 }
 
+type ProjectRemoval = { mutate: (id: string) => void; isPending: boolean };
+
+function selectProject(id: string, workspaces: Workspace[] = []) {
+  const ui = useUiStore.getState();
+  const available = workspaces.filter((ws) => ws.project_id === id && ws.deleted_at == null
+    && (ws.archived_at == null || ui.reopenedWorkspaceIds.includes(ws.id)));
+  const recent = ui.recentWorkspaceIds.find((workspaceId) => available.some((ws) => ws.id === workspaceId));
+  ui.selectWorkspace(id, recent ?? available[0]?.id ?? null);
+}
+
+function RecentProjects({ projects, removeProject }: { projects: Project[]; removeProject: ProjectRemoval }) {
+  const [open, setOpen] = useState(false);
+  const [search, setSearch] = useState('');
+  const selectedId = useUiStore((s) => s.projectId);
+  const recentWorkspaceIds = useUiStore((s) => s.recentWorkspaceIds);
+  const { data: workspaces = [] } = usePaletteWorkspaces();
+  const workspaceProjects = new Map(workspaces.map((ws) => [ws.id, ws.project_id]));
+  const order = [...new Set([selectedId, ...recentWorkspaceIds.map((id) => workspaceProjects.get(id))])];
+  const rank = new Map(order.map((id, index) => [id, index]));
+  const query = search.trim().toLowerCase();
+  const matches = projects.filter(({ name, path }) => name.toLowerCase().includes(query) || path.toLowerCase().includes(query))
+    .sort((a, b) => (rank.get(a.id) ?? order.length) - (rank.get(b.id) ?? order.length) || b.created_at - a.created_at);
+
+  return (
+    <Popover open={open} onOpenChange={(next) => { setOpen(next); if (next) setSearch(''); }}>
+      <PopoverTrigger asChild>
+        <Button variant="muted" size="icon-sm" aria-label="Recent projects" title="Recent projects">
+          <Plus />
+        </Button>
+      </PopoverTrigger>
+      <PopoverContent aria-label="Recent projects" className="flex max-h-[min(26rem,var(--popup-height))] w-72 flex-col overflow-hidden p-0"
+        onCloseAutoFocus={(event) => { if (useUiStore.getState().addProjectOpen) event.preventDefault(); }}>
+        <div className="shrink-0 border-b border-border p-2">
+          <Input aria-label="Search projects" placeholder="Search projects…" value={search} onChange={(event) => setSearch(event.target.value)} />
+        </div>
+        <div className="min-h-0 overflow-y-auto overscroll-contain p-1.5">
+          <h3 className="px-2 py-1 text-xs font-medium text-muted-foreground">Recent Projects</h3>
+          {matches.length === 0 && <p className="px-2 py-2 text-xs text-muted-foreground">{query ? 'No matching projects' : 'No projects yet'}</p>}
+          <ul>
+            {matches.map((project) => (
+              <li key={project.id} className="flex items-center gap-1">
+                <Button variant={project.id === selectedId ? 'secondary' : 'ghost'} size="sm"
+                  className="min-w-0 flex-1 justify-start px-2" title={project.path}
+                  aria-current={project.id === selectedId ? 'true' : undefined}
+                  onClick={() => {
+                    if (project.id !== selectedId) selectProject(project.id, workspaces);
+                    useUiStore.getState().setCollapsed(project.id, false);
+                    setOpen(false);
+                  }}>
+                  <TruncatedText className="truncate">{project.name}</TruncatedText>
+                </Button>
+                <RemoveProjectButton project={project} removal={removeProject} />
+              </li>
+            ))}
+          </ul>
+        </div>
+        <div className="shrink-0 border-t border-border p-1.5">
+          <Button variant="ghost" size="sm" className="w-full justify-start px-2" onClick={() => {
+            setOpen(false);
+            useUiStore.getState().setAddProjectOpen(true);
+          }}>
+            <Plus data-icon="inline-start" /> Add project
+          </Button>
+        </div>
+      </PopoverContent>
+    </Popover>
+  );
+}
+
+function RemoveProjectButton({ project, removal, className }: { project: Project; removal: ProjectRemoval; className?: string }) {
+  return (
+    <Button variant="muted" size="icon-sm" className={cn('shrink-0', className)}
+      aria-label={`Remove ${project.name}`} title={`Remove ${project.name} from Herdsman`}
+      disabled={removal.isPending} onClick={() => removal.mutate(project.id)}>
+      <X />
+    </Button>
+  );
+}
+
 function FocusProjectSwitcher({ project, projects }: { project: Project; projects: Project[] }) {
   const { data: workspaces } = usePaletteWorkspaces();
 
-  function selectProject(id: string) {
-    const ui = useUiStore.getState();
-    const available = workspaces?.filter((ws) => ws.project_id === id && ws.deleted_at == null
-      && (ws.archived_at == null || ui.reopenedWorkspaceIds.includes(ws.id))) ?? [];
-    const recent = ui.recentWorkspaceIds.find((workspaceId) => available.some((ws) => ws.id === workspaceId));
-    ui.selectWorkspace(id, recent ?? available[0]?.id ?? null);
-  }
-
   useEffect(() => {
     if (!workspaces || projects.some(({ id }) => id === useUiStore.getState().projectId)) return;
-    selectProject(project.id);
+    selectProject(project.id, workspaces);
   }, [project.id, projects, workspaces]);
 
   return (
@@ -130,7 +209,7 @@ function FocusProjectSwitcher({ project, projects }: { project: Project; project
       </DropdownMenuTrigger>
       <DropdownMenuContent>
         {projects.map(({ id, name }) => (
-          <DropdownMenuItem key={id} onSelect={() => { if (id !== project.id) selectProject(id); }}>
+          <DropdownMenuItem key={id} onSelect={() => { if (id !== project.id) selectProject(id, workspaces); }}>
             <span className="flex-1">{name}</span>
             {id === project.id && <Check aria-label="Current project" />}
           </DropdownMenuItem>
@@ -142,11 +221,12 @@ function FocusProjectSwitcher({ project, projects }: { project: Project; project
   );
 }
 
-function ProjectNode({ project, reorder, switcher, pulls }: {
+function ProjectNode({ project, reorder, switcher, pulls, removeProject }: {
   project: Project;
   reorder: ReturnType<typeof useNavigationOrder>;
   switcher?: ReactNode;
   pulls?: ProjectPulls;
+  removeProject: ProjectRemoval;
 }) {
   const pathLabel = usePathLabel();
   const collapsed = useUiStore((s) => !!s.collapsed[project.id]);
@@ -162,7 +242,6 @@ function ProjectNode({ project, reorder, switcher, pulls }: {
   const [renaming, setRenaming] = useState(false);
   const [editingPostscript, setEditingPostscript] = useState(false);
   const [showCodegraph, setShowCodegraph] = useState(false);
-  const [deleting, setDeleting] = useState(false);
   const qc = useQueryClient();
   const repository = !project.missing && (!pulls?.error || pulls.stale) ? pulls?.repository : undefined;
   const pullsByBranch = new Map<string, WorktreePull[]>();
@@ -221,11 +300,9 @@ function ProjectNode({ project, reorder, switcher, pulls }: {
             <DropdownMenuItem onSelect={() => setRenaming(true)}>Rename</DropdownMenuItem>
             <DropdownMenuItem disabled={project.missing} onSelect={() => setShowCodegraph(true)}>CodeGraph Index</DropdownMenuItem>
             <DropdownMenuItem disabled={project.missing} onSelect={() => setEditingPostscript(true)}>Worktree Postscript</DropdownMenuItem>
-            <DropdownMenuItem destructive onSelect={() => setDeleting(true)}>
-              Remove from Herdsman
-            </DropdownMenuItem>
           </DropdownMenuContent>
         </DropdownMenu>
+        <RemoveProjectButton project={project} removal={removeProject} className="opacity-0 group-hover:opacity-100 group-focus-within:opacity-100" />
         <Tooltip content={`New workspace in ${project.name}`}>
           <Button
             variant="muted"
@@ -278,7 +355,6 @@ function ProjectNode({ project, reorder, switcher, pulls }: {
       />
       {showCodegraph && <ProjectCodegraphDialog project={project} onClose={() => setShowCodegraph(false)} />}
       {editingPostscript && <WorktreePostscriptDialog projectId={project.id} onClose={() => setEditingPostscript(false)} />}
-      <DeleteProjectDialog project={project} open={deleting} onOpenChange={setDeleting} />
     </div>
   );
 }
