@@ -223,6 +223,27 @@ describe('workspace launcher', () => {
     expect(api.workspaceTerminalStop).toHaveBeenCalledWith('w1', 't1');
   });
 
+  it('keeps the terminal renderer mounted across toolbar screen switches', async () => {
+    useUiStore.setState({ workspaceTerminalOpen: true });
+    vi.mocked(api.workspaceTerminalList).mockResolvedValue([
+      { address: 't1', state: 'live' },
+      { address: 't2', state: 'live' },
+    ]);
+    renderWorkspace();
+    const second = await screen.findByRole('tab', { name: 'Terminal 2' });
+    fireEvent.mouseDown(second, { button: 0 });
+    const connection = await screen.findByText('Connected to t2');
+
+    act(() => useUiStore.getState().setScreen('settings'));
+    expect(screen.getByText('Connected to t2')).toBe(connection);
+    expect(connection.closest('[role="tabpanel"][hidden]')).toBeTruthy();
+
+    act(() => useUiStore.getState().setScreen('projects'));
+    expect(screen.getByRole('tab', { name: 'Terminal 2', selected: true })).toBe(second);
+    expect(screen.getByText('Connected to t2')).toBe(connection);
+    expect(connection.closest('[role="tabpanel"][hidden]')).toBeNull();
+  });
+
   it.each(['shell exit', 'hc failure'])('removes a workspace terminal tab after %s', async (reason) => {
     useUiStore.setState({ workspaceTerminalOpen: true });
     const list = vi.mocked(api.workspaceTerminalList);

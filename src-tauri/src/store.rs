@@ -249,7 +249,7 @@ pub fn workspace_insert(
     workspace_get(c, id)
 }
 
-/// Lets Claude's generated session title replace a name taken from the first prompt.
+/// Lets an agent's session title replace a name taken from the first prompt.
 pub fn workspace_mark_name_from_prompt(c: &Connection, id: &str) -> AppResult<()> {
     c.execute("UPDATE workspaces SET name_from_prompt = 1 WHERE id = ?1", [id])?;
     Ok(())

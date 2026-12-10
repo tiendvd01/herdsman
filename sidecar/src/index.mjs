@@ -311,6 +311,13 @@ const ctx = {
   beforeStartThread() {
     saveMeta({ assigning_engine_id: true });
   },
+  onSessionTitle(title) {
+    if (meta.session_title) return true;
+    if (typeof title !== 'string' || !title.trim()) return false;
+    const normalized = title.trim().replace(/\s+/g, ' ');
+    saveMeta({ session_title: [...normalized].slice(0, 80).join('').trimEnd() });
+    return true;
+  },
   onEngineSession(id, model) {
     if ((id && (id !== meta.engine_session_id || meta.assigning_engine_id)) || (model && model !== meta.model)) {
       saveMeta({ ...(id && { engine_session_id: id, assigning_engine_id: false }), ...(model && { model }) });

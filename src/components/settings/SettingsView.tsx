@@ -1,3 +1,4 @@
+import { ProjectsSettingsSection } from './ProjectsSettingsSection';
 import { GitHubSettingsSection } from './GitHubSettingsSection';
 import { SlackSettingsSection } from './SlackSettingsSection';
 import { KeyboardShortcutsSection } from './KeyboardShortcutsSection';
@@ -5,7 +6,7 @@ import { effectiveShortcut, shortcutLabel, useShortcutBindings } from '@/lib/key
 import { RadioGroup, RadioGroupItem } from '@/components/ui/radio-group';
 import { TruncatedText } from '@/components/ui/truncated-text';
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Bell, Check, ChevronDown, GitPullRequest, Keyboard, Minus, Monitor, Moon, Paintbrush, Plus, MessagesSquare, NotebookPen, Search, Sun } from 'lucide-react';
+import { Bell, Check, ChevronDown, Folder, GitPullRequest, Keyboard, Minus, Monitor, Moon, Paintbrush, Plus, MessagesSquare, NotebookPen, Search, Sun } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { api } from '@/lib/api';
 import { toast } from '@/components/ui/toast';
@@ -30,6 +31,7 @@ const SECTIONS = [
   { id: 'appearance', label: 'Appearance', Icon: Paintbrush, Content: AppearanceSection },
   { id: 'keyboard-shortcuts', label: 'Keyboard Shortcuts', Icon: Keyboard, Content: KeyboardShortcutsSection },
   { id: 'notifications', label: 'Notifications', Icon: Bell, Content: NotificationsSection },
+  { id: 'projects', label: 'Projects', Icon: Folder, Content: ProjectsSettingsSection },
   { id: 'github', label: 'GitHub', Icon: GitPullRequest, Content: GitHubSettingsSection },
   { id: 'slack', label: 'Slack', Icon: MessagesSquare, Content: SlackSettingsSection },
   { id: 'notes', label: 'Notes', Icon: NotebookPen, Content: NotesSettingsSection },

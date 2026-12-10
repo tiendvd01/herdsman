@@ -429,7 +429,7 @@ pub fn run() {
             tauri::async_runtime::spawn(async move { agent::watch_hc(st_watch).await });
             let st_index = st.clone();
             tauri::async_runtime::spawn_blocking(move || agent::backfill_index(&st_index));
-            tauri::async_runtime::spawn(agent::watch_claude_titles(st));
+            tauri::async_runtime::spawn(agent::watch_session_titles(st));
             Ok(())
         })
         .manage(workspace_terminal::Viewers::default())

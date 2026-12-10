@@ -221,6 +221,8 @@ export function createCodexEngine(ctx) {
   let active;
   let queue = Promise.resolve();
   let stopped = false;
+  let hasTitle = false;
+  let readingTitle = false;
   const activity = createCodexActivity(ctx.emit, ctx.recordedCodexActivity);
   const approvals = new Map();
   const subagents = new Map([...(ctx.recordedCodexSubagents ?? [])].map(([id, event]) => [id, {
@@ -482,6 +484,12 @@ export function createCodexEngine(ctx) {
         ctx.onTurnState('idle', interrupted ? undefined : 'turn_complete');
       }
       recordedTurns.add(turn.id);
+      if (!interrupted && !errored && !hasTitle && !readingTitle && ctx.onSessionTitle) {
+        readingTitle = true;
+        void rpc.request('thread/read', { threadId, includeTurns: false }).then(({ thread }) => {
+          hasTitle = ctx.onSessionTitle(thread.name?.trim() || thread.preview);
+        }).catch(() => {}).finally(() => { readingTitle = false; });
+      }
       active();
     }
   }
@@ -534,6 +542,7 @@ export function createCodexEngine(ctx) {
     hasReasoningOverride = resumed && !settings.model;
     model = result.model;
     ctx.onEngineSession(threadId, model);
+    hasTitle = ctx.onSessionTitle?.(result.thread.name?.trim() || (resumed ? result.thread.preview : undefined)) ?? false;
     if (!ctx.codexHistoryImported) ctx.emit('codex_history_imported');
     for (const [id, child] of subagents) {
       if (['running', 'pending', 'blocked', 'unknown'].includes(child.status)) {

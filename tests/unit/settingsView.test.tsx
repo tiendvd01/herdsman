@@ -6,7 +6,8 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 
 vi.mock('@/lib/api', () => ({
   api: {
-    projectList: vi.fn(async () => [{ id: 'alpha', name: 'Alpha' }, { id: 'beta', name: 'Beta' }]),
+    projectList: vi.fn(async () => [{ id: 'alpha', name: 'Alpha', path: '/projects/alpha' }, { id: 'beta', name: 'Beta', path: '/projects/beta', missing: true }]),
+    removedProjects: vi.fn(async () => []),
     githubAccounts: vi.fn(async () => ['personal-account', 'work-account']),
     projectSkillCatalog: vi.fn(),
     projectSkillChange: vi.fn(async () => {}),
@@ -72,6 +73,20 @@ describe('SettingsView', () => {
     }));
     fireEvent.change(screen.getByRole('textbox', { name: 'Search skills' }), { target: { value: 'unavailable search' } });
     expect(screen.getByText('No matching skills.')).toBeTruthy();
+  });
+
+  it('lists projects in Settings and opens the add or restore dialog', async () => {
+    render(<SettingsScreen />);
+    const projects = screen.getByRole('button', { name: 'Projects' });
+    fireEvent.click(projects);
+    expect(projects.getAttribute('aria-current')).toBe('page');
+    const list = await screen.findByRole('list', { name: 'Registered projects' });
+    expect(within(list).getByText('/projects/alpha')).toBeTruthy();
+    expect(within(list).getByText('Folder missing')).toBeTruthy();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Add or restore project' }));
+    const dialog = screen.getByRole('dialog', { name: 'Projects' });
+    expect(await within(dialog).findByText('No removed projects.')).toBeTruthy();
   });
 
   it('shows Appearance by default in the Settings page', () => {

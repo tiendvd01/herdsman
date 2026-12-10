@@ -554,6 +554,7 @@ test('Codex history, live turns, approval reconnect and interrupt use the existi
     await client.waitFor((e) => e.type === 'delta' && e.text === 'Streaming reply');
     const request = await client.waitFor((e) => e.type === 'permission_request');
     assert.equal(request.input.command, 'printf test');
+    assert.equal(JSON.parse(fs.readFileSync(path.join(dir, 'meta.json'), 'utf8')).session_title, 'CLI conversation');
     client.close();
 
     client = await attach();
@@ -677,7 +678,7 @@ test('Codex streams and replays transcript activity before and after reconnectin
   t.after(() => fs.rmSync(dataDir, { recursive: true, force: true }));
   const binary = path.join(dataDir, 'codex-fixture');
   fs.writeFileSync(binary, `#!/bin/sh\nexec "${process.execPath}" "${binary}.mjs" "$@"\n`, { mode: 0o700 });
-  fs.writeFileSync(binary + '.mjs', fixture);
+  fs.writeFileSync(binary + '.mjs', fixture.replace("name: 'CLI conversation', preview: 'Old prompt'", "name: null, preview: '  Show   activity  '"));
   const sidecar = await startSidecar({ dataDir, codexBinary: binary, engine: 'codex' });
   t.after(() => sidecar.stop());
   async function connect() {
@@ -702,6 +703,10 @@ test('Codex streams and replays transcript activity before and after reconnectin
   assert.equal(second.events.filter((e) => e.type === 'tool_use' && e.tool === 'Bash').length, 2);
   second.send({ cmd: 'permission_response', id: permission.id, decision: 'allow' });
   await second.waitFor((e) => e.type === 'turn_end');
+  const metaPath = path.join(dataDir, 'sessions', 's1', 'meta.json');
+  const readTitle = () => JSON.parse(fs.readFileSync(metaPath, 'utf8')).session_title;
+  for (let attempt = 0; attempt < 50 && !readTitle(); attempt++) await delay(20);
+  assert.equal(readTitle(), 'Show activity');
   const replay = await connect();
   const activity = (client) => client.events.filter((e) =>
     ['activity_text', 'tool_use', 'shell_update', 'tool_update', 'tool_result'].includes(e.type));

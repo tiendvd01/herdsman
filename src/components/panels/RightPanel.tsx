@@ -54,7 +54,7 @@ export function RightPanel() {
   const workspaceId = useUiStore((s) => s.workspaceId);
   const { data: projects = [] } = useProjects();
   const project = projects.find((item) => item.id === projectId);
-  const workspaces = useWorkspaces(visible && workspaceId ? projectId : null, true);
+  const workspaces = useWorkspaces(workspaceId ? projectId : null, true);
   const workspace = workspaces.data?.find((item) => item.id === workspaceId);
   const terminalWorkspaceId = workspace?.archived_at == null ? workspace?.id : undefined;
   const terminals = useWorkspaceTerminals(terminalWorkspaceId, visible);

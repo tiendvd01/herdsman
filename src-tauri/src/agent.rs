@@ -931,34 +931,44 @@ fn clear_legacy_prompt_titles(st: &AppState) -> AppResult<()> {
     Ok(())
 }
 
-fn refresh_claude_titles(st: &AppState, projects: &Path, untitled: &mut HashMap<PathBuf, SystemTime>) -> AppResult<()> {
+fn refresh_session_titles(st: &AppState, claude_projects: Option<&Path>, untitled: &mut HashMap<PathBuf, SystemTime>) -> AppResult<()> {
     let sessions = store::session_all(&st.db.lock())?;
     let mut checked = HashSet::new();
     let mut changed = false;
 
-    for session in sessions.into_iter().filter(|s| s.engine == "claude") {
+    for session in sessions {
         let previous = session.title.as_deref();
-        let repair = previous.is_some_and(|title| title.starts_with(claude_history::TASK_NOTIFICATION_PREFIX));
+        let repair = session.engine == "claude"
+            && previous.is_some_and(|title| title.starts_with(claude_history::TASK_NOTIFICATION_PREFIX));
         if previous.is_some() && !repair {
             continue;
         }
-        // Sessions can finish while their views are closed. In that case, the sidecar
-        // has recorded the engine ID on disk even if the database has not seen the event.
-        let id = session.engine_session_id.or_else(|| {
-            let meta = std::fs::read(st.session_dir(&session.id).join("meta.json")).ok()?;
-            serde_json::from_slice::<Value>(&meta).ok()?["engine_session_id"].as_str().map(str::to_owned)
+        // Read persisted titles even when the session view is closed.
+        let meta = std::fs::read(st.session_dir(&session.id).join("meta.json"))
+            .ok()
+            .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok());
+        let title = meta.as_ref().and_then(|meta| meta["session_title"].as_str())
+            .map(str::trim)
+            .filter(|title| !title.is_empty())
+            .map(str::to_owned);
+        let title = title.or_else(|| {
+            let projects = claude_projects.filter(|_| session.engine == "claude")?;
+            let id = session.engine_session_id.as_deref()
+                .or_else(|| meta.as_ref()?["engine_session_id"].as_str())?;
+            let path = claude_history::session_path(projects, id)?;
+            checked.insert(path.clone());
+            let modified = path.metadata().and_then(|file| file.modified()).ok()?;
+            if untitled.get(&path) == Some(&modified) {
+                return None;
+            }
+            let title = claude_history::session_title(&path, repair)
+                .filter(|title| Some(title.as_str()) != previous);
+            if title.is_none() {
+                untitled.insert(path, modified);
+            }
+            title
         });
-        let Some(path) = id.and_then(|id| claude_history::session_path(projects, &id)) else { continue };
-        checked.insert(path.clone());
-        let Ok(modified) = path.metadata().and_then(|file| file.modified()) else { continue };
-        if untitled.get(&path) == Some(&modified) {
-            continue;
-        }
-        let title = claude_history::session_title(&path, repair);
-        let Some(title) = title.as_deref().filter(|title| Some(*title) != previous) else {
-            untitled.insert(path, modified);
-            continue;
-        };
+        let Some(title) = title.as_deref().filter(|title| Some(*title) != previous) else { continue };
         changed |= store::update_conversation_title(&mut st.db.lock(), &session.id, &session.workspace_id, previous, title)?;
     }
 
@@ -969,7 +979,7 @@ fn refresh_claude_titles(st: &AppState, projects: &Path, untitled: &mut HashMap<
     Ok(())
 }
 
-pub async fn watch_claude_titles(st: Arc<AppState>) {
+pub async fn watch_session_titles(st: Arc<AppState>) {
     let cleanup_state = st.clone();
     let _ = tokio::task::spawn_blocking(move || {
         if let Err(error) = clear_legacy_prompt_titles(&cleanup_state) {
@@ -977,14 +987,14 @@ pub async fn watch_claude_titles(st: Arc<AppState>) {
         }
     }).await;
 
-    let Some(projects) = claude_history::claude_dir().map(|dir| dir.join("projects")) else { return };
+    let projects = claude_history::claude_dir().map(|dir| dir.join("projects"));
     let mut untitled = HashMap::new();
     loop {
         let st = st.clone();
         let projects = projects.clone();
         let result = tokio::task::spawn_blocking(move || {
-            if let Err(error) = refresh_claude_titles(&st, &projects, &mut untitled) {
-                eprintln!("Could not refresh Claude conversation titles: {}", error.message);
+            if let Err(error) = refresh_session_titles(&st, projects.as_deref(), &mut untitled) {
+                eprintln!("Could not refresh conversation titles: {}", error.message);
             }
             untitled
         }).await;
@@ -1513,6 +1523,38 @@ mod title_backfill_tests {
     use super::*;
 
     #[test]
+    fn saved_agent_titles_update_untitled_sessions_and_prompt_named_workspaces() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = store::open_memory().unwrap();
+        let project = store::project_add(&db, "Project", "/project").unwrap();
+        let cases = [
+            ("ws", "Original prompt", None, "Login fix", "Login fix"),
+            ("manual", "My workspace", None, "Login fix", "My workspace"),
+            ("named", "Original prompt", Some("My session"), "My session", "Original prompt"),
+        ];
+        let mut expected = Vec::new();
+        for (workspace, name, title, expected_title, expected_workspace) in cases {
+            store::workspace_insert(&db, workspace, &project.id, Some(name), "project", "/project", None, None).unwrap();
+            if workspace != "manual" {
+                store::workspace_mark_name_from_prompt(&db, workspace).unwrap();
+            }
+            let session = store::session_insert(&db, workspace, "codex", "ask", title).unwrap();
+            crate::session_metadata::write(
+                &dir.path().join("sessions").join(&session.id),
+                &json!({"session_title": "Login fix"}),
+            ).unwrap();
+            expected.push((session.id, workspace, expected_title, expected_workspace));
+        }
+        let st = AppState::new(Box::new(|_, _| {}), db, dir.path().into(), None, None, Default::default());
+        refresh_session_titles(&st, None, &mut HashMap::new()).unwrap();
+        let db = st.db.lock();
+        for (id, workspace, title, name) in expected {
+            assert_eq!(store::session_get(&db, &id).unwrap().title.as_deref(), Some(title));
+            assert_eq!(store::workspace_get(&db, workspace).unwrap().name.as_deref(), Some(name));
+        }
+    }
+
+    #[test]
     fn repairs_saved_task_notification_titles_from_the_first_prompt() {
         let dir = tempfile::tempdir().unwrap();
         let db = store::open(&dir.path().join("herdsman.db")).unwrap();
@@ -1533,7 +1575,7 @@ mod title_backfill_tests {
         )).unwrap();
 
         let st = AppState::new(Box::new(|_, _| {}), db, dir.path().into(), None, None, Default::default());
-        refresh_claude_titles(&st, &projects, &mut HashMap::new()).unwrap();
+        refresh_session_titles(&st, Some(&projects), &mut HashMap::new()).unwrap();
         let db = st.db.lock();
         assert_eq!(store::session_get(&db, &session.id).unwrap().title.as_deref(), Some(prompt));
         assert_eq!(store::workspace_get(&db, "ws").unwrap().name.as_deref(), Some(prompt));
@@ -1575,7 +1617,7 @@ mod title_backfill_tests {
         std::fs::write(&transcript, format!("{}\n", json!({"type": "user", "message": {"content": full}}))).unwrap();
 
         let mut untitled = HashMap::new();
-        refresh_claude_titles(&st, &projects, &mut untitled).unwrap();
+        refresh_session_titles(&st, Some(&projects), &mut untitled).unwrap();
         {
             let db = st.db.lock();
             assert_eq!(store::workspace_get(&db, "ws").unwrap().name, None);
@@ -1592,7 +1634,7 @@ mod title_backfill_tests {
         )).unwrap();
         // Avoid file modification timestamp granularity affecting this fixture.
         untitled.clear();
-        refresh_claude_titles(&st, &projects, &mut untitled).unwrap();
+        refresh_session_titles(&st, Some(&projects), &mut untitled).unwrap();
         clear_legacy_prompt_titles(&st).unwrap();
         let db = st.db.lock();
         assert_eq!(store::workspace_get(&db, "ws").unwrap().name.as_deref(), Some(custom));
