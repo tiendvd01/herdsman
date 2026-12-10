@@ -10,11 +10,11 @@ import { Button } from '@/components/ui/button';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
 import { TruncatedText } from '@/components/ui/truncated-text';
 import { api } from '@/lib/api';
-import { qk, useProjects } from '@/lib/queries';
+import { qk, useSavedProjects } from '@/lib/queries';
 import type { Project } from '@/lib/types';
 
 export function ProjectsSettingsSection() {
-  const projects = useProjects();
+  const projects = useSavedProjects();
   const qc = useQueryClient();
   const [adding, setAdding] = useState(false);
   const [action, setAction] = useState<{ kind: 'rename' | 'codegraph' | 'postscript' | 'remove'; project: Project } | null>(null);
@@ -50,8 +50,10 @@ export function ProjectsSettingsSection() {
                   <DropdownMenuItem onSelect={() => setAction({ kind: 'rename', project })}>Rename</DropdownMenuItem>
                   <DropdownMenuItem disabled={project.missing} onSelect={() => setAction({ kind: 'codegraph', project })}>CodeGraph Index</DropdownMenuItem>
                   <DropdownMenuItem disabled={project.missing} onSelect={() => setAction({ kind: 'postscript', project })}>Worktree Postscript</DropdownMenuItem>
-                  <DropdownMenuSeparator />
-                  <DropdownMenuItem destructive onSelect={() => setAction({ kind: 'remove', project })}>Remove from Herdsman</DropdownMenuItem>
+                  {!project.closed && <>
+                    <DropdownMenuSeparator />
+                    <DropdownMenuItem onSelect={() => setAction({ kind: 'remove', project })}>Close project</DropdownMenuItem>
+                  </>}
                 </DropdownMenuContent>
               </DropdownMenu>
             </li>

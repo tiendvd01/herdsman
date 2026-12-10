@@ -9,6 +9,7 @@ import { useFileClose } from '@/components/files/FileCloseDialog';
 import { isDirty, useFileStore } from '@/stores/useFileStore';
 import { toast } from '@/components/ui/toast';
 import { errMsg } from '@/lib/api';
+import { useSavedProjects } from '@/lib/queries';
 import { Sidebar } from './Sidebar';
 import { WorkspaceView } from './WorkspaceView';
 import { useEffect, useRef, useState } from 'react';
@@ -69,13 +70,14 @@ export function AppShell() {
   const workspaceProjectId = useUiStore((s) => s.projectId);
   const workspaceId = useUiStore((s) => s.workspaceId);
   const [skillsSelection, setSkillsSelection] = useState<string>();
-  const projectQuery = pullRequests.projectQuery;
-  const projectsById = new Map(projectQuery.data?.map((project) => [project.id, project]));
-  const orderedProjects = readProjectOrder([...projectsById.keys()]).map((id) => projectsById.get(id)!);
-  const skillsProjectId = projectsById.get(skillsSelection ?? workspaceProjectId ?? '')?.id ?? orderedProjects[0]?.id;
+  const projectQuery = useSavedProjects(projectSettingsVisible);
+  const pickerQuery = pullRequestsVisible ? pullRequests.projectQuery : projectQuery;
+  const pickerProjects = new Map(pickerQuery.data?.map((project) => [project.id, project]));
+  const orderedPickerProjects = readProjectOrder([...pickerProjects.keys()]).map((id) => pickerProjects.get(id)!);
+  const skillsProjectId = pickerProjects.get(skillsSelection ?? workspaceProjectId ?? '')?.id ?? orderedPickerProjects[0]?.id;
 
   const terminalProjectId = workspaceId ? workspaceProjectId
-    : pullRequestsVisible ? projectsById.get(pullRequests.projectId ?? '')?.id
+    : pullRequestsVisible ? pickerProjects.get(pullRequests.projectId ?? '')?.id
     : projectSettingsVisible ? skillsProjectId
     : workspaceProjectId;
 
@@ -143,11 +145,11 @@ export function AppShell() {
         <div hidden={!projectsVisible} className={!projectsVisible ? undefined : 'contents'}><Sidebar pullRequestsByProject={pullRequests.worktreePullsByProject} /></div>
         {(pullRequestsVisible || projectSettingsVisible) && (
           <ProjectPickerSidebar
-            projects={orderedProjects}
+            projects={orderedPickerProjects}
             selectedId={pullRequestsVisible ? pullRequests.projectId : skillsProjectId}
             allProjectsId={pullRequestsVisible ? allProjects : undefined}
-            pending={projectQuery.isPending}
-            onRetry={projectQuery.isError ? () => void projectQuery.refetch() : undefined}
+            pending={pickerQuery.isPending && (!pullRequestsVisible || isTauri())}
+            onRetry={pickerQuery.isError ? () => void pickerQuery.refetch() : undefined}
             onSelect={pullRequestsVisible ? pullRequests.selectProject : setSkillsSelection}
           />
         )}

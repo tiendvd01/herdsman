@@ -71,6 +71,7 @@ pub struct Project {
     pub sort: i64,
     pub created_at: i64,
     pub missing: bool,
+    pub closed: bool,
 }
 
 fn project_row(r: &Row) -> rusqlite::Result<Project> {
@@ -82,21 +83,22 @@ fn project_row(r: &Row) -> rusqlite::Result<Project> {
         path,
         sort: r.get(3)?,
         created_at: r.get(4)?,
+        closed: r.get(5)?,
     })
 }
 
 pub fn project_list(c: &Connection) -> AppResult<Vec<Project>> {
-    project_list_by_status(c, false)
+    project_list_by_status(c, Some(false))
 }
 
-pub fn project_list_by_status(c: &Connection, removed: bool) -> AppResult<Vec<Project>> {
-    let mut st = c.prepare("SELECT id, name, path, sort, created_at FROM projects WHERE (removed_at IS NOT NULL) = ?1 ORDER BY sort, created_at")?;
+pub fn project_list_by_status(c: &Connection, removed: Option<bool>) -> AppResult<Vec<Project>> {
+    let mut st = c.prepare("SELECT id, name, path, sort, created_at, removed_at IS NOT NULL FROM projects WHERE ?1 IS NULL OR (removed_at IS NOT NULL) = ?1 ORDER BY sort, created_at")?;
     let rows = st.query_map([removed], project_row)?.collect::<Result<Vec<_>, _>>()?;
     Ok(rows)
 }
 
 pub fn project_get(c: &Connection, id: &str) -> AppResult<Project> {
-    Ok(c.query_row("SELECT id, name, path, sort, created_at FROM projects WHERE id = ?1", [id], project_row)?)
+    Ok(c.query_row("SELECT id, name, path, sort, created_at, removed_at IS NOT NULL FROM projects WHERE id = ?1", [id], project_row)?)
 }
 
 pub fn project_add(c: &Connection, name: &str, path: &str) -> AppResult<Project> {
@@ -192,11 +194,17 @@ fn ws_row(r: &Row) -> rusqlite::Result<Workspace> {
 }
 
 pub fn workspace_list(c: &Connection, project_id: Option<&str>, include_archived: bool) -> AppResult<Vec<Workspace>> {
+    workspace_list_with_closed_projects(c, project_id, include_archived, false)
+}
+
+pub fn workspace_list_with_closed_projects(
+    c: &Connection, project_id: Option<&str>, include_archived: bool, include_closed: bool,
+) -> AppResult<Vec<Workspace>> {
     let sql = format!(
-        "SELECT {WS_COLS} FROM workspaces WHERE project_id IN (SELECT id FROM projects WHERE removed_at IS NULL) AND (?1 IS NULL OR project_id = ?1) AND (?2 OR archived_at IS NULL) ORDER BY created_at DESC"
+        "SELECT {WS_COLS} FROM workspaces WHERE (?3 OR project_id IN (SELECT id FROM projects WHERE removed_at IS NULL)) AND (?1 IS NULL OR project_id = ?1) AND (?2 OR archived_at IS NULL) ORDER BY created_at DESC"
     );
     let mut st = c.prepare(&sql)?;
-    let rows = st.query_map(params![project_id, include_archived], ws_row)?.collect::<Result<Vec<_>, _>>()?;
+    let rows = st.query_map(params![project_id, include_archived, include_closed], ws_row)?.collect::<Result<Vec<_>, _>>()?;
     Ok(rows)
 }
 
@@ -580,7 +588,7 @@ pub fn search_sessions(
          JOIN workspaces w ON w.id = s.workspace_id
          JOIN projects p ON p.id = w.project_id
          LEFT JOIN best ON best.session_id = s.id
-         WHERE p.removed_at IS NULL AND (?2 IS NULL OR p.id = ?2) AND (?3 IS NULL OR w.id = ?3)
+         WHERE (?2 IS NULL OR p.id = ?2) AND (?3 IS NULL OR w.id = ?3)
            AND (NOT ?4 OR w.deleted_at IS NOT NULL)
          ORDER BY best.score IS NULL, best.score, s.updated_at DESC, s.id",
     )?;
@@ -695,13 +703,13 @@ mod tests {
 
         project_delete(&c, &project.id).unwrap();
         assert!(project_list(&c).unwrap().is_empty());
-        let saved = project_list_by_status(&c, true).unwrap();
+        let saved = project_list_by_status(&c, Some(true)).unwrap();
         assert_eq!(saved[0].id, project.id);
         assert!(workspace_list(&c, Some(&project.id), true).unwrap().is_empty());
 
         let restored = project_restore(&c, &project.id).unwrap();
         assert_eq!(restored.id, project.id);
-        assert!(project_list_by_status(&c, true).unwrap().is_empty());
+        assert!(project_list_by_status(&c, Some(true)).unwrap().is_empty());
         assert_eq!(project_list(&c).unwrap()[0].id, project.id);
         assert_eq!(workspace_list(&c, Some(&restored.id), true).unwrap()[0].id, workspace.id);
         assert_eq!(session_get(&c, &session.id).unwrap().status, "working");
@@ -720,7 +728,7 @@ mod tests {
         project_delete(&c, &project.id).unwrap();
         project_purge(&mut c, &project.id).unwrap();
 
-        assert!(project_list_by_status(&c, true).unwrap().is_empty());
+        assert!(project_list_by_status(&c, Some(true)).unwrap().is_empty());
         assert!(workspace_get(&c, &workspace.id).is_err());
         assert!(session_get(&c, &session.id).is_err());
         let indexed: i64 = c.query_row("SELECT COUNT(*) FROM message_fts", [], |row| row.get(0)).unwrap();

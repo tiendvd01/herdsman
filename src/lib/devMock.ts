@@ -84,7 +84,7 @@ export function installDevMock() {
         case 'app_info':
           return { hc_connected: true, hc_version: 'hc 0.1.21', hc_path: '/usr/local/bin/hc', node_path: '/usr/local/bin/node', data_dir: '~' };
         case 'project_list':
-          return projects.filter((project) => Boolean(a.removed) === Boolean(project.removed)).map((project) => ({ ...project }));
+          return projects.filter((project) => a.includeClosed || Boolean(a.removed) === Boolean(project.removed)).map((project) => ({ ...project, closed: Boolean(project.removed) }));
         case 'project_add': {
           const existing = projects.find((project) => project.path === a.path);
           if (existing && !existing.removed) throw new Error('This folder is already a project');
@@ -174,7 +174,7 @@ export function installDevMock() {
         case 'workspace_postscript_get':
           return null;
         case 'workspace_list':
-          return WS.filter((w) => projects.some((project) => project.id === w.project_id && !project.removed) && (!a.projectId || w.project_id === a.projectId) && (a.includeArchived || !w.archived_at)).map((w) => ({ ...w }));
+          return WS.filter((w) => projects.some((project) => project.id === w.project_id && (a.includeClosed || !project.removed)) && (!a.projectId || w.project_id === a.projectId) && (a.includeArchived || !w.archived_at)).map((w) => ({ ...w }));
         case 'workspace_rename': {
           const w = WS.find((x) => x.id === a.id);
           if (w) w.name = a.name;

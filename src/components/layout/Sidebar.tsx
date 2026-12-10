@@ -6,9 +6,9 @@ import { SidebarLayout } from './SidebarLayout';
 import { TruncatedText } from '@/components/ui/truncated-text';
 // Left sidebar: app header, ⌘K search, projects → workspaces, hc status.
 import { useEffect, useState, type ReactNode } from 'react';
-import { useMutation, useQueryClient } from '@tanstack/react-query';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { AlertTriangle, Check, ChevronsUpDown, ChevronRight, MoreHorizontal, Plus, Search, X } from 'lucide-react';
-import { api } from '@/lib/api';
+import { api, errMsg } from '@/lib/api';
 import { qk, usePaletteWorkspaces, useProjects, useWorkspaces } from '@/lib/queries';
 import type { Project, Workspace } from '@/lib/types';
 import { cn } from '@/lib/utils';
@@ -28,7 +28,7 @@ import { WorkspaceTreeItem } from '@/components/workspace/WorkspaceTreeItem';
 import { ResizeHandle } from '@/components/layout/ResizeHandle';
 import { LEFT } from '@/lib/layout';
 import { useLayoutWidths } from '@/lib/useLayoutWidths';
-import { useNavigationOrder } from '@/lib/useNavigationOrder';
+import { readProjectOrder, useNavigationOrder } from '@/lib/useNavigationOrder';
 import type { WorktreePull } from './PullRequests';
 
 type ProjectPulls = { repository?: string; error?: string; stale?: boolean; worktreePulls?: WorktreePull[] };
@@ -54,8 +54,18 @@ export function Sidebar({ pullRequestsByProject }: { pullRequestsByProject?: Rec
     mutationFn: (id: string) => api.projectDelete(id, false),
     onSuccess: async (_, id) => {
       await qc.cancelQueries({ queryKey: qk.projects, exact: true });
+      const order = readProjectOrder((qc.getQueryData<Project[]>(qk.projects) ?? []).map((project) => project.id));
+      const index = order.indexOf(id);
+      const nextId = order[index - 1] ?? order[index + 1];
       qc.setQueryData<Project[]>(qk.projects, (current) => current?.filter((project) => project.id !== id));
-      if (ui().projectId === id) ui().selectWorkspace('', null);
+      if (ui().projectId === id) {
+        if (nextId) {
+          selectProject(nextId, qc.getQueryData<Workspace[]>(qk.workspaces(nextId, true)));
+          ui().setCollapsed(nextId, false);
+        } else {
+          ui().selectWorkspace('', null);
+        }
+      }
       await qc.invalidateQueries();
     },
     onError: (error) => console.error('Could not remove project', error),
@@ -94,7 +104,7 @@ export function Sidebar({ pullRequestsByProject }: { pullRequestsByProject?: Rec
           ) : <div className="mx-2 flex min-h-0 flex-1 flex-col py-1">
             <div className="flex h-8 shrink-0 items-center justify-between pl-2">
               <span className="text-sm font-medium text-muted-foreground">Projects</span>
-              <RecentProjects projects={projects} removeProject={removeProject} />
+              <RecentProjects projects={projects} />
             </div>
             <nav data-reorder-scroll className="-mx-1 flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto px-1" aria-label="Projects">
               {projects.length === 0 ? (
@@ -122,18 +132,29 @@ function selectProject(id: string, workspaces: Workspace[] = []) {
   ui.selectWorkspace(id, recent ?? available[0]?.id ?? null);
 }
 
-function RecentProjects({ projects, removeProject }: { projects: Project[]; removeProject: ProjectRemoval }) {
+function RecentProjects({ projects }: { projects: Project[] }) {
   const [open, setOpen] = useState(false);
   const [search, setSearch] = useState('');
-  const selectedId = useUiStore((s) => s.projectId);
-  const recentWorkspaceIds = useUiStore((s) => s.recentWorkspaceIds);
-  const { data: workspaces = [] } = usePaletteWorkspaces();
-  const workspaceProjects = new Map(workspaces.map((ws) => [ws.id, ws.project_id]));
-  const order = [...new Set([selectedId, ...recentWorkspaceIds.map((id) => workspaceProjects.get(id))])];
-  const rank = new Map(order.map((id, index) => [id, index]));
+  const qc = useQueryClient();
+  const closed = useQuery({ queryKey: qk.removedProjects, queryFn: api.removedProjects, enabled: open });
+  const reopen = useMutation({
+    mutationFn: (id: string) => api.projectRestore(id),
+    onSuccess: async (project) => {
+      const ui = useUiStore.getState();
+      ui.selectWorkspace(project.id, null);
+      ui.setCollapsed(project.id, false);
+      await Promise.all([
+        qc.invalidateQueries({ queryKey: qk.projects }),
+        qc.invalidateQueries({ queryKey: qk.allWorkspaces }),
+        qc.invalidateQueries({ queryKey: qk.historySessions }),
+      ]);
+      setOpen(false);
+    },
+  });
+  const openIds = new Set(projects.map(({ id }) => id));
   const query = search.trim().toLowerCase();
-  const matches = projects.filter(({ name, path }) => name.toLowerCase().includes(query) || path.toLowerCase().includes(query))
-    .sort((a, b) => (rank.get(a.id) ?? order.length) - (rank.get(b.id) ?? order.length) || b.created_at - a.created_at);
+  const matches = (closed.data ?? []).filter(({ id, name, path }) =>
+    !openIds.has(id) && (name.toLowerCase().includes(query) || path.toLowerCase().includes(query)));
 
   return (
     <Popover open={open} onOpenChange={(next) => { setOpen(next); if (next) setSearch(''); }}>
@@ -149,27 +170,24 @@ function RecentProjects({ projects, removeProject }: { projects: Project[]; remo
         </div>
         <div className="min-h-0 overflow-y-auto overscroll-contain p-1.5">
           <h3 className="px-2 py-1 text-xs font-medium text-muted-foreground">Recent Projects</h3>
-          {matches.length === 0 && <p className="px-2 py-2 text-xs text-muted-foreground">{query ? 'No matching projects' : 'No projects yet'}</p>}
+          {closed.isPending && <p role="status" className="px-2 py-2 text-xs text-muted-foreground">Loading projects…</p>}
+          {closed.isError && <p role="alert" className="px-2 py-2 text-xs text-destructive">Could not load closed projects.</p>}
+          {reopen.isError && <p role="alert" className="px-2 py-2 text-xs text-destructive">{errMsg(reopen.error)}</p>}
+          {closed.isSuccess && matches.length === 0 && <p className="px-2 py-2 text-xs text-muted-foreground">{query ? 'No matching projects' : 'No closed projects'}</p>}
           <ul>
             {matches.map((project) => (
-              <li key={project.id} className="flex items-center gap-1">
-                <Button variant={project.id === selectedId ? 'secondary' : 'ghost'} size="sm"
-                  className="min-w-0 flex-1 justify-start px-2" title={project.path}
-                  aria-current={project.id === selectedId ? 'true' : undefined}
-                  onClick={() => {
-                    if (project.id !== selectedId) selectProject(project.id, workspaces);
-                    useUiStore.getState().setCollapsed(project.id, false);
-                    setOpen(false);
-                  }}>
+              <li key={project.id}>
+                <Button variant="ghost" size="sm"
+                  className="w-full justify-start px-2" title={project.path}
+                  disabled={reopen.isPending} onClick={() => reopen.mutate(project.id)}>
                   <TruncatedText className="truncate">{project.name}</TruncatedText>
                 </Button>
-                <RemoveProjectButton project={project} removal={removeProject} />
               </li>
             ))}
           </ul>
         </div>
         <div className="shrink-0 border-t border-border p-1.5">
-          <Button variant="ghost" size="sm" className="w-full justify-start px-2" onClick={() => {
+          <Button variant="ghost" size="sm" className="w-full justify-start px-2" disabled={reopen.isPending} onClick={() => {
             setOpen(false);
             useUiStore.getState().setAddProjectOpen(true);
           }}>
@@ -184,7 +202,7 @@ function RecentProjects({ projects, removeProject }: { projects: Project[]; remo
 function RemoveProjectButton({ project, removal, className }: { project: Project; removal: ProjectRemoval; className?: string }) {
   return (
     <Button variant="muted" size="icon-sm" className={cn('shrink-0', className)}
-      aria-label={`Remove ${project.name}`} title={`Remove ${project.name} from Herdsman`}
+      aria-label={`Close ${project.name}`} title={`Close ${project.name}`}
       disabled={removal.isPending} onClick={() => removal.mutate(project.id)}>
       <X />
     </Button>

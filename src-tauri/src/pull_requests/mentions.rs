@@ -1,6 +1,9 @@
-use super::{api, error, github_cli, open_github_url, repository_name, verify_viewer, AppResult};
+use super::{api, discover_projects, error, github_cli, open_github_url, repository_name, verify_viewer, AppResult};
 use serde::Serialize;
 use serde_json::Value;
+use std::{collections::HashSet, sync::Arc};
+use tauri::State;
+use crate::state::AppState;
 
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -15,13 +18,16 @@ pub struct IssueMention {
     updated_at: String,
 }
 
-fn issue_mention(thread: &Value) -> Option<IssueMention> {
+fn issue_mention(thread: &Value, repositories: &HashSet<String>) -> Option<IssueMention> {
     let subject = &thread["subject"];
     let reason = thread["reason"].as_str()?;
     if !matches!(reason, "mention" | "assign") || subject["type"] != "Issue" {
         return None;
     }
     let repository = repository_name(thread["repository"]["full_name"].as_str()?)?;
+    if !repositories.contains(&repository) {
+        return None;
+    }
     let issue = subject["url"].as_str()?;
     let path = issue.strip_prefix("https://api.github.com/repos/")?;
     let (repo, number) = path.rsplit_once("/issues/")?;
@@ -42,7 +48,16 @@ fn issue_mention(thread: &Value) -> Option<IssueMention> {
 }
 
 #[tauri::command]
-pub async fn issue_mentions(github_account: Option<String>) -> AppResult<Vec<IssueMention>> {
+pub async fn issue_mentions(
+    st: State<'_, Arc<AppState>>,
+    github_account: Option<String>,
+) -> AppResult<Vec<IssueMention>> {
+    let repositories: HashSet<_> = discover_projects(&st).await?.into_iter()
+        .map(|project| project.repository)
+        .collect();
+    if repositories.is_empty() {
+        return Ok(Vec::new());
+    }
     let gh = github_cli()
         .await?
         .with_account(github_account.as_deref())
@@ -53,7 +68,8 @@ pub async fn issue_mentions(github_account: Option<String>) -> AppResult<Vec<Iss
     let endpoint = format!("notifications?all=true&participating=true&per_page=100&since={since}");
     let pages = api(&gh, &[&endpoint, "--paginate", "--slurp"]).await?;
     let pages: Vec<Vec<Value>> = serde_json::from_value(pages)?;
-    Ok(pages.iter().flatten().filter_map(issue_mention).collect())
+    Ok(pages.iter().flatten().filter_map(|thread| issue_mention(thread, &repositories))
+        .collect())
 }
 
 #[tauri::command]
@@ -212,21 +228,23 @@ mod tests {
                 "url": "https://api.github.com/repos/Org/Repo/issues/42"
             }
         });
-        let item = issue_mention(&thread).unwrap();
+        assert!(issue_mention(&thread, &HashSet::from(["other/repo".to_owned()])).is_none());
+        let repositories = HashSet::from(["org/repo".to_owned()]);
+        let item = issue_mention(&thread, &repositories).unwrap();
         assert_eq!(
             (item.thread_id.as_str(), item.repository.as_str(), item.number, item.unread),
             ("123", "org/repo", 42, true)
         );
 
         thread["reason"] = json!("assign");
-        assert_eq!(issue_mention(&thread).unwrap().reason, "assign");
+        assert_eq!(issue_mention(&thread, &repositories).unwrap().reason, "assign");
         thread["reason"] = json!("team_mention");
-        assert!(issue_mention(&thread).is_none());
+        assert!(issue_mention(&thread, &repositories).is_none());
         thread["reason"] = json!("mention");
         thread["subject"]["type"] = json!("PullRequest");
-        assert!(issue_mention(&thread).is_none());
+        assert!(issue_mention(&thread, &repositories).is_none());
         thread["subject"]["type"] = json!("Issue");
         thread["subject"]["url"] = json!("https://api.github.com/repos/Other/Repo/issues/42");
-        assert!(issue_mention(&thread).is_none());
+        assert!(issue_mention(&thread, &repositories).is_none());
     }
 }

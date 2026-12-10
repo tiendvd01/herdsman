@@ -75,6 +75,7 @@ it('creates a new workspace with an editable draft and sends no prompt', async (
       { threadId: '1', repository: 'org/app', number: 42, title: 'Fix the issue', reason: 'mention', unread: true },
     ];
     if (command === 'project_list') return [{ id: 'project', name: 'App' }];
+    if (command === 'github_projects') return [{ id: 'project', name: 'App', repository: 'org/app' }];
     if (command === 'workspace_list') return [
       { id: 'w1', project_id: 'project', name: 'Feature' },
       { id: 'w2', project_id: 'project', name: 'Main' },

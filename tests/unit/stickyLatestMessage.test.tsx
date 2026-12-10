@@ -105,11 +105,25 @@ it('restores the reading position and the latest message across repeated workspa
 
     switchTo('project-a', 'codex');
     expect(viewport().scrollTop).toBe(1127);
-    expect(viewport().querySelector('[data-index="9"]')?.getBoundingClientRect().top).toBe(-17);
+    const anchor = viewport().querySelector<HTMLElement>('[data-index="9"]')!;
+    expect(anchor.getBoundingClientRect().top).toBe(-17);
+    // The row is drawn lower after content above it finishes laying out.
+    const bounds = anchor.getBoundingClientRect.bind(anchor);
+    vi.spyOn(anchor, 'getBoundingClientRect').mockImplementation(() => {
+      const rect = bounds();
+      return new DOMRect(rect.x, rect.y + 24, rect.width, rect.height);
+    });
+    rerender(view('codex'));
+    expect(viewport().scrollTop).toBe(1151);
+    expect(anchor.getBoundingClientRect().top).toBe(-17);
     switchTo('project-b', 'claude');
     expect(viewport().scrollTop).toBe(2040);
     switchTo('project-a', 'codex');
     expect(viewport().scrollTop).toBe(1127);
+    fireEvent.wheel(viewport(), { deltaY: 100 });
+    scroll(viewport(), 1227);
+    rerender(view('codex'));
+    expect(viewport().scrollTop).toBe(1227);
   } finally {
     unmount();
     useUiStore.setState({ projectId, workspaceId, recentWorkspaceIds, sessionLauncherOpen });

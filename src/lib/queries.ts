@@ -1,10 +1,12 @@
 import { useQuery } from '@tanstack/react-query';
+import { isTauri } from '@tauri-apps/api/core';
 import { api } from './api';
 
 export const qk = {
   appInfo: ['appInfo'] as const,
   projects: ['projects'] as const,
   removedProjects: ['projects', 'removed'] as const,
+  savedProjects: ['projects', 'saved'] as const,
   workspaces: (projectId: string, archived = false) => ['workspaces', projectId, archived] as const,
   allWorkspaces: ['workspaces'] as const,
   sessions: (workspaceId: string) => ['sessions', workspaceId] as const,
@@ -22,10 +24,18 @@ export const qk = {
 /** Installed font families; fetched once per app run. */
 export const useFontFamilies = () => useQuery({ queryKey: ['fontFamilies'], queryFn: api.fontFamilies, staleTime: Infinity, retry: false });
 export const useAppInfo = () => useQuery({ queryKey: qk.appInfo, queryFn: api.appInfo, refetchInterval: 15000 });
-export const useProjects = () => useQuery({ queryKey: qk.projects, queryFn: api.projectList });
+export const useProjects = () => useQuery({ queryKey: qk.projects, queryFn: () => api.projectList() });
+export const savedProjectsQuery = { queryKey: qk.savedProjects, queryFn: () => api.projectList(true) };
+export const useSavedProjects = (enabled = true) => useQuery({ ...savedProjectsQuery, enabled });
+export const useGitHubProjects = () => useQuery({
+  queryKey: [...qk.projects, 'github'],
+  queryFn: api.githubProjects,
+  enabled: isTauri(),
+  refetchInterval: 60_000,
+});
 export const useWorkspaces = (projectId: string | null, archived = false) =>
   useQuery({ queryKey: qk.workspaces(projectId ?? '', archived), queryFn: () => api.workspaceList(projectId!, archived), enabled: !!projectId });
 export const usePaletteWorkspaces = () =>
-  useQuery({ queryKey: [...qk.allWorkspaces, 'palette'], queryFn: () => api.workspaceList(undefined, true) });
+  useQuery({ queryKey: [...qk.allWorkspaces, 'palette'], queryFn: () => api.workspaceList(undefined, true, true) });
 export const useSessions = (workspaceId: string | null) =>
   useQuery({ queryKey: qk.sessions(workspaceId ?? ''), queryFn: () => api.sessionHistory(workspaceId!), enabled: !!workspaceId });

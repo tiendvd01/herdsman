@@ -14,8 +14,8 @@ import { openFindInView } from '@/lib/findInView';
 import { IS_MAC } from '@/lib/platform';
 import { runZoomAction } from '@/lib/zoomShortcuts';
 import { api, errMsg } from '@/lib/api';
-import { cycleTheme, openClaudeConversation, openStoredSession, openWorkspaceInZed } from '@/lib/actions';
-import { qk, usePaletteWorkspaces, useProjects, useSessions } from '@/lib/queries';
+import { cycleTheme, openClaudeConversation, openHistorySession, openWorkspaceInZed, reopenSavedProject } from '@/lib/actions';
+import { qk, usePaletteWorkspaces, useSavedProjects, useSessions } from '@/lib/queries';
 import type { Workspace } from '@/lib/types';
 import { toast } from '@/components/ui/toast';
 import { cn } from '@/lib/utils';
@@ -190,7 +190,7 @@ function CommandBody({ close, openFiles }: { close: () => void; openFiles: () =>
   const sidebarOpen = useUiStore((s) => s.sidebarOpen);
   const zoom = useUiStore((s) => s.zoom);
   const contentStep = useUiStore((s) => s.contentStep);
-  const projectsQuery = useProjects();
+  const projectsQuery = useSavedProjects();
   const workspacesQuery = usePaletteWorkspaces();
   const projects = projectsQuery.data ?? [];
   const workspaces = workspacesQuery.data ?? [];
@@ -251,12 +251,28 @@ function CommandBody({ close, openFiles }: { close: () => void; openFiles: () =>
   async function openFoundSession(projectId: string, workspaceId: string, sessionId: string) {
     try {
       if (workspaces.some((w) => w.id === workspaceId && w.deleted_at != null)) {
-        await openStoredSession(qc, await api.sessionRehome(sessionId));
+        await openHistorySession(qc, await api.sessionRehome(sessionId));
         ui.setScreen('projects');
         return;
       }
+      if (projects.some((project) => project.id === projectId && project.closed)) {
+        await reopenSavedProject(qc, projectId);
+      }
       const session = await api.sessionGet(sessionId);
       openSession(projectId, workspaceId, sessionId, (statuses[sessionId]?.state ?? session.status) === 'done');
+      ui.setScreen('projects');
+    } catch (error) {
+      toast(errMsg(error), 'error');
+    }
+  }
+
+  async function openProjectDestination(id: string, destination: string | null) {
+    try {
+      if (projects.some((project) => project.id === id && project.closed)) {
+        await reopenSavedProject(qc, id);
+      }
+      ui.setCollapsed(id, false);
+      if (id !== projectId || destination !== workspaceId) ui.selectWorkspace(id, destination);
       ui.setScreen('projects');
     } catch (error) {
       toast(errMsg(error), 'error');
@@ -268,11 +284,7 @@ function CommandBody({ close, openFiles }: { close: () => void; openFiles: () =>
     return {
       key: 'w-' + workspace.id,
       group,
-      run: () => {
-        ui.setCollapsed(workspace.project_id, false);
-        ui.selectWorkspace(workspace.project_id, workspace.id);
-        ui.setScreen('projects');
-      },
+      run: () => void openProjectDestination(workspace.project_id, workspace.id),
       node: <><Folder className="size-4 shrink-0 text-muted-foreground" />
         <ResultText title={workspace.name ?? 'New workspace'} detail={name} /></>,
     };
@@ -301,11 +313,9 @@ function CommandBody({ close, openFiles }: { close: () => void; openFiles: () =>
       entries.push({
         key: 'p-' + p.id,
         group: 'Projects',
-        run: () => {
-          ui.setScreen('projects');
-          ui.setCollapsed(p.id, false);
-          if (p.id !== projectId) ui.selectWorkspace(p.id, availableWorkspaces.find((w) => w.project_id === p.id)?.id ?? null);
-        },
+        run: () => void openProjectDestination(
+          p.id, p.id === projectId ? workspaceId : availableWorkspaces.find((w) => w.project_id === p.id)?.id ?? null,
+        ),
         node: <><Folders className="size-4 shrink-0 text-muted-foreground" />
           <ResultText title={p.name} detail={pathLabel(p.path)} /></>,
       });

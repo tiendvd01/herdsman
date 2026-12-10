@@ -28,8 +28,9 @@ pub async fn import_startup_worktrees(st: &AppState) -> AppResult<()> {
 }
 
 #[tauri::command]
-pub fn project_list(st: St<'_>, removed: Option<bool>) -> AppResult<Vec<Project>> {
-    store::project_list_by_status(&st.db.lock(), removed.unwrap_or(false))
+pub fn project_list(st: St<'_>, removed: Option<bool>, include_closed: Option<bool>) -> AppResult<Vec<Project>> {
+    let status = if include_closed.unwrap_or(false) { None } else { Some(removed.unwrap_or(false)) };
+    store::project_list_by_status(&st.db.lock(), status)
 }
 
 #[tauri::command]
@@ -91,8 +92,10 @@ async fn kill_live_terminals(st: &AppState, label: &str, id: &str) -> AppResult<
 // ───────────────────────────── Workspace (F11) ─────────────────────────────
 
 #[tauri::command]
-pub fn workspace_list(st: St<'_>, project_id: Option<String>, include_archived: Option<bool>) -> AppResult<Vec<Workspace>> {
-    store::workspace_list(&st.db.lock(), project_id.as_deref(), include_archived.unwrap_or(false))
+pub fn workspace_list(st: St<'_>, project_id: Option<String>, include_archived: Option<bool>, include_closed: Option<bool>) -> AppResult<Vec<Workspace>> {
+    store::workspace_list_with_closed_projects(
+        &st.db.lock(), project_id.as_deref(), include_archived.unwrap_or(false), include_closed.unwrap_or(false),
+    )
 }
 
 #[derive(Deserialize)]

@@ -5,9 +5,9 @@ import { Alert, AlertDescription } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogFooter, DialogHeader } from '@/components/ui/dialog';
 import { Label, NativeSelect } from '@/components/ui/input';
-import { createWorkspaceSession, openStoredSession } from '@/lib/actions';
+import { createWorkspaceSession, openStoredSession, reopenSavedProject } from '@/lib/actions';
 import { api, errMsg } from '@/lib/api';
-import { qk, useProjects } from '@/lib/queries';
+import { qk, useGitHubProjects } from '@/lib/queries';
 import { useFileStore } from '@/stores/useFileStore';
 import { useUiStore } from '@/stores/useUiStore';
 
@@ -35,12 +35,12 @@ export function CheckWithAiDialog({
   const currentWorkspace = useUiStore((state) => state.workspaceId);
   const currentProject = useUiStore((state) => state.projectId);
   const qc = useQueryClient();
-  const projects = useProjects();
+  const projects = useGitHubProjects();
   const workspaces = useQuery({
-    queryKey: projectId ? qk.workspaces(projectId) : [...qk.allWorkspaces, 'active'],
-    queryFn: () => api.workspaceList(projectId),
+    queryKey: [...qk.allWorkspaces, 'check-with-ai', projectId],
+    queryFn: () => api.workspaceList(projectId, false, true),
   });
-  const projectOptions = projects.data?.filter((project) => !project.missing) ?? [];
+  const projectOptions = projects.data ?? [];
   const [chosenProject, setChosenProject] = useState<string>();
   const project = projectOptions.find(({ id }) => id === (chosenProject ?? projectId ?? currentProject))
     ?? (chosenProject === undefined && projectOptions.length === 1 ? projectOptions[0] : undefined);
@@ -68,6 +68,7 @@ export function CheckWithAiDialog({
     setFailure(undefined);
     try {
       const prompt = await getPrompt();
+      if (project?.closed) await reopenSavedProject(qc, project.id);
       if (createNew) {
         const created = await api.workspaceCreate({
           projectId: project!.id, name: `${action} ${repository} #${number}`, dir: { kind: 'project' }, engine,

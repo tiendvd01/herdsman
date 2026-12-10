@@ -76,6 +76,7 @@ export function MessageList({ sessionId, workspaceId, working, agentName, transc
     previousConversation.current = { sessionId, rows: conversation, hasStreamText };
   }, [sessionId, conversation, hasStreamText]);
   const parentRef = useRef<HTMLDivElement>(null);
+  const innerRef = useRef<HTMLDivElement>(null);
   const { stick, awayFromLatest, updateScroll, followLatest, restoreScroll } = useMessageScroller(parentRef);
   const [selection, setSelection] = useState<ImageSelection | null>(null);
   const fileRequest = useRef(0);
@@ -88,11 +89,6 @@ export function MessageList({ sessionId, workspaceId, working, agentName, transc
     });
   }, [sessionId]);
   const previewScrollTop = useRef<number | null>(null);
-  const selectImage = useCallback((image: ImageSelection) => {
-    previewScrollTop.current = parentRef.current?.scrollTop ?? 0;
-    stick.current = false;
-    setSelection(image);
-  }, []);
   function closeImage() {
     const el = parentRef.current;
     if (el && previewScrollTop.current !== null) {
@@ -118,6 +114,15 @@ export function MessageList({ sessionId, workspaceId, working, agentName, transc
     }
     return undefined;
   });
+  // Keep the restored row steady as lazy content settles, until the reader navigates.
+  const readingAnchor = useRef(initialOffset === undefined ? undefined : savedScroll);
+  const releaseReadingAnchor = () => { readingAnchor.current = undefined; };
+  const selectImage = useCallback((image: ImageSelection) => {
+    readingAnchor.current = undefined;
+    previewScrollTop.current = parentRef.current?.scrollTop ?? 0;
+    stick.current = false;
+    setSelection(image);
+  }, []);
 
   const v = useVirtualizer({
     count: total,
@@ -129,9 +134,26 @@ export function MessageList({ sessionId, workspaceId, working, agentName, transc
     overscan: 6,
   });
 
+  const alignReadingAnchor = useCallback(() => {
+    const anchor = readingAnchor.current;
+    const viewport = parentRef.current;
+    if (!anchor || !viewport?.clientHeight) return;
+    const item = v.getVirtualItems().find(({ key }) => key === anchor.key);
+    if (!item) return;
+    const row = innerRef.current?.querySelector<HTMLElement>(`:scope > [data-index="${item.index}"]`);
+    if (!row) return;
+    const frameTop = viewport.getBoundingClientRect().top + viewport.clientTop;
+    const rect = row.getBoundingClientRect();
+    const offset = Math.min(anchor.offset, Math.max(0, rect.height - 1));
+    const delta = rect.top - frameTop + offset;
+    if (Math.abs(delta) >= 1) viewport.scrollTop += delta;
+    restoreScroll(viewport);
+  }, [restoreScroll, v]);
+
   useLayoutEffect(() => {
     const viewport = parentRef.current;
-    if (!workspaceId || !viewport) return;
+    const content = innerRef.current;
+    if (!workspaceId || !viewport || !content) return;
     const entry = {};
     sessionScroll.set(sessionId, entry);
     if (initialOffset !== undefined) restoreScroll(viewport);
@@ -143,6 +165,20 @@ export function MessageList({ sessionId, workspaceId, working, agentName, transc
         return;
       }
       const top = Math.max(0, previewScrollTop.current ?? viewport.scrollTop);
+      const frameTop = viewport.getBoundingClientRect().top + viewport.clientTop;
+      if (previewScrollTop.current === null) {
+        for (const row of content.children) {
+          const rect = row.getBoundingClientRect();
+          if (rect.bottom <= frameTop) continue;
+          if (rect.top >= frameTop + viewport.clientHeight) break;
+          saveSessionScroll(sessionId, {
+            key: v.options.getItemKey(Number(row.getAttribute('data-index'))),
+            offset: Math.max(0, frameTop - rect.top),
+            measurements: v.takeSnapshot(),
+          });
+          return;
+        }
+      }
       const row = v.getVirtualItemForOffset(top);
       if (row) {
         saveSessionScroll(sessionId, { key: row.key, offset: top - row.start, measurements: v.takeSnapshot() });
@@ -151,6 +187,7 @@ export function MessageList({ sessionId, workspaceId, working, agentName, transc
       }
     };
   }, [initialOffset, restoreScroll, sessionId, stick, v, workspaceId]);
+  useLayoutEffect(alignReadingAnchor);
 
   const [finding, setFinding] = useState(false);
   const [query, setQuery] = useState('');
@@ -189,28 +226,39 @@ export function MessageList({ sessionId, workspaceId, working, agentName, transc
   const occurrence = matches[currentMatch]?.occurrence;
   useLayoutEffect(() => {
     if (matchRow === undefined) return;
+    readingAnchor.current = undefined;
     stick.current = false;
     v.scrollToIndex(matchRow, { align: 'center' });
   }, [matchRow, query, stick, v]);
 
   // Follow structural changes. Live text growth is handled by measurement below.
   const transcriptStreamLength = transcript?.streaming?.text.length;
+  const pinToLatest = useCallback(() => {
+    const viewport = parentRef.current;
+    if (viewport && viewport.scrollHeight - viewport.scrollTop - viewport.clientHeight > 1) v.scrollToEnd();
+  }, [v]);
   useEffect(() => {
-    if (stick.current) v.scrollToIndex(total - 1, { align: 'end' });
-  }, [total, transcriptStreamLength, v]);
-  // Rows grow after measuring (diagrams, charts render lazily): keep pinned to the bottom.
-  const innerRef = useRef<HTMLDivElement>(null);
+    if (!stick.current) return;
+    if (workspaceId) pinToLatest();
+    else v.scrollToIndex(total - 1, { align: 'end' });
+  }, [total, transcriptStreamLength, pinToLatest, stick, v, workspaceId]);
+  // Lazy content can change the geometry after the initial virtualizer estimates.
   useEffect(() => {
     const inner = innerRef.current;
     const el = parentRef.current;
     if (!inner || !el || typeof ResizeObserver === 'undefined') return;
     const ro = new ResizeObserver(() => {
-      if (stick.current) el.scrollTop = el.scrollHeight;
+      if (stick.current) {
+        if (workspaceId) pinToLatest();
+        else el.scrollTop = el.scrollHeight;
+      } else {
+        alignReadingAnchor();
+      }
     });
     ro.observe(inner);
     ro.observe(el);
     return () => ro.disconnect();
-  }, []);
+  }, [alignReadingAnchor, pinToLatest, stick, workspaceId]);
 
   const rows = v.getVirtualItems();
   const matchMounted = rows.some((row) => row.index === matchRow);
@@ -289,6 +337,7 @@ export function MessageList({ sessionId, workspaceId, working, agentName, transc
             className="pointer-events-auto w-full justify-start"
             title="Jump to user message"
             onClick={() => {
+              releaseReadingAnchor();
               const el = parentRef.current;
               if (el) {
                 updateScroll(el);
@@ -309,8 +358,12 @@ export function MessageList({ sessionId, workspaceId, working, agentName, transc
       <MessageScrollerViewport
         ref={parentRef}
         aria-label={transcript ? 'Subagent conversation' : 'Conversation'}
+        onWheel={releaseReadingAnchor}
+        onPointerDown={releaseReadingAnchor}
+        onKeyDown={releaseReadingAnchor}
         onScroll={(e) => {
           updatePreview();
+          if (readingAnchor.current) restoreScroll(e.currentTarget);
           if (previewScrollTop.current === null) updateScroll(e.currentTarget);
         }}
       >
@@ -369,8 +422,10 @@ export function MessageList({ sessionId, workspaceId, working, agentName, transc
       </MessageScrollerViewport>
       {awayFromLatest && (
         <MessageScrollerButton onClick={() => {
+          releaseReadingAnchor();
           followLatest();
-          v.scrollToIndex(total - 1, { align: 'end' });
+          if (workspaceId) pinToLatest();
+          else v.scrollToIndex(total - 1, { align: 'end' });
         }} />
       )}
     </MessageScroller>

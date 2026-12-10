@@ -78,7 +78,7 @@ async fn search_claude(
 ) -> AppResult<ClaudeHistory> {
     let (workspaces, projects, sessions) = {
         let db = st.db.lock();
-        (store::workspace_list(&db, None, include_archived)?, store::project_list(&db)?, store::session_all(&db)?)
+        (store::workspace_list_with_closed_projects(&db, None, include_archived, true)?, store::project_list_by_status(&db, None)?, store::session_all(&db)?)
     };
     let hits = tokio::task::spawn_blocking(move || {
         let workspaces_by_id: HashMap<_, _> = workspaces.iter().map(|w| (w.id.as_str(), w)).collect();
@@ -190,8 +190,8 @@ pub async fn history_stored(st: St<'_>, query: String, workspace_id: Option<Stri
 }
 
 fn stored_history(db: &rusqlite::Connection, query: &str, workspace_id: Option<&str>) -> AppResult<Vec<StoredHistoryEntry>> {
-    let projects = store::project_list(db)?.into_iter().map(|project| (project.id, project.name)).collect::<HashMap<_, _>>();
-    let workspaces = store::workspace_list(db, None, true)?.into_iter()
+    let projects = store::project_list_by_status(db, None)?.into_iter().map(|project| (project.id, project.name)).collect::<HashMap<_, _>>();
+    let workspaces = store::workspace_list_with_closed_projects(db, None, true, true)?.into_iter()
         .filter(|ws| workspace_id.is_none_or(|id| ws.id == id))
         .map(|ws| (ws.id.clone(), ws)).collect::<HashMap<_, _>>();
     let matches = if query.trim().is_empty() {
@@ -356,13 +356,13 @@ fn import_claude(
 fn workspace_for_dir(
     tx: &rusqlite::Connection, workspace_id: Option<&str>, work_dir: &str, title: &str, project_name: Option<&str>,
 ) -> AppResult<Workspace> {
-    let locations = store::workspace_list(tx, None, true)?;
+    let locations = store::workspace_list_with_closed_projects(tx, None, true, true)?;
     if let Some(ws) = locations.iter()
         .find(|ws| Some(ws.id.as_str()) == workspace_id && ws.deleted_at.is_none() && ws.work_dir == work_dir) {
         return Ok(ws.clone());
     }
     let matching_project = locations.iter().find(|ws| ws.work_dir == work_dir).map(|ws| &ws.project_id);
-    let project = match store::project_list(tx)?.into_iter()
+    let project = match store::project_list_by_status(tx, None)?.into_iter()
         .find(|p| p.path == work_dir || Some(&p.id) == matching_project) {
         Some(project) => project,
         None => {
@@ -743,6 +743,11 @@ mod retained_session_tests {
         assert!(stored_history(&db, "historical", Some(&active.id)).unwrap().is_empty());
         assert!(stored_history(&db, "historical", None).unwrap()[0].snippet.as_deref().unwrap().contains("[[historical]]"));
         assert_eq!(stored_history(&db, "archived", None).unwrap()[0].session.id, old.id);
+
+        store::project_delete(&db, &project.id).unwrap();
+        assert!(store::project_list(&db).unwrap().is_empty());
+        assert_eq!(stored_history(&db, "", None).unwrap().len(), 2);
+        assert_eq!(stored_history(&db, "historical", None).unwrap()[0].session.id, old.id);
     }
 
     #[test]

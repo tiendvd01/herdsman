@@ -2,7 +2,7 @@
 import { isTauri } from '@tauri-apps/api/core';
 import type { QueryClient } from '@tanstack/react-query';
 import { api, errMsg } from './api';
-import { qk } from './queries';
+import { qk, savedProjectsQuery } from './queries';
 import type { ClaudeHit, Engine, Session, Workspace } from './types';
 import { useUiStore, type Theme } from '@/stores/useUiStore';
 import { toast } from '@/components/ui/toast';
@@ -48,7 +48,26 @@ export async function createSession(qc: QueryClient, workspaceId: string, engine
   }
 }
 
-export async function openStoredSession(qc: QueryClient, { workspace, session }: { workspace: Workspace; session: Session }) {
+export async function reopenSavedProject(qc: QueryClient, id: string) {
+  await api.projectRestore(id);
+  await Promise.all([
+    qc.invalidateQueries({ queryKey: qk.projects }),
+    qc.invalidateQueries({ queryKey: qk.allWorkspaces }),
+  ]);
+}
+
+type StoredSession = { workspace: Workspace; session: Session };
+
+export async function openHistorySession(qc: QueryClient, entry: StoredSession) {
+  const projectId = entry.workspace.project_id;
+  const projects = await qc.fetchQuery(savedProjectsQuery);
+  if (projects.some((project) => project.id === projectId && project.closed)) {
+    await reopenSavedProject(qc, projectId);
+  }
+  await openStoredSession(qc, entry);
+}
+
+export async function openStoredSession(qc: QueryClient, { workspace, session }: StoredSession) {
   const { id, project_id: projectId } = workspace;
   const ui = useUiStore.getState();
   qc.setQueryData<Workspace[]>(qk.workspaces(projectId, true), (old) =>
@@ -72,7 +91,7 @@ export async function openStoredSession(qc: QueryClient, { workspace, session }:
 
 export async function openClaudeConversation(qc: QueryClient, hit: ClaudeHit) {
   try {
-    await openStoredSession(qc, await api.claudeOpen(hit.claude_session_id, hit.workspace_id ?? undefined));
+    await openHistorySession(qc, await api.claudeOpen(hit.claude_session_id, hit.workspace_id ?? undefined));
   } catch (e) {
     toast(errMsg(e), 'error');
   }

@@ -1,5 +1,4 @@
 import { TooltipProvider } from '@/components/ui/tooltip';
-import { Toaster } from '@/components/ui/toast';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -7,6 +6,7 @@ import { CommandDialog } from '@/components/command/CommandDialog';
 import { Sidebar } from '@/components/layout/Sidebar';
 import { openOriginal } from '@/components/layout/PullRequests';
 import { api } from '@/lib/api';
+import { qk } from '@/lib/queries';
 import { useFileStore } from '@/stores/useFileStore';
 import { HomeDirectory } from '@/lib/homePath';
 import { IS_MAC } from '@/lib/platform';
@@ -136,34 +136,88 @@ function openRecentProjects() {
   return within(screen.getByRole('dialog', { name: 'Recent projects' }));
 }
 
-it('searches, opens and quickly removes projects from the sidebar picker', async () => {
+it('finds saved sessions for a closed project and reopens the project when selected', async () => {
+  let closed = true;
+  vi.mocked(api.projectList).mockImplementation(async (includeClosed) =>
+    includeClosed ? [projects[0], { ...projects[1], closed }] : closed ? [projects[0]] : projects);
+  vi.mocked(api.projectRestore).mockImplementation(async () => {
+    closed = false;
+    return projects[1];
+  });
+  vi.mocked(api.sessionGet).mockResolvedValue({ status: 'idle' } as Session);
+  useUiStore.getState().selectWorkspace('', null);
+  const input = openPalette(true);
+  fireEvent.change(input, { target: { value: 'Shared content' } });
+
+  const hit = await screen.findByText('Session w3');
+  expect(screen.queryByRole('button', { name: 'Close Remote', hidden: true })).toBeNull();
+  fireEvent.click(hit);
+  await waitFor(() => expect(useUiStore.getState()).toMatchObject({ projectId: 'p2', workspaceId: 'w3' }));
+  expect(api.projectRestore).toHaveBeenCalledWith('p2');
+  expect(await screen.findByRole('button', { name: 'Close Remote' })).toBeTruthy();
+});
+
+it('focuses the project immediately above the closed project in sidebar order', async () => {
+  const remaining = [projects[1], { ...projects[0], id: 'p3', name: 'Third' }];
+  vi.mocked(api.projectList).mockResolvedValue([projects[0], ...remaining]);
+  vi.mocked(api.projectDelete).mockImplementation(async () => {
+    vi.mocked(api.projectList).mockResolvedValue(remaining);
+  });
+  const orderKey = 'herdsman.navigation-order:projects';
+  localStorage.setItem(orderKey, JSON.stringify(['p2', 'p1', 'p3']));
+  const client = new QueryClient();
+  const view = render(<QueryClientProvider client={client}><TooltipProvider>
+    <Sidebar />
+  </TooltipProvider></QueryClientProvider>);
+
+  try {
+    await waitFor(() => expect(client.getQueryData(qk.workspaces('p2', true))).toBeDefined());
+    fireEvent.click(screen.getByRole('button', { name: 'Close Local' }));
+    await waitFor(() => expect(useUiStore.getState()).toMatchObject({ projectId: 'p2', workspaceId: 'w3' }));
+  } finally {
+    view.unmount();
+    localStorage.removeItem(orderKey);
+  }
+});
+
+it('closes a sidebar project and reopens it from Recent Projects', async () => {
+  vi.mocked(api.removedProjects).mockResolvedValue([]);
   vi.mocked(api.projectDelete).mockImplementation(async () => {
     vi.mocked(api.projectList).mockResolvedValue([projects[0]]);
     vi.mocked(api.removedProjects).mockResolvedValue([projects[1]]);
   });
+  vi.mocked(api.projectRestore).mockImplementation(async () => {
+    vi.mocked(api.projectList).mockResolvedValue(projects);
+    vi.mocked(api.removedProjects).mockResolvedValue([]);
+    return projects[1];
+  });
   render(<QueryClientProvider client={new QueryClient()}><TooltipProvider>
     <Sidebar />
-    <Toaster />
   </TooltipProvider></QueryClientProvider>);
 
   let picker = openRecentProjects();
-  expect(screen.queryByRole('dialog', { name: 'Projects' })).toBeNull();
-  await picker.findByRole('button', { name: 'Local' });
-  fireEvent.change(picker.getByRole('textbox', { name: 'Search projects' }), { target: { value: '/remote' } });
+  expect(await picker.findByText('No closed projects')).toBeTruthy();
+  fireEvent.keyDown(picker.getByRole('textbox'), { key: 'Escape' });
+  const sidebar = within(screen.getByRole('navigation', { name: 'Projects' }));
+  fireEvent.click(await sidebar.findByRole('button', { name: 'Close Remote' }));
+  await waitFor(() => expect(sidebar.queryByRole('button', { name: 'Close Remote' })).toBeNull());
+  expect(api.projectDelete).toHaveBeenCalledWith('p2', false);
+
+  picker = openRecentProjects();
+  await picker.findByRole('button', { name: 'Remote' });
   expect(picker.queryByRole('button', { name: 'Local' })).toBeNull();
+  expect(picker.queryByRole('button', { name: /^(Close|Remove) / })).toBeNull();
+  fireEvent.change(picker.getByRole('textbox', { name: 'Search projects' }), { target: { value: '/local' } });
+  expect(picker.getByText('No matching projects')).toBeTruthy();
+  fireEvent.change(picker.getByRole('textbox', { name: 'Search projects' }), { target: { value: '/remote' } });
   fireEvent.click(picker.getByRole('button', { name: 'Remote' }));
+  await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Recent projects' })).toBeNull());
+  expect(await sidebar.findByRole('button', { name: 'Close Remote' })).toBeTruthy();
+  expect(api.projectRestore).toHaveBeenCalledWith('p2');
   expect(useUiStore.getState().projectId).toBe('p2');
 
   picker = openRecentProjects();
-  expect(picker.getAllByRole('listitem')[0].textContent).toBe('Remote');
-  fireEvent.click(picker.getByRole('button', { name: 'Remove Remote' }));
-  await waitFor(() => expect(picker.queryByRole('button', { name: 'Remove Remote' })).toBeNull());
-  expect(api.projectDelete).toHaveBeenCalledWith('p2', false);
-  expect(useUiStore.getState().workspaceId).toBeNull();
-  expect(screen.queryByRole('alertdialog')).toBeNull();
-  expect(screen.queryByText('Removed project Remote')).toBeNull();
-  fireEvent.click(picker.getByRole('button', { name: 'Add project' }));
-  expect(await screen.findByRole('button', { name: 'Restore Remote' })).toBeTruthy();
+  expect(await picker.findByText('No closed projects')).toBeTruthy();
 });
 
 it('manages saved projects from the sidebar and requires confirmation to delete', async () => {

@@ -10,7 +10,7 @@ import { Empty, EmptyDescription, EmptyMedia } from '@/components/ui/empty';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { toast } from '@/components/ui/toast';
 import { errCode, errMsg } from '@/lib/api';
-import { useProjects } from '@/lib/queries';
+import { useGitHubProjects } from '@/lib/queries';
 import { useUiStore } from '@/stores/useUiStore';
 import { PullRequestStatusChip, pullRequestDetailKey } from './PullRequestActivity';
 import { PullRequestDetails, PullRequestUpdated, pullRequestProgress, type PullRequest } from './PullRequestDetails';
@@ -103,7 +103,7 @@ export async function openOriginal(repository: string, number: number) {
 }
 
 export function usePullRequests() {
-  const projectQuery = useProjects();
+  const projectQuery = useGitHubProjects();
   const { data: projects = [], isSuccess } = projectQuery;
   const githubAccount = useUiStore((s) => s.githubAccount);
   const accountQueryKey = [...queryKey, githubAccount] as const;
@@ -134,10 +134,10 @@ export function usePullRequests() {
     gcTime: 0,
     retry: false,
   });
-  const projectIds = projects.map((project) => project.id).sort().join(',');
+  const projectRepositories = projects.map(({ id, repository }) => `${id}:${repository}`).sort().join(',');
   useEffect(() => {
     if (isSuccess && isTauri()) void client.invalidateQueries({ queryKey });
-  }, [projectIds, isSuccess, client]);
+  }, [projectRepositories, isSuccess, client]);
 
   useEffect(() => {
     setTarget(undefined);
@@ -322,7 +322,10 @@ export function usePullRequests() {
     stale,
     summaryUpdatedAt: query.dataUpdatedAt,
     loading: query.isFetching,
-    refresh: () => void query.refetch(),
+    refresh: () => {
+      void projectQuery.refetch();
+      void query.refetch();
+    },
   };
 }
 
@@ -461,11 +464,11 @@ export function PullRequestsView({ tracker }: { tracker: Tracker }) {
               {tracker.projectQuery.isError && (
                 <Alert variant="destructive"><AlertDescription>Could not load projects.</AlertDescription></Alert>
               )}
-              {tracker.projectQuery.isPending && <p role="status" className="text-sm text-muted-foreground">Loading projects…</p>}
+              {desktop && tracker.projectQuery.isPending && <p role="status" className="text-sm text-muted-foreground">Loading projects…</p>}
               {!tracker.projectQuery.isPending && !tracker.projectQuery.isError && projectLists.length === 0 && (
-                <Empty><EmptyMedia><GitPullRequest /></EmptyMedia><EmptyDescription>Add a project in Projects to see its pull requests.</EmptyDescription></Empty>
+                <Empty><EmptyMedia><GitPullRequest /></EmptyMedia><EmptyDescription>Add a project with a GitHub origin to see its pull requests.</EmptyDescription></Empty>
               )}
-              {!desktop && projectLists.length > 0 && (
+              {!desktop && (
                 <Empty><EmptyMedia><GitPullRequest /></EmptyMedia><EmptyDescription>Pull requests are available in the desktop app.</EmptyDescription></Empty>
               )}
               {canShowSnapshot && view !== 'notifications' && projectLists.map(({ id, name, current }) => {

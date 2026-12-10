@@ -9,7 +9,7 @@ import { Input } from '@/components/ui/input';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Spinner } from '@/components/ui/spinner';
 import { TruncatedText } from '@/components/ui/truncated-text';
-import { openStoredSession } from '@/lib/actions';
+import { openHistorySession } from '@/lib/actions';
 import { api, errMsg } from '@/lib/api';
 import { qk } from '@/lib/queries';
 import type { ClaudeHit, CodexHistoryEntry, StoredHistoryEntry } from '@/lib/types';
@@ -141,16 +141,16 @@ export function HistoryPanel({ workspaceId, selectedSessionId, active }: {
         const { workspace, session } = row.stored;
         if (workspace.deleted_at != null) {
           // A deleted workspace opens read-only; rehome so the session can resume.
-          await openStoredSession(qc, await api.sessionRehome(session.id));
+          await openHistorySession(qc, await api.sessionRehome(session.id));
         } else {
           const status = useUiStore.getState().statuses[session.id]?.state ?? session.status;
-          await openStoredSession(qc, { workspace, session: { ...session, status } });
+          await openHistorySession(qc, { workspace, session: { ...session, status } });
         }
       } else if (row.claude) {
-        await openStoredSession(qc, await api.claudeOpen(row.claude.claude_session_id, row.claude.workspace_id ?? undefined));
+        await openHistorySession(qc, await api.claudeOpen(row.claude.claude_session_id, row.claude.workspace_id ?? undefined));
         void qc.invalidateQueries({ queryKey: ['history-claude'] });
       } else if (row.codex) {
-        await openStoredSession(qc, await api.codexHistoryOpen(row.codex.id, row.codex.cwd, codexHistoryTitle(row.codex), workspaceId ?? undefined));
+        await openHistorySession(qc, await api.codexHistoryOpen(row.codex.id, row.codex.cwd, codexHistoryTitle(row.codex), workspaceId ?? undefined));
         void qc.invalidateQueries({ queryKey: qk.historySessions });
       }
     } catch (error) {

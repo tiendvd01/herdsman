@@ -31,7 +31,12 @@ vi.mock('@/lib/queries', async (importOriginal) => ({
   ...await importOriginal<typeof import('@/lib/queries')>(),
   useWorkspaces: () => ({ data: [] }),
   useAppInfo: () => ({ data: { hc_connected: true, node_path: '/bin/node' } }),
-  useProjects: () => ({ data: [{ id: 'a', name: 'Project A' }, { id: 'b', name: 'Project B' }], isSuccess: true }),
+  useSavedProjects: () => ({ data: [
+    { id: 'a', name: 'Project A' }, { id: 'b', name: 'Project B', closed: true }, { id: 'c', name: 'Local Folder' },
+  ], isSuccess: true }),
+  useGitHubProjects: () => ({ data: [
+    { id: 'a', name: 'Project A', repository: 'me/a' }, { id: 'b', name: 'Project B', repository: 'me/b', closed: true },
+  ], isSuccess: true, refetch: async () => {} }),
 }));
 
 afterEach(() => {
@@ -245,6 +250,7 @@ it('keeps module headings in main and shows the Settings heading once', () => {
   const picker = within(screen.getByRole('navigation', { name: 'Select project' }));
   expect(picker.getByRole('button', { name: 'Project A', current: true })).toBeTruthy();
   expect(picker.queryByRole('button', { name: 'All projects' })).toBeNull();
+  expect(picker.getByRole('button', { name: 'Local Folder' })).toBeTruthy();
   fireEvent.click(picker.getByRole('button', { name: 'Project B' }));
   expect(screen.getByRole('main').contains(screen.getByText('Project skill configuration: b'))).toBe(true);
   expect(useUiStore.getState().workspaceId).toBe('workspace-a');
@@ -252,6 +258,7 @@ it('keeps module headings in main and shows the Settings heading once', () => {
 
   const skillsHeader = screen.getByRole('heading', { name: 'Skills' }).closest('header');
   fireEvent.click(screen.getByRole('button', { name: 'Pull Requests' }));
+  expect(screen.queryByRole('button', { name: 'Local Folder' })).toBeNull();
   const pullRequests = screen.getByRole('region', { name: 'Pull Requests' });
   const pullRequestsHeader = within(pullRequests).getByRole('heading', { name: 'Pull Requests' }).closest('header');
   expect(pullRequestsHeader?.className).toBe(skillsHeader?.className);
@@ -700,7 +707,7 @@ it.each([
       expect(prompt).toContain('src/save.ts:9');
       expect(prompt).not.toContain('Already addressed.');
     }
-    expect(native.invoke).toHaveBeenCalledWith('workspace_list', { projectId: 'a', includeArchived: false });
+    expect(native.invoke).toHaveBeenCalledWith('workspace_list', { projectId: 'a', includeArchived: false, includeClosed: true });
     expect(useUiStore.getState().sessionByWorkspace['feature-workspace']).toBe('pr-check');
     expect(native.invoke.mock.calls.some(([command]) => command === 'session_prompt')).toBe(false);
   } finally {

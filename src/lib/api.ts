@@ -334,15 +334,16 @@ export const api = {
     invoke<void>('mcp_project_toggle', { projectId, serverId, enabled }),
   mcpNativeToggle: (projectId: string, name: string, enabled: boolean) =>
     invoke<void>('mcp_native_toggle', { projectId, name, enabled }),
-  projectList: () => invoke<Project[]>('project_list'),
+  projectList: (includeClosed = false) => invoke<Project[]>('project_list', includeClosed ? { includeClosed } : undefined),
+  githubProjects: () => invoke<(Project & { repository: string })[]>('github_projects'),
   removedProjects: () => invoke<Project[]>('project_list', { removed: true }),
   projectAdd: (path: string) => invoke<Project>('project_add', { path }),
   projectRestore: (id: string) => invoke<Project>('project_restore', { id }),
   projectRename: (id: string, name: string) => invoke<Project>('project_rename', { id, name }),
   projectDelete: (id: string, permanent = false) => invoke<void>('project_delete', { id, confirm: true, permanent }),
 
-  workspaceList: (projectId?: string, includeArchived = false) =>
-    invoke<Workspace[]>('workspace_list', { projectId, includeArchived }),
+  workspaceList: (projectId?: string, includeArchived = false, includeClosed = false) =>
+    invoke<Workspace[]>('workspace_list', { projectId, includeArchived, ...(includeClosed && { includeClosed }) }),
   projectCodegraphStatus: (projectId: string) =>
     invoke<ProjectCodegraphStatus>('project_codegraph_status', { projectId }),
   projectCodegraphRun: (projectId: string, action: ProjectCodegraphAction) =>

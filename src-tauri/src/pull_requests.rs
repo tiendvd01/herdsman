@@ -598,6 +598,29 @@ fn now() -> String {
         .to_string()
 }
 
+#[derive(Serialize)]
+pub struct GitHubProject {
+    #[serde(flatten)]
+    project: store::Project,
+    repository: String,
+}
+
+async fn discover_projects(st: &AppState) -> AppResult<Vec<GitHubProject>> {
+    let projects = store::project_list_by_status(&st.db.lock(), None)?;
+    let mut repositories = Vec::new();
+    for project in projects.into_iter().filter(|project| !project.missing) {
+        if let Some(repository) = discover(&project.path).await {
+            repositories.push(GitHubProject { project, repository });
+        }
+    }
+    Ok(repositories)
+}
+
+#[tauri::command]
+pub async fn github_projects(st: State<'_, Arc<AppState>>) -> AppResult<Vec<GitHubProject>> {
+    discover_projects(&st).await
+}
+
 #[tauri::command]
 pub async fn pull_requests_refresh(
     st: State<'_, Arc<AppState>>,
@@ -605,27 +628,14 @@ pub async fn pull_requests_refresh(
     github_account: Option<String>,
 ) -> AppResult<Value> {
     let _guard = tracker.0.lock().await;
-    let projects = store::project_list(&st.db.lock())?;
-    if projects.is_empty() {
-        return Ok(serde_json::json!({"projects": {}, "notifications": []}));
-    }
     let mut groups = BTreeMap::<String, Vec<_>>::new();
-    let mut results = serde_json::Map::new();
-    for project in projects {
-        if let Some(repo) = discover(&project.path).await {
-            groups.entry(repo).or_default().push(project);
-        } else {
-            results.insert(
-                project.id,
-                serde_json::json!({
-                    "error": "This project needs a GitHub origin.", "pulls": []
-                }),
-            );
-        }
+    for GitHubProject { project, repository } in discover_projects(&st).await? {
+        groups.entry(repository).or_default().push(project);
     }
     if groups.is_empty() {
-        return Ok(serde_json::json!({"projects": results, "notifications": []}));
+        return Ok(serde_json::json!({"projects": {}, "notifications": []}));
     }
+    let mut results = serde_json::Map::new();
     let gh = github_cli()
         .await?
         .with_account(github_account.as_deref())
@@ -978,7 +988,10 @@ mod tests {
             assert!(command(git).await.unwrap().status.success());
         }
 
+        let path = repo.path().to_str().unwrap();
+        assert!(discover(path).await.is_none());
         git(repo.path(), &["init", "--quiet"]).await;
+        assert!(discover(path).await.is_none());
         git(
             repo.path(),
             &[
@@ -1001,7 +1014,7 @@ mod tests {
         .await;
 
         assert_eq!(
-            discover(repo.path().to_str().unwrap()).await.as_deref(),
+            discover(path).await.as_deref(),
             Some("org/repo")
         );
     }

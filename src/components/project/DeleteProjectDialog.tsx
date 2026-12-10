@@ -14,11 +14,11 @@ export function DeleteProjectDialog({ project, open, onOpenChange, permanent = f
       open={open}
       onOpenChange={(next) => { if (!busy) onOpenChange(next); }}
       busy={busy}
-      title={permanent ? `Permanently delete “${project.name}”?` : `Remove project “${project.name}” from Herdsman?`}
+      title={permanent ? `Permanently delete “${project.name}”?` : `Close project “${project.name}”?`}
       description={permanent
         ? 'Running processes will be stopped. The project, its workspaces, and session history will be deleted from Herdsman. Project files and worktree folders stay on disk.'
-        : 'This hides the project from the sidebar. You can bring it back from + Projects with its workspaces and session history.'}
-      confirmLabel={permanent ? 'Delete permanently' : 'Remove'}
+        : 'The project will stay in Herdsman. You can reopen it in the sidebar from Recent Projects.'}
+      confirmLabel={permanent ? 'Delete permanently' : 'Close project'}
       destructive={permanent}
       onConfirm={async () => {
         setBusy(true);
@@ -28,7 +28,7 @@ export function DeleteProjectDialog({ project, open, onOpenChange, permanent = f
           if (ui.projectId === project.id) ui.selectWorkspace('', null);
           qc.invalidateQueries();
           onOpenChange(false);
-          toast(`${permanent ? 'Deleted' : 'Removed'} project ${project.name}`);
+          toast(`${permanent ? 'Deleted' : 'Closed'} project ${project.name}`);
         } catch (e) {
           toast(errMsg(e), 'error');
         } finally {

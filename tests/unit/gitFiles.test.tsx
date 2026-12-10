@@ -20,6 +20,7 @@ import { useUiStore } from '@/stores/useUiStore';
 vi.mock('@/lib/api', () => ({
   api: {
     projectList: vi.fn(), filesChanged: vi.fn(), fileDiff: vi.fn(), gitHistory: vi.fn(async () => null),
+    removedProjects: vi.fn(async () => []),
     commitChanges: vi.fn(), commitFileDiff: vi.fn(), branchChanges: vi.fn(), branchFileDiff: vi.fn(), projectCheckout: vi.fn(),
     gitBranches: vi.fn(), projectSwitchBranch: vi.fn(),
     sessionOpen: vi.fn(async () => {}), sessionCloseView: vi.fn(async () => {}),

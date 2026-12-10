@@ -11,6 +11,7 @@ export interface Project {
   sort: number;
   created_at: number;
   missing: boolean;
+  closed?: boolean;
 }
 
 export interface Workspace {
