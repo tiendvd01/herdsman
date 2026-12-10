@@ -9,7 +9,7 @@ const result = (is_error = false) => ({ type: 'result', subtype: is_error ? 'err
 const assistant = (model, content = []) => ({ type: 'assistant', message: { model, content } });
 const unavailable = { ...assistant(undefined), error: 'model_not_found' };
 
-function fixture(t, initialModel, respond, controls = {}) {
+function fixture(t, initialModel, respond, controls = {}, options = {}) {
   const events = [];
   const requests = [];
   const changes = [];
@@ -21,6 +21,7 @@ function fixture(t, initialModel, respond, controls = {}) {
     mode: 'ask',
     model: initialModel,
     inheritedModel: !!initialModel,
+    ...options,
     onEngineSession: (id, model) => events.push({ type: 'engine_session', model }),
     onInitialModelSettled: () => {},
     onModelFallback: (model) => events.push({ type: 'model_fallback', model }),
@@ -90,6 +91,62 @@ test('Claude ends a turn the CLI started itself after a task notification', { ti
   assert.deepEqual(s.states, [
     { state: 'idle', kind: 'turn_complete' },
     { state: 'working', kind: undefined },
+    { state: 'idle', kind: 'turn_complete' },
+  ]);
+});
+
+test('Claude stop ends a self-started turn when the CLI never sends its result', { timeout: 3000 }, async (t) => {
+  const start = { type: 'stream_event', parent_tool_use_id: null, event: { type: 'message_start', message: { id: 'm2' } } };
+  let started;
+  const selfStarted = new Promise((resolve) => { started = resolve; });
+  const s = fixture(t, undefined, async function* (_model, turn) {
+    if (turn > 1) {
+      yield { ...result(), uuid: 'r3' };
+      return;
+    }
+    yield { ...result(), uuid: 'r1' };
+    // the CLI answers a background task notification by itself and goes quiet without a result
+    yield start;
+    yield assistant('claude-default');
+    started();
+  }, {}, { interruptGraceMs: 50 });
+  s.engine.prompt('first');
+  await selfStarted;
+  await s.engine.interrupt();
+  await s.waitForTurns(2);
+  assert.equal(s.events.filter((event) => event.type === 'turn_end')[1].interrupted, true);
+  assert.deepEqual(s.states, [
+    { state: 'idle', kind: 'turn_complete' },
+    { state: 'working', kind: undefined },
+    { state: 'idle', kind: undefined },
+  ]);
+  s.engine.prompt('next');
+  await s.waitForTurns(3);
+  assert.deepEqual(s.states.at(-1), { state: 'idle', kind: 'turn_complete' });
+});
+
+test('Claude ignores a late result after stop already ended the turn', { timeout: 3000 }, async (t) => {
+  let release;
+  const late = new Promise((resolve) => { release = resolve; });
+  const s = fixture(t, undefined, async function* (_model, turn) {
+    if (turn === 1) {
+      await late;
+      yield { ...result(), uuid: 'late' };
+      return;
+    }
+    yield { ...result(), uuid: 'r2' };
+  }, {}, { interruptGraceMs: 20 });
+  s.engine.prompt('first');
+  await new Promise((resolve) => setTimeout(resolve, 10));
+  await s.engine.interrupt();
+  await s.waitForTurns(1);
+  release();
+  await new Promise((resolve) => setTimeout(resolve, 30));
+  assert.equal(s.events.filter((event) => event.type === 'turn_end').length, 1);
+  s.engine.prompt('next');
+  await s.waitForTurns(2);
+  assert.deepEqual(s.states, [
+    { state: 'idle', kind: undefined },
     { state: 'idle', kind: 'turn_complete' },
   ]);
 });

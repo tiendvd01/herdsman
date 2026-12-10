@@ -1,0 +1,8 @@
+{
+  "projectId": "7652489188930306525",
+  "title": "Herdsman (from code)",
+  "designSystem": { "assetId": "ec159ceb7be84866a64341371b506b35", "source": ".stitch/DESIGN.md", "theme": "Light" },
+  "screens": [
+    { "title": "/", "screenId": "13111888643399130028", "source": ".stitch/workspace.html", "captured": "http://localhost:1420/?mock" }
+  ]
+}

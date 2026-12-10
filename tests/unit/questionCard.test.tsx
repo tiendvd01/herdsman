@@ -56,3 +56,19 @@ it('skips the request without sending a partial answer', () => {
   fireEvent.click(screen.getByRole('button', { name: 'Skip' }));
   expect(send).toHaveBeenCalledExactlyOnceWith('session', 'skip-request', 'deny', undefined);
 });
+
+it('returns focus to the message box after the skipped card closes, so Esc can still stop the turn', () => {
+  vi.mocked(api.sessionPermission).mockReset().mockResolvedValue(undefined);
+  const composer = document.createElement('textarea');
+  composer.id = 'composer-session';
+  document.body.append(composer);
+  const { unmount } = render(<QuestionCard sessionId="session" requestId="skip-focus" agentName="Agent" questions={[
+    { id: 'first', question: 'Enter a note', options: [], multiSelect: false, isSecret: false },
+  ]} />);
+  const skip = screen.getByRole('button', { name: 'Skip' });
+  skip.focus();
+  fireEvent.click(skip);
+  unmount();
+  expect(document.activeElement).toBe(composer);
+  composer.remove();
+});

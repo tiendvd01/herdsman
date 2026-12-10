@@ -12,6 +12,7 @@ import { toast } from '@/components/ui/toast';
 import { Diff } from '@/components/conversation/Diff';
 import { toolDiff } from '@/components/conversation/lineDiff';
 import { COLUMN } from '@/components/conversation/MessageList';
+import { useComposerFocusOnClose } from './useComposerFocusOnClose';
 
 function askTitle(agent: string, tool: string) {
   if (tool === 'Edit' || tool === 'MultiEdit') return `${agent} wants to edit a file`;
@@ -24,6 +25,7 @@ function askTitle(agent: string, tool: string) {
 export function PermissionCard({ sessionId, req, agentName = 'Agent' }: { sessionId: string; req: PermissionReq; agentName?: string }) {
   const [busy, setBusy] = useState<'allow' | 'deny' | null>(null);
   const deciding = useRef(false);
+  const cardRef = useComposerFocusOnClose<HTMLDivElement>(sessionId);
   const diff = useMemo(() => toolDiff(req.tool, req.input), [req.tool, req.input]);
   const command = typeof req.input.command === 'string' ? req.input.command : null;
   const pathLabel = usePathLabel();
@@ -43,7 +45,7 @@ export function PermissionCard({ sessionId, req, agentName = 'Agent' }: { sessio
   }
 
   return (
-    <div className={`${COLUMN} pb-3`} role="alertdialog" aria-label={askTitle(agentName, req.tool)}>
+    <div ref={cardRef} className={`${COLUMN} pb-3`} role="alertdialog" aria-label={askTitle(agentName, req.tool)}>
       <div data-slot="confirmation" className="flex flex-col gap-3 rounded-xl border border-warn-border bg-warn-bg p-4">
         <ItemContent className="flex-row flex-wrap items-center gap-2">
           <ShieldAlert className="size-4 shrink-0 text-warn-icon" />

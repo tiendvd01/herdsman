@@ -184,6 +184,9 @@ export function createClaudeEngine(ctx, runQuery = query) {
   let betweenTurns = false;
   // the CLI began this turn by itself (e.g. after a task notification), so no human prompt will end it.
   let selfStartedTurn = false;
+  // stop ended the turn locally because the CLI sent no result; drop a late result for that turn.
+  let stopEndedTurn = false;
+  let stopTimer;
   let models = null; // cache supportedModels()
   let commands = null; // cache supportedCommands(), thay khi engine báo commands_changed
   let lastTurnModel = null;
@@ -292,6 +295,17 @@ export function createClaudeEngine(ctx, runQuery = query) {
       queuedPromptId = undefined;
       q = null;
     });
+  }
+
+  function endStoppedTurn() {
+    if (betweenTurns || !interrupted || !running || initial?.prompt) return;
+    activity.endTurn();
+    selfStartedTurn = false;
+    interrupted = false;
+    betweenTurns = true;
+    stopEndedTurn = true;
+    ctx.emit('turn_end', { interrupted: true, is_error: false, usage: null, cost_usd: null, duration_ms: null, model: lastTurnModel ?? model ?? undefined });
+    ctx.onTurnState('idle');
   }
 
   function usedTokens(usage) {
@@ -410,6 +424,7 @@ export function createClaudeEngine(ctx, runQuery = query) {
           if (parent && ev?.type === 'message_stop') subagentMessageIds.delete(parent);
           if (!parent) {
             if (ev?.type === 'message_start') {
+              stopEndedTurn = false;
               if (betweenTurns) {
                 betweenTurns = false;
                 selfStartedTurn = true;
@@ -492,6 +507,11 @@ export function createClaudeEngine(ctx, runQuery = query) {
           activity.rateLimit(msg.rate_limit_info);
           break;
         case 'result': {
+          if (stopEndedTurn) {
+            stopEndedTurn = false;
+            break;
+          }
+          clearTimeout(stopTimer);
           if (msg.origin?.kind && msg.origin.kind !== 'human' && !selfStartedTurn) break;
           selfStartedTurn = false;
           if (msg.uuid && msg.uuid === lastResultId) break;
@@ -547,6 +567,7 @@ export function createClaudeEngine(ctx, runQuery = query) {
       return resumeId;
     },
     prompt(text, images = [], submission) {
+      stopEndedTurn = false;
       betweenTurns = false;
       selfStartedTurn = false;
       if (!running) start(rewindSourceId ? submission?.effort : undefined);
@@ -578,10 +599,15 @@ export function createClaudeEngine(ctx, runQuery = query) {
       await q.request({ subtype: 'send_task_message', task_id: taskId, message });
     },
     async interrupt() {
-      if (q) {
-        interrupted = true;
-        await q.interrupt();
+      if (!q) return;
+      interrupted = true;
+      if (!betweenTurns) {
+        // the CLI can sit idle without a result (seen after a turn it started for a task notification); end the turn here so stop always works.
+        clearTimeout(stopTimer);
+        stopTimer = setTimeout(endStoppedTurn, ctx.interruptGraceMs ?? 5000);
+        stopTimer.unref?.();
       }
+      await q.interrupt();
     },
     async setPermissionMode(m) {
       mode = m;
@@ -702,6 +728,7 @@ export function createClaudeEngine(ctx, runQuery = query) {
       return commands;
     },
     shutdown() {
+      clearTimeout(stopTimer);
       input?.close();
     },
   };

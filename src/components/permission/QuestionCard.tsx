@@ -6,6 +6,7 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { toast } from '@/components/ui/toast';
 import { api, errMsg } from '@/lib/api';
+import { useComposerFocusOnClose } from './useComposerFocusOnClose';
 
 export interface UserQuestion {
   id: string;
@@ -24,6 +25,7 @@ export function QuestionCard({ sessionId, requestId, questions, agentName }: {
   agentName: string;
 }) {
   const formId = useId();
+  const cardRef = useComposerFocusOnClose<HTMLDivElement>(sessionId);
   const [drafts, setDrafts] = useState<Map<string, Draft>>(() => new Map());
   const [collapsed, setCollapsed] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -73,7 +75,7 @@ export function QuestionCard({ sessionId, requestId, questions, agentName }: {
   }
 
   return (
-    <div className={`${COLUMN} min-h-0 shrink overflow-y-auto pb-3`}>
+    <div ref={cardRef} className={`${COLUMN} min-h-0 shrink overflow-y-auto pb-3`}>
       <form
         data-slot="questionnaire"
         aria-labelledby={formId}
