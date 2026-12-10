@@ -224,3 +224,21 @@ Hairline Border #c6cadb, Ink Navy #22273a, Slate Secondary #505972, Deep Indigo
 ### Incremental Iteration
 Keep the flat, bordered look and the single accent color. Change one pane at a
 time and keep the 3.6px spacing step and 12 to 13px type.
+
+## 7. Implementing the Workspace in Herdsman
+
+Use the original Workspace screen (`13111888643399130028`) as the reference
+for the app's current layout.
+
+| To change | Edit |
+| --- | --- |
+| Shared spacing, type scale, corner radii, and toolbar height | `src/styles/design-tokens.css`. The `shell-bar` token aligns the workspace toolbar, window drag regions, and inspector. |
+| Palette for Light or another built-in theme | The corresponding file in `src/theme/builtin/`. Semantic roles are declared in `src/theme/roles.ts`. |
+| Workspace toolbar in empty and populated views | `src/components/workspace/WorkspaceToolbar.tsx`. |
+| Session, file, and diff tabs | `src/components/workspace/WorkspaceTab.tsx`. The frame, selected state, trigger, and close button are shared. |
+| Buttons, input fields, badges, or empty states | Their shared primitives in `src/components/ui/`. |
+
+Use semantic color utilities such as `bg-surface`, `border-border` and
+`text-muted-foreground` so that components follow the active theme. When a
+style changes in Stitch, apply it to the corresponding token or component above
+and check the affected Workspace states in Light and Dark.

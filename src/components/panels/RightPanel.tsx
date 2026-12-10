@@ -72,11 +72,11 @@ export function RightPanel() {
         onReset={() => useUiStore.getState().setRightWidth(RIGHT.def)}
       />
     }>
-      <aside style={{ width }} className="relative flex h-full shrink-0 flex-col bg-surface after:pointer-events-none after:absolute after:top-11 after:bottom-0 after:left-0 after:border-l after:border-border" aria-label="Side panel">
-        <div data-tauri-drag-region className="h-11 shrink-0 border-b border-border" />
+      <aside style={{ width }} className="relative flex h-full shrink-0 flex-col bg-surface after:pointer-events-none after:absolute after:top-shell-bar after:bottom-0 after:left-0 after:border-l after:border-border" aria-label="Side panel">
+        <div data-tauri-drag-region className="h-shell-bar shrink-0 border-b border-border" />
         <Tabs value={tab} onValueChange={(value) => useUiStore.getState().setRightTab(value as RightTab)}
           activationMode="manual" className="flex min-h-0 flex-1 flex-col">
-          <div className="flex h-11 shrink-0 items-center justify-between gap-2 border-b border-border px-3">
+          <div className="flex h-shell-bar shrink-0 items-center justify-between gap-2 border-b border-border px-3">
             <TabsList aria-label="Side panel content" className="h-auto gap-1 bg-transparent p-0">
               {TABS.map(({ id, label, Icon }) => (
                 <Tooltip key={id} content={label}>

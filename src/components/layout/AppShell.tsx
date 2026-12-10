@@ -135,7 +135,7 @@ export function AppShell() {
       className="flex h-full min-h-0 flex-col bg-background text-foreground"
     >
       <div className="relative flex min-h-0 flex-1">
-        <div className={cn('pointer-events-none absolute left-0 top-0 z-10 flex h-11 items-center', IS_MAC ? TRAFFIC_LIGHTS_PAD : 'pl-2')}>
+        <div className={cn('pointer-events-none absolute left-0 top-0 z-10 flex h-shell-bar items-center', IS_MAC ? TRAFFIC_LIGHTS_PAD : 'pl-2')}>
           <img src={appearance === 'dark' ? darkIconUrl : lightIconUrl} alt="Herdsman" className="size-6 rounded-sm" />
         </div>
         {fileClose.dialog}
@@ -153,7 +153,7 @@ export function AppShell() {
         )}
         {screen === 'settings' && <SettingsSidebar section={settingsSection} onSelect={setSettingsSection} />}
         <main tabIndex={-1} className="flex min-h-0 min-w-0 flex-1 flex-col outline-none">
-          <div data-tauri-drag-region className="h-11 shrink-0 border-b border-border bg-surface" />
+          <div data-tauri-drag-region className="h-shell-bar shrink-0 border-b border-border bg-surface" />
           <div className="relative flex min-h-0 flex-1 flex-col">
           {/* Keep the chat laid out (not display:none) so its virtualized list keeps measurements and scroll when switching screens. */}
           <div aria-hidden={!projectsVisible || undefined} {...(!projectsVisible && { inert: '' })}

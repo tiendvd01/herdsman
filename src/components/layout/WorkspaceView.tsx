@@ -1,5 +1,7 @@
+import { WorkspaceToolbar } from '@/components/workspace/WorkspaceToolbar';
+import { WorkspaceTab, WorkspaceTabClose, WorkspaceTabTrigger } from '@/components/workspace/WorkspaceTab';
 import { LayoutGroup, motion } from 'motion/react';
-import { interfaceTransition, useReduceInterfaceMotion } from '@/lib/interfaceMotion';
+import { useReduceInterfaceMotion } from '@/lib/interfaceMotion';
 import { toggleSidebar } from '@/lib/sidebarShortcuts';
 import { usePathLabel } from '@/lib/homePath';
 import { FileChanges } from '@/components/files/FileChanges';
@@ -122,18 +124,14 @@ function ShortcutHint({ label, kbd }: { label: string; kbd: string }) {
 
 function TopBar() {
   return (
-    <header className="flex h-11 shrink-0 items-center gap-2 border-b border-border bg-surface px-4">
+    <WorkspaceToolbar className="gap-2">
       <SidebarToggle />
       <span className="flex-1 self-stretch" />
       <RightPanelToggle />
-    </header>
+    </WorkspaceToolbar>
   );
 }
 
-const tabFrame = 'flex shrink-0 items-center rounded-md border border-transparent pr-0.5 transition-colors motion-reduce:transition-none hover:bg-muted';
-const selectedTabFrame = 'border-border bg-muted';
-const tabTrigger = 'max-w-[240px] justify-start gap-1.5 px-2 hover:bg-transparent focus-visible:ring-inset focus-visible:ring-offset-0 touch-none select-none';
-const tabClose = 'size-6 hover:bg-transparent focus-visible:ring-inset focus-visible:ring-offset-0';
 const contentTabFrame = 'm-2 min-h-0 min-w-0 flex-1 flex-col overflow-hidden rounded-lg';
 
 function WorkspacePane({ project, ws, visible }: { project: Project; ws?: Workspace; visible: boolean }) {
@@ -391,30 +389,19 @@ function WorkspacePane({ project, ws, visible }: { project: Project; ws?: Worksp
       const indicator = sessionTabStatus(s, statuses[s.id], viewedCompletions[s.id]);
       const selected = !selectedDocument && s.id === active?.id;
       return (
-        <div
+        <WorkspaceTab
           key={key}
           {...tabReorder.row(reorderKey(key))}
-          className={cn(tabFrame, tabReorder.indicator, '[&>button]:relative', selected && reduced && selectedTabFrame)}
+          selected={selected}
+          animateSelection={!reduced}
+          className={tabReorder.indicator}
         >
-          {selected && !reduced && (
-            <motion.span
-              aria-hidden="true"
-              layoutId="selected-session"
-              initial={false}
-              transition={interfaceTransition(false)}
-              className="pointer-events-none absolute -inset-px rounded-md border border-border bg-muted"
-            />
-          )}
-          <Button
-            variant={selected ? 'ghost' : 'muted'}
-            size="xs"
+          <WorkspaceTabTrigger
             {...tabReorder.item(reorderKey(key))}
-            role="tab"
             id={domId(sessionKey(s.id), 'tab')}
             aria-controls={domId(sessionKey(s.id), 'panel')}
             tabIndex={selected ? 0 : -1}
             aria-selected={selected}
-            className={tabTrigger}
             ref={selected ? activeFileTab : undefined}
             onClick={() => {
               useFileStore.getState().activate(project.id);
@@ -428,62 +415,51 @@ function WorkspacePane({ project, ws, visible }: { project: Project; ws?: Worksp
             </span>
             <TruncatedText className="truncate">{s.title ?? 'New session'}</TruncatedText>
             <EngineIcon engine={s.engine} />
-          </Button>
-          <Button
-            variant="muted"
-            size="icon-sm"
-            data-close-tab
+          </WorkspaceTabTrigger>
+          <WorkspaceTabClose
             onClick={(event) => requestClose(s, event.currentTarget)}
             tabIndex={selected ? 0 : -1}
             disabled={closePending}
-            className={tabClose}
             aria-label={`Hide tab ${s.title ?? 'session'}`}
-          >
-            <X />
-          </Button>
-        </div>
+          />
+        </WorkspaceTab>
       );
     }),
     ...projectFiles.map((file) => {
       const key = fileKey(file.id);
       return (
-        <div key={key} {...tabReorder.row(reorderKey(key))} className={cn(tabFrame, tabReorder.indicator, file.id === fileId && selectedTabFrame)}>
-          <Button variant={file.id === fileId ? 'ghost' : 'muted'} size="xs" ref={file.id === fileId ? activeFileTab : undefined} {...tabReorder.item(reorderKey(key))} role="tab" aria-selected={file.id === fileId} title={pathLabel(file.path)}
+        <WorkspaceTab key={key} {...tabReorder.row(reorderKey(key))} className={tabReorder.indicator} selected={file.id === fileId}>
+          <WorkspaceTabTrigger ref={file.id === fileId ? activeFileTab : undefined} {...tabReorder.item(reorderKey(key))} aria-selected={file.id === fileId} title={pathLabel(file.path)}
             id={domId(fileKey(file.id), 'tab')} aria-controls={domId(fileKey(file.id), 'panel')}
             tabIndex={file.id === fileId ? 0 : -1}
-            className={tabTrigger}
             onClick={() => useFileStore.getState().activate(project.id, file.id)}>
             <FileText data-icon="inline-start" />
             <TruncatedText className="truncate">{file.name}</TruncatedText>
             {isDirty(file) ? <Badge variant="outline" aria-label="Unsaved changes">Unsaved</Badge> : null}
-          </Button>
-          <Button variant="muted" size="icon-sm" data-close-tab aria-label={`Close ${pathLabel(file.path)}`} onClick={(event) => requestFileClose(file, event.currentTarget)} disabled={file.saving} tabIndex={file.id === fileId ? 0 : -1}
-            className={tabClose}>
-            <X />
-          </Button>
-        </div>
+          </WorkspaceTabTrigger>
+          <WorkspaceTabClose aria-label={`Close ${pathLabel(file.path)}`} onClick={(event) => requestFileClose(file, event.currentTarget)} disabled={file.saving} tabIndex={file.id === fileId ? 0 : -1}
+          />
+        </WorkspaceTab>
       );
     }),
     ...workspaceDiffs.map((diff) => {
       const key = diffKey(diff.id);
       const selected = diff.id === fileId;
       return (
-        <div key={key} {...tabReorder.row(reorderKey(key))} className={cn(tabFrame, tabReorder.indicator, selected && selectedTabFrame)}>
-          <Button variant={selected ? 'ghost' : 'muted'} size="xs" ref={selected ? activeFileTab : undefined}
+        <WorkspaceTab key={key} {...tabReorder.row(reorderKey(key))} className={tabReorder.indicator} selected={selected}>
+          <WorkspaceTabTrigger ref={selected ? activeFileTab : undefined}
             {...tabReorder.item(reorderKey(key))}
-            role="tab" aria-selected={selected} title={diff.commit ? `${pathLabel(diff.path)} (${diff.commit.id})` : diff.base ? `${pathLabel(diff.path)} (vs ${diff.base.label})` : pathLabel(diff.path)}
+            aria-selected={selected} title={diff.commit ? `${pathLabel(diff.path)} (${diff.commit.id})` : diff.base ? `${pathLabel(diff.path)} (vs ${diff.base.label})` : pathLabel(diff.path)}
             aria-label={`Changes: ${pathLabel(diff.path)}${diff.commit ? ` (${diff.commit.shortId})` : diff.base ? ` (vs ${diff.base.label})` : ''}`}
             id={domId(key, 'tab')} aria-controls={domId(key, 'panel')}
-            tabIndex={selected ? 0 : -1} className={tabTrigger}
+            tabIndex={selected ? 0 : -1}
             onClick={() => useFileStore.getState().activate(project.id, diff.id)}>
             <FileDiff data-icon="inline-start" />
             <TruncatedText className="truncate">{diff.name}{diff.commit ? ` · ${diff.commit.shortId}` : diff.base ? ` · vs ${diff.base.label}` : ''}</TruncatedText>
-          </Button>
-          <Button variant="muted" size="icon-sm" data-close-tab aria-label={`Close changes for ${pathLabel(diff.path)}`}
-            onClick={() => closeDiff(diff.id)} tabIndex={selected ? 0 : -1} className={tabClose}>
-            <X />
-          </Button>
-        </div>
+          </WorkspaceTabTrigger>
+          <WorkspaceTabClose aria-label={`Close changes for ${pathLabel(diff.path)}`}
+            onClick={() => closeDiff(diff.id)} tabIndex={selected ? 0 : -1} />
+        </WorkspaceTab>
       );
     }),
   ].map((node) => [node.key, node]));
@@ -543,7 +519,7 @@ function WorkspacePane({ project, ws, visible }: { project: Project; ws?: Worksp
         confirmLabel="Stop and close"
         onConfirm={() => { if (closing) void closeTab(closing); }}
       />
-      <header className="flex h-11 shrink-0 items-center gap-1 border-b border-border bg-surface px-4">
+      <WorkspaceToolbar className="gap-1">
         <SidebarToggle />
         <LayoutGroup>
           <div className="group/scroller relative flex min-w-0 items-center">
@@ -556,7 +532,7 @@ function WorkspacePane({ project, ws, visible }: { project: Project; ws?: Worksp
         {!showEmptySessionLauncher && sessionLauncher}
         <span className="min-w-4 flex-1 self-stretch" />
         <RightPanelToggle buttonRef={rightPanelRef} />
-      </header>
+      </WorkspaceToolbar>
 
       {ws?.dir_kind === 'worktree' && <WorktreePostscriptStatus workspaceId={ws.id} />}
       <div className="relative flex min-h-0 flex-1 flex-col">

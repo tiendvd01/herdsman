@@ -2,11 +2,11 @@
 @import './fonts.css';
 @import 'katex/dist/katex.min.css';
 @import './theme-roles.css';
+@import './design-tokens.css';
 
 @custom-variant dark (&:where(.dark, .dark *));
 
 :root {
-  --radius: 4px;
   /* content text-size offset, set from the store (−2…+4px). */
   --content-step: 0px;
   --code-content-size: var(--code-font-size, calc(var(--text-xs) + var(--content-step)));
@@ -26,34 +26,6 @@
 .bg-term-bg {
   --scrollbar-thumb: var(--term-scrollbar-thumb);
   --scrollbar-thumb-hover: var(--term-scrollbar-thumb-hover);
-}
-
-/* Keep the compact desktop spacing scale. */
-@theme {
-  --spacing: 0.225rem;
-  --text-xs: 12px;
-  --text-xs--line-height: 1.45;
-  --text-sm: 13px;
-  --text-sm--line-height: 1.5;
-  --text-base: 14px;
-  --text-base--line-height: 1.5;
-  --text-lg: 16px;
-  --text-lg--line-height: 1.5;
-  --text-xl: 18px;
-  --text-xl--line-height: 1.5;
-  --font-sans: 'Geist', system-ui, sans-serif;
-  --font-mono: 'Geist Mono', ui-monospace, monospace;
-  --default-transition-duration: 150ms;
-}
-
-@theme inline {
-  --radius-sm: calc(var(--radius) * 0.6);
-  --radius-md: calc(var(--radius) * 0.8);
-  --radius-lg: var(--radius);
-  --radius-xl: calc(var(--radius) * 1.4);
-  --radius-2xl: calc(var(--radius) * 1.8);
-  --radius-3xl: calc(var(--radius) * 2.2);
-  --radius-4xl: calc(var(--radius) * 2.6);
 }
 
 @layer base {
