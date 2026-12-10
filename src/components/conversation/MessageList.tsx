@@ -61,9 +61,7 @@ export function MessageList({ sessionId, working, agentName, transcript, onEditM
     setDisclosures((previous) => new Map(previous).set(key, open));
   }, []);
   const hasStream = useSessionStore((s) => !!(transcript ? transcript.streaming : s.sessions[sessionId]?.streaming));
-  const streamingText = useSessionStore((s) => (transcript ? transcript.streaming : s.sessions[sessionId]?.streaming)?.text ?? '');
-  const streamLen = streamingText.length;
-  const hasStreamText = streamLen > 0;
+  const hasStreamText = useSessionStore((s) => !!(transcript ? transcript.streaming : s.sessions[sessionId]?.streaming)?.text);
   const reducedMotion = useReduceInterfaceMotion();
   const previousConversation = useRef({ sessionId, rows: conversation, hasStreamText });
   const lastConversation = previousConversation.current;
@@ -119,8 +117,11 @@ export function MessageList({ sessionId, working, agentName, transcript, onEditM
     findInput.current?.focus();
     findInput.current?.select();
   });
-  const matches = useMemo(() => {
-    const needle = finding ? query.trim() : '';
+  const needle = finding ? query.trim() : '';
+  const streamingText = useSessionStore((s) => needle
+    ? (transcript ? transcript.streaming : s.sessions[sessionId]?.streaming)?.text ?? ''
+    : '');
+  const historyMatches = useMemo(() => {
     if (!needle) return [];
     const found: { row: number; occurrence: number }[] = [];
     function appendMatches(text: string, row: number) {
@@ -134,9 +135,11 @@ export function MessageList({ sessionId, working, agentName, transcript, onEditM
         : item?.kind === 'user' || item?.kind === 'notice' ? item.text : '';
       appendMatches(text, index);
     });
-    appendMatches(streamingText, streamIndex);
     return found;
-  }, [conversation, finding, items, query, streamingText, streamIndex]);
+  }, [conversation, items, needle]);
+  const matches = useMemo(() => streamingText
+    ? historyMatches.concat(findText(streamingText, needle).map((_, occurrence) => ({ row: streamIndex, occurrence })))
+    : historyMatches, [historyMatches, needle, streamingText, streamIndex]);
   const currentMatch = Math.min(matchIndex, matches.length - 1);
   const matchRow = matches[currentMatch]?.row;
   const occurrence = matches[currentMatch]?.occurrence;
@@ -146,10 +149,11 @@ export function MessageList({ sessionId, working, agentName, transcript, onEditM
     v.scrollToIndex(matchRow, { align: 'center' });
   }, [matchRow, query, stick, v]);
 
-  // Auto-scroll to the bottom while the user is at the bottom.
+  // Follow structural changes. Live text growth is handled by measurement below.
+  const transcriptStreamLength = transcript?.streaming?.text.length;
   useEffect(() => {
     if (stick.current) v.scrollToIndex(total - 1, { align: 'end' });
-  }, [total, streamLen, v]);
+  }, [total, transcriptStreamLength, v]);
   // Rows grow after measuring (diagrams, charts render lazily): keep pinned to the bottom.
   const innerRef = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -166,6 +170,7 @@ export function MessageList({ sessionId, working, agentName, transcript, onEditM
 
   const rows = v.getVirtualItems();
   const matchMounted = rows.some((row) => row.index === matchRow);
+  const matchedStreamText = matchRow === streamIndex ? streamingText : undefined;
   useLayoutEffect(() => {
     if (!matchMounted || occurrence === undefined || typeof Highlight === 'undefined' || !CSS.highlights) return;
     const viewport = parentRef.current;
@@ -184,7 +189,7 @@ export function MessageList({ sessionId, working, agentName, transcript, onEditM
       viewport.scrollTop += bounds.top - frame.top - viewport.clientHeight / 2;
     }
     return () => { highlight.delete(range); };
-  }, [items, matchMounted, matchRow, occurrence, query, streamingText, streamIndex]);
+  }, [items, matchMounted, matchRow, matchedStreamText, occurrence, query]);
   const [hiddenMessageIndex, setHiddenMessageIndex] = useState<number | null>(null);
   const lastPreviewIndex = useRef<number | null>(null);
   function showPreview(index: number | null) {

@@ -1,5 +1,6 @@
 // Keep streaming after the tab is first shown, until its panel is removed.
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { useShallow } from 'zustand/react/shallow';
 import { motion } from 'motion/react';
 import { RotateCcw } from 'lucide-react';
 import { api, errMsg } from '@/lib/api';
@@ -24,7 +25,13 @@ import { PermissionCard } from '@/components/permission/PermissionCard';
 export function SessionView({ session, ws, visible = true }: { session: Session; ws: Workspace; visible?: boolean }) {
   const reducedMotion = useReduceInterfaceMotion();
   const qc = useQueryClient();
-  const view = useSessionStore((s) => s.sessions[session.id]);
+  const view = useSessionStore(useShallow((s) => {
+    const sessionView = s.sessions[session.id];
+    if (!sessionView) return undefined;
+    const { closed, error, items, loaded, mode, pending, promptQueue, streaming, syncError } = sessionView;
+    return { closed, error, items, loaded, mode, pending, hasQueuedPrompts: !!promptQueue?.entries.length,
+      hasStream: !!streaming, syncError };
+  }));
   const sending = useSessionStore((s) => ws.deleted_at == null && !!selectSendingPrompt(s, session.id));
   const status = useLiveStatus(session);
   const [opening, setOpening] = useState(true);
@@ -91,14 +98,14 @@ export function SessionView({ session, ws, visible = true }: { session: Session;
     }
   }
 
-  const isEmpty = view?.loaded && view.items.length === 0 && !view.streaming;
+  const isEmpty = view?.loaded && view.items.length === 0 && !view.hasStream;
   const working = !historyOnly && !view?.closed && !view?.error && (status === 'working' || status === 'blocked');
 
   const canCompose = !historyOnly && !opening && !view?.error && (!view?.closed || needsResume);
   const forkRef = useRef<((throughSeq: number) => Promise<void>) | null>(null);
   const forkConversation = useCallback(async (throughSeq: number) => { await forkRef.current?.(throughSeq); }, []);
-  const canFork = canCompose && session.engine === 'claude' && !working && !view?.promptQueue?.entries.length;
-  const canEdit = session.engine !== 'echo' && canCompose && (needsResume || (!view?.closed && status === 'idle')) && !view?.syncError && !view?.promptQueue?.entries.length;
+  const canFork = canCompose && session.engine === 'claude' && !working && !view?.hasQueuedPrompts;
+  const canEdit = session.engine !== 'echo' && canCompose && (needsResume || (!view?.closed && status === 'idle')) && !view?.syncError && !view?.hasQueuedPrompts;
   const editMessage = useCallback((text: string, seq: number) => setEdited({ text, seq, id: crypto.randomUUID() }), []);
 
   async function resend() {

@@ -191,3 +191,26 @@ it('highlights each matching phrase separately and navigates beyond the virtuali
   expect(activeMatch()).toBeUndefined();
   expect(document.activeElement).toBe(viewport);
 });
+
+it('updates live text without measuring the sticky preview until Find needs the stream', () => {
+  const { applyEvents } = useSessionStore.getState();
+  applyEvents('codex', [
+    userMessage(1, 'Review the needle'),
+    { type: 'delta', seq: 2, ts: 2, message_id: 'live', text: 'Starting' },
+  ]);
+  render(<MessageList sessionId="codex" working agentName="Codex" />);
+  const viewport = screen.getByRole('region', { name: 'Conversation' });
+  const previewMeasure = vi.spyOn(viewport, 'getBoundingClientRect');
+
+  act(() => applyEvents('codex', [{ type: 'delta', seq: 3, ts: 3, message_id: 'live', text: ' with a needle' }]));
+  expect(screen.getByText('Starting with a needle')).toBeTruthy();
+  expect(previewMeasure).not.toHaveBeenCalled();
+
+  act(() => { openFindInView(viewport); });
+  const input = screen.getByRole('searchbox', { name: 'Find in conversation' });
+  fireEvent.change(input, { target: { value: 'needle' } });
+  expect(screen.getByText('1 of 2 matches')).toBeTruthy();
+
+  act(() => applyEvents('codex', [{ type: 'delta', seq: 4, ts: 4, message_id: 'live', text: ' and another needle' }]));
+  expect(screen.getByText('1 of 3 matches')).toBeTruthy();
+});
