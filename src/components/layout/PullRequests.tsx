@@ -2,7 +2,7 @@ import { ModuleHeader } from './ModuleHeader';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { invoke, isTauri } from '@tauri-apps/api/core';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { ArrowLeft, Bell, ChevronDown, ChevronRight, CircleCheck, CircleX, GitPullRequest, Info, Mail, MailOpen, RefreshCw, Trash2, TriangleAlert } from 'lucide-react';
+import { ArrowLeft, Bell, ChevronDown, CircleCheck, CircleX, GitPullRequest, Info, Mail, MailOpen, RefreshCw, Trash2, TriangleAlert } from 'lucide-react';
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -13,6 +13,7 @@ import { api, errCode, errMsg } from '@/lib/api';
 import { IS_MAC } from '@/lib/platform';
 import { useGitHubProjects } from '@/lib/queries';
 import { useUiStore } from '@/stores/useUiStore';
+import { CopyGitHubLinkButton } from './CopyGitHubLinkButton';
 import { PullRequestStatusChip, pullRequestDetailKey } from './PullRequestActivity';
 import { PullRequestDetails, PullRequestUpdated, pullRequestProgress, type PullRequest } from './PullRequestDetails';
 
@@ -505,29 +506,32 @@ export function PullRequestsView({ tracker }: { tracker: Tracker }) {
                               {pulls.map((pr) => {
                                 const idForRow = rowId(id, repository, pr.number);
                                 return (
-                                  <button type="button" key={pr.number} id={idForRow}
-                                    className="group grid min-w-0 cursor-pointer grid-cols-[auto_minmax(0,1fr)_auto] items-start gap-3 rounded-lg border border-border bg-surface px-3 py-3 text-left transition-colors hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
-                                    onClick={() => {
-                                      resume.current = { top: scroll.current?.scrollTop ?? 0, row: idForRow, view, project: tracker.projectId };
-                                      tracker.openDetail(id, repository, pr.number);
-                                    }}>
-                                    <GitPullRequest aria-hidden="true" className="mt-1 size-4 text-git-rename-fg" />
-                                    <span className="flex min-w-0 flex-col gap-1">
-                                      <span className="line-clamp-2 wrap-anywhere text-sm font-semibold">{pr.title}</span>
-                                      <span className="flex flex-wrap gap-x-2 text-xs font-normal text-muted-foreground">
-                                        <span className="wrap-anywhere">{repository} · #{pr.number}</span>
-                                        <PullRequestUpdated updatedAt={pr.updatedAt} />
+                                  <div key={pr.number} className="relative min-w-0">
+                                    <button type="button" id={idForRow}
+                                      className="group grid w-full min-w-0 cursor-pointer grid-cols-[auto_minmax(0,1fr)_auto] items-start gap-3 rounded-lg border border-border bg-surface py-3 pr-12 pl-3 text-left transition-colors hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+                                      onClick={() => {
+                                        resume.current = { top: scroll.current?.scrollTop ?? 0, row: idForRow, view, project: tracker.projectId };
+                                        tracker.openDetail(id, repository, pr.number);
+                                      }}>
+                                      <GitPullRequest aria-hidden="true" className="mt-1 size-4 text-git-rename-fg" />
+                                      <span className="flex min-w-0 flex-col gap-1">
+                                        <span className="line-clamp-2 wrap-anywhere text-sm font-semibold">{pr.title}</span>
+                                        <span className="flex flex-wrap gap-x-2 text-xs font-normal text-muted-foreground">
+                                          <span className="wrap-anywhere">{repository} · #{pr.number}</span>
+                                          <PullRequestUpdated updatedAt={pr.updatedAt} />
+                                        </span>
+                                        <span className="flex flex-wrap gap-1.5">
+                                          {pullRequestProgress(pr).map(({ label, ...status }) => {
+                                            if (status.value === 'No update reported') return null;
+                                            const text = label === 'CI' || status.value === 'Unknown' ? `${label} ${status.value.toLowerCase()}` : status.value;
+                                            return <PullRequestStatusChip key={label} {...status} value={text} />;
+                                          })}
+                                        </span>
                                       </span>
-                                      <span className="flex flex-wrap gap-1.5">
-                                        {pullRequestProgress(pr).map(({ label, ...status }) => {
-                                          if (status.value === 'No update reported') return null;
-                                          const text = label === 'CI' || status.value === 'Unknown' ? `${label} ${status.value.toLowerCase()}` : status.value;
-                                          return <PullRequestStatusChip key={label} {...status} value={text} />;
-                                        })}
-                                      </span>
-                                    </span>
-                                    <ChevronRight aria-hidden="true" className="mt-1 size-4 text-muted-foreground group-hover:text-foreground" />
-                                  </button>
+                                    </button>
+                                    <CopyGitHubLinkButton url={`https://github.com/${repository}/pull/${pr.number}`}
+                                      label={`${repository} #${pr.number}`} className="absolute top-2 right-2" />
+                                  </div>
                                 );
                               })}
                             </section>

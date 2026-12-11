@@ -16,6 +16,7 @@ vi.mock('@/lib/platform', async (importOriginal) => ({
 
 afterEach(() => {
   cleanup();
+  vi.unstubAllGlobals();
   localStorage.clear();
   invoke.mockReset();
   useUiStore.getState().setGitHubAccount(null);
@@ -83,6 +84,23 @@ it('loads mentions for the selected account and opens the issue matching both fi
 
   fireEvent.click(screen.getByRole('button', { name: 'Refresh' }));
   await waitFor(() => expect(invoke.mock.calls.filter(([command]) => command === 'issue_mentions')).toHaveLength(2));
+});
+
+it('copies the issue link and keeps the mention unread', async () => {
+  invoke.mockImplementation(async (command) => command === 'issue_mentions' ? [{
+    threadId: '1', repository: 'org/app', number: 42, title: 'New issue', reason: 'mention',
+    unread: true, updatedAt: '2026-12-01T02:15:00Z',
+  }] : undefined);
+  const writeText = vi.fn().mockResolvedValue(undefined);
+  vi.stubGlobal('navigator', { clipboard: { writeText } });
+
+  render(<QueryClientProvider client={new QueryClient()}><IssueMentionsView /></QueryClientProvider>);
+  const copy = await screen.findByRole('button', { name: 'Copy link for org/app #42' });
+  await act(async () => { fireEvent.click(copy); });
+
+  expect(writeText).toHaveBeenCalledWith('https://github.com/org/app/issues/42');
+  expect(screen.getByRole('button', { name: 'Mark org/app #42 as read' })).toBeTruthy();
+  expect(invoke).not.toHaveBeenCalledWith('issue_mention_mark_read', expect.anything());
 });
 
 it('creates a new workspace with an editable draft and sends no prompt', async () => {

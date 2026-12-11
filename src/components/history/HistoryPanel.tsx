@@ -142,7 +142,7 @@ export function HistoryPanel({ workspaceId, selectedSessionId, active }: {
       if (targetWorkspaceId && targetWorkspaceId !== entry.workspace.id) {
         const ui = useUiStore.getState();
         ui.openHistoryTab(targetWorkspaceId, entry);
-        if (ui.workspaceId === targetWorkspaceId && ui.projectId) useFileStore.getState().activate(ui.projectId);
+        if (ui.workspaceId === targetWorkspaceId && ui.projectId) useFileStore.getState().activate(targetWorkspaceId);
       } else {
         await openHistorySession(qc, entry);
       }

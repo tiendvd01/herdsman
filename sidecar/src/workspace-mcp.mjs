@@ -15,13 +15,13 @@ const tools = [
   },
   {
     name: 'create_worktree',
-    description: 'Create a sibling Herdsman workspace backed by a Git worktree in the current project. Returns the absolute path, branch, workspace ID, and new session ID. Your current session stays in its original workspace. Use the returned path explicitly when working in the new checkout.',
+    description: 'Create a sibling Herdsman workspace backed by a Git worktree in the current project. By default, the workspace display name is the Git branch name. Set name only if the user explicitly requests a custom workspace display name. Returns the absolute path, branch, workspace ID, and new session ID. Your current session stays in its original workspace. Use the returned path explicitly when working in the new checkout.',
     inputSchema: {
       type: 'object',
       properties: {
-        branch: { type: 'string', description: 'Branch name for the worktree.' },
+        branch: { type: 'string', description: 'The Git branch to create or check out, for example fix/import-amount-columns. Also used as the workspace display name when name is omitted.' },
         base_branch: { type: 'string', description: 'Local base branch for a new branch. Omit to use the project default.' },
-        name: { type: 'string', description: 'Optional workspace display name.' },
+        name: { type: 'string', description: 'Custom workspace label shown in the sidebar. Omit to use the branch name. Supply only when the user explicitly asks for a different workspace label. An issue title or task summary alone does not request a custom label.' },
         existing: { type: 'boolean', description: 'Set true to check out an existing local branch. The branch must not already be checked out. Omit base_branch.' },
       },
       required: ['branch'],

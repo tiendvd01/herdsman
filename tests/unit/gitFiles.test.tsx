@@ -20,6 +20,7 @@ import { useUiStore } from '@/stores/useUiStore';
 vi.mock('@/lib/api', () => ({
   api: {
     projectList: vi.fn(), filesChanged: vi.fn(), fileDiff: vi.fn(), gitHistory: vi.fn(async () => null),
+    projectFiles: vi.fn(async () => []), projectFilesChanged: vi.fn(async () => []),
     removedProjects: vi.fn(async () => []),
     commitChanges: vi.fn(), commitFileDiff: vi.fn(), branchChanges: vi.fn(), branchFileDiff: vi.fn(), projectCheckout: vi.fn(),
     gitBranches: vi.fn(), projectSwitchBranch: vi.fn(),
@@ -146,8 +147,8 @@ it('keeps the list open and separates diff tabs from other files, workspaces and
     client.setQueryData(qk.files(workspace), changes);
   }
   useFileStore.setState({
-    tabs: [{ id: fileId, projectId: 'p1', path, name: 'main.ts', draft: 'Unsaved draft' }],
-    active: { p1: fileId },
+    tabs: [{ id: fileId, projectId: 'p1', tabWorkspaceId: 'w1', path, name: 'main.ts', draft: 'Unsaved draft' }],
+    active: { w1: fileId },
   });
   vi.mocked(api.fileDiff).mockImplementation(async (workspace, file) => {
     if (file === otherPath) return '';
@@ -170,12 +171,20 @@ it('keeps the list open and separates diff tabs from other files, workspaces and
     expect(icon?.getAttribute('src')).toBe(materialFileIcon(changedPath.split('/').pop()!, false));
   }
 
+  expect(screen.getByRole('tab', { name: 'main.ts' }).getAttribute('aria-selected')).toBe('true');
+  act(() => useUiStore.getState().selectWorkspace('p1', 'w2'));
+  expect(screen.queryByRole('tab', { name: 'main.ts' })).toBeNull();
+  act(() => useUiStore.getState().selectWorkspace('p1', 'w1'));
+  expect(screen.getByRole('tab', { name: 'main.ts' }).getAttribute('aria-selected')).toBe('true');
+
   selectChange(path);
   selectChange(path);
   expect(screen.getAllByRole('tab', { name: `Changes: ${path}` })).toHaveLength(1);
   expect(diffTab(path).getAttribute('aria-selected')).toBe('true');
   expect(await screen.findByText('Patch for w1')).toBeTruthy();
   expect(screen.getByRole('list', { name: 'Changed files' })).toBeTruthy();
+  const files = screen.getByRole('region', { name: 'Files' });
+  expect(within(files).getByRole('textbox', { name: 'Search files' })).toBeTruthy();
 
   selectChange(otherPath);
   expect(diffTab(otherPath).getAttribute('aria-selected')).toBe('true');
@@ -183,10 +192,12 @@ it('keeps the list open and separates diff tabs from other files, workspaces and
 
   act(() => useUiStore.setState({ workspaceId: 'w2' }));
   expect(screen.queryByRole('tab', { name: `Changes: ${path}` })).toBeNull();
+  expect(screen.queryByRole('tab', { name: 'main.ts' })).toBeNull();
   selectChange(path);
   expect(await screen.findByText('Patch for w2')).toBeTruthy();
 
   act(() => useUiStore.setState({ workspaceId: 'w1' }));
+  expect(diffTab(otherPath).getAttribute('aria-selected')).toBe('true');
   fireEvent.click(diffTab(path));
   expect(await screen.findByText('Patch for w1')).toBeTruthy();
   act(() => runTabShortcut('close-tab'));

@@ -74,7 +74,7 @@ export function CheckWithAiDialog({
           projectId: project!.id, name: `${action} ${repository} #${number}`, dir: { kind: 'project' }, engine,
         });
         setComposerDraft(created.session.id, prompt);
-        void useFileStore.getState().activate(created.workspace.project_id);
+        void useFileStore.getState().activate(created.workspace.id);
         await openStoredSession(qc, created);
         useUiStore.getState().setScreen('projects');
         return;
@@ -82,7 +82,7 @@ export function CheckWithAiDialog({
       if (!workspace) return;
       const session = await createWorkspaceSession(qc, workspace.id, engine, `${action} ${repository} #${number}`);
       setComposerDraft(session.id, prompt);
-      void useFileStore.getState().activate(workspace.project_id);
+      void useFileStore.getState().activate(workspace.id);
       const ui = useUiStore.getState();
       ui.reopenWorkspace(workspace.project_id, workspace.id);
       ui.selectSession(workspace.id, session.id);

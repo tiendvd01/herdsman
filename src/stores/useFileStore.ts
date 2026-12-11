@@ -8,6 +8,8 @@ export interface FileTab {
   openedId?: string;
   projectId: string;
   workspaceId?: string;
+  /** Workspace showing the tab, independent of the file system root. */
+  tabWorkspaceId?: string;
   path: string;
   name: string;
   document?: ProjectFileDocument;
@@ -37,9 +39,9 @@ interface FileState {
   openDiff: (projectId: string, workspaceId: string, path: string, commit?: DiffTab['commit'], base?: DiffTab['base']) => void;
   closeDiff: (id: string) => void;
   active: Record<string, string | undefined>;
-  open: (project: { id: string }, path: string, name: string, workspaceId?: string, position?: FilePosition) => Promise<void>;
-  openSessionFile: (sessionId: string, path: string, isCurrent: () => boolean, position?: FilePosition, allowExternal?: boolean) => Promise<void>;
-  activate: (projectId: string, id?: string) => Promise<void>;
+  open: (project: { id: string }, path: string, name: string, workspaceId?: string, position?: FilePosition, tabWorkspaceId?: string) => Promise<void>;
+  openSessionFile: (sessionId: string, path: string, isCurrent: () => boolean, position?: FilePosition, allowExternal?: boolean, tabWorkspaceId?: string) => Promise<void>;
+  activate: (scope: string, id?: string) => Promise<void>;
   refresh: (id: string) => void;
   previews: Record<string, boolean | undefined>;
   setPreview: (id: string, preview: boolean) => void;
@@ -89,7 +91,7 @@ export const useFileStore = create<FileState>((set, get) => {
       const tab = { id, openedId: crypto.randomUUID(), projectId, workspaceId, path, name: path.slice(path.lastIndexOf('/') + 1), commit, base };
       return {
         diffs: state.diffs.some((diff) => diff.id === id) ? state.diffs : [...state.diffs, tab],
-        active: { ...state.active, [projectId]: id },
+        active: { ...state.active, [workspaceId]: id },
       };
     }),
     closeDiff: (id) => set((state) => {
@@ -97,39 +99,40 @@ export const useFileStore = create<FileState>((set, get) => {
       if (!tab) return state;
       return {
         diffs: state.diffs.filter((diff) => diff.id !== id),
-        active: state.active[tab.projectId] === id
-          ? { ...state.active, [tab.projectId]: undefined }
+        active: state.active[tab.workspaceId] === id
+          ? { ...state.active, [tab.workspaceId]: undefined }
           : state.active,
       };
     }),
     active: {},
-    activate: async (projectId, id) => {
-      set((state) => ({ active: { ...state.active, [projectId]: id } }));
+    activate: async (scope, id) => {
+      set((state) => ({ active: { ...state.active, [scope]: id } }));
       const tab = get().tabs.find((file) => file.id === id);
       if (tab && (tab.document || tab.loadError)) await refresh(tab);
     },
-    open: async (project, path, name, workspaceId, position) => {
+    open: async (project, path, name, workspaceId, position, tabWorkspaceId = workspaceId) => {
       const projectId = project.id;
-      const scope = workspaceId ? [workspaceId] as const : [] as const;
-      const id = JSON.stringify([projectId, path, ...scope]);
+      const scope = tabWorkspaceId ?? projectId;
+      const id = JSON.stringify([projectId, path, tabWorkspaceId, workspaceId]);
       const existing = get().tabs.find((file) => file.id === id);
       if (existing) {
-        if (!position) return get().activate(projectId, id);
-        await Promise.all([reads.get(existing), get().activate(projectId, id)]);
+        if (!position) return get().activate(scope, id);
+        await Promise.all([reads.get(existing), get().activate(scope, id)]);
         update(id, (file) => file.openedId === existing.openedId ? { ...file, position } : file);
         return;
       }
-      const tab = { id, openedId: crypto.randomUUID(), projectId, workspaceId, path, name, position };
-      set((state) => ({ tabs: [...state.tabs, tab], active: { ...state.active, [projectId]: id } }));
+      const tab = { id, openedId: crypto.randomUUID(), projectId, workspaceId, tabWorkspaceId, path, name, position };
+      set((state) => ({ tabs: [...state.tabs, tab], active: { ...state.active, [scope]: id } }));
       await refresh(tab);
     },
-    openSessionFile: async (sessionId, reference, isCurrent, position, allowExternal) => {
+    openSessionFile: async (sessionId, reference, isCurrent, position, allowExternal, tabWorkspaceId) => {
       const previousTabs = get().tabs;
       const { projectId, path, document } = await api.sessionFileRead(sessionId, reference, allowExternal);
       if (!isCurrent()) return;
-      const id = JSON.stringify([projectId, path]);
+      const scope = tabWorkspaceId ?? projectId;
+      const id = JSON.stringify([projectId, path, tabWorkspaceId, null]);
       set((state) => {
-        const active = { ...state.active, [projectId]: id };
+        const active = { ...state.active, [scope]: id };
         const existing = state.tabs.find((file) => file.id === id);
         if (existing?.document) {
           const refresh = previousTabs.includes(existing) && !existing.saving && !isDirty(existing);
@@ -142,7 +145,7 @@ export const useFileStore = create<FileState>((set, get) => {
             ...(position && { previews: { ...state.previews, [id]: false } }) };
         }
         const tab = {
-          id, openedId: existing?.openedId ?? crypto.randomUUID(), projectId, path,
+          id, openedId: existing?.openedId ?? crypto.randomUUID(), projectId, tabWorkspaceId, path,
           name: path.slice(path.lastIndexOf('/') + 1), document, draft: document.text, position,
         };
         const tabs = existing
@@ -175,8 +178,9 @@ export const useFileStore = create<FileState>((set, get) => {
       const tabs = state.tabs.filter((item) => item.id !== id);
       const previews = { ...state.previews };
       delete previews[id];
-      const active = state.active[file.projectId] === id
-        ? { ...state.active, [file.projectId]: [...tabs].reverse().find((item) => item.projectId === file.projectId)?.id }
+      const scope = file.tabWorkspaceId ?? file.projectId;
+      const active = state.active[scope] === id
+        ? { ...state.active, [scope]: [...tabs].reverse().find((item) => (item.tabWorkspaceId ?? item.projectId) === scope)?.id }
         : state.active;
       return { tabs, active, previews };
     }),

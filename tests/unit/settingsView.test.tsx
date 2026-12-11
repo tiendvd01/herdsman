@@ -89,6 +89,25 @@ describe('SettingsView', () => {
     expect(await within(dialog).findByText('No removed projects.')).toBeTruthy();
   });
 
+  it('opens the selected project settings and returns to the list through the breadcrumb', async () => {
+    render(<SettingsView section="projects" />);
+    const list = await screen.findByRole('list', { name: 'Registered projects' });
+    fireEvent.click(within(list).getByRole('button', { name: /Alpha/ }));
+
+    expect(screen.getByRole('heading', { name: 'Alpha' })).toBeTruthy();
+    expect(screen.queryByRole('list', { name: 'Registered projects' })).toBeNull();
+    expect(screen.getByRole<HTMLButtonElement>('button', { name: 'CodeGraph Index' }).disabled).toBe(false);
+    const breadcrumb = screen.getByRole('navigation', { name: 'Breadcrumb' });
+    expect(within(breadcrumb).getByText('Alpha').getAttribute('aria-current')).toBe('page');
+    fireEvent.click(within(breadcrumb).getByRole('button', { name: 'Projects' }));
+
+    fireEvent.click(screen.getByRole('button', { name: /Beta/ }));
+    expect(screen.getByRole('heading', { name: 'Beta' })).toBeTruthy();
+    expect(screen.getByText('/projects/beta')).toBeTruthy();
+    expect(screen.getByRole<HTMLButtonElement>('button', { name: 'CodeGraph Index' }).disabled).toBe(true);
+    expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Worktree Postscript' }).disabled).toBe(true);
+  });
+
   it('shows Appearance by default in the Settings page', () => {
     render(<SettingsScreen />);
     expect(screen.getByRole('heading', { name: 'Settings' })).toBeTruthy();

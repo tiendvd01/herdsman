@@ -29,11 +29,12 @@ export function QuickOpenFiles({ close }: { close: () => void }) {
   const workspace = workspaces?.find((item) => item.id === workspaceId && !item.worktree_removed);
   const scopePending = !!project && !!workspaceId && workspacesPending;
   const scope = workspace?.id;
+  const tabWorkspaceId = project ? workspaceId ?? undefined : undefined;
   const root = workspace?.work_dir ?? project?.path;
   const home = useContext(HomeDirectory);
   const pathLabel = usePathLabel();
   const tabs = useFileStore((s) => s.tabs);
-  const active = useFileStore((s) => s.active[project?.id ?? '']);
+  const active = useFileStore((s) => s.active[tabWorkspaceId ?? project?.id ?? '']);
   const [input, setInput] = useState('');
   const [debounced, setDebounced] = useState('');
   const [index, setIndex] = useState(0);
@@ -59,7 +60,7 @@ export function QuickOpenFiles({ close }: { close: () => void }) {
   });
 
   const recent = [...tabs].reverse()
-    .filter((tab) => tab.projectId === (project?.id ?? '') && (tab.workspaceId === scope || tab.path.startsWith('/')))
+    .filter((tab) => tab.projectId === (project?.id ?? '') && tab.tabWorkspaceId === tabWorkspaceId)
     .sort((a, b) => Number(b.id === active) - Number(a.id === active));
   const pending = (!absolute && !!projectId && projectsPending)
     || (absolute || !!project) && (!enabled || search.isPending);
@@ -81,7 +82,7 @@ export function QuickOpenFiles({ close }: { close: () => void }) {
       ? relative : file.path;
     const external = target.startsWith('/');
     useUiStore.getState().setScreen('projects');
-    void useFileStore.getState().open({ id: project?.id ?? '' }, target, file.name, external ? undefined : scope, position);
+    void useFileStore.getState().open({ id: project?.id ?? '' }, target, file.name, external ? undefined : scope, position, tabWorkspaceId);
     close();
   }
 

@@ -21,7 +21,7 @@ interface Row extends ProjectFileEntry {
   parent: string;
 }
 
-export function FileTree({ project, workspaceId }: { project: Project; workspaceId?: string }) {
+export function FileTree({ project, workspaceId, tabWorkspaceId = workspaceId }: { project: Project; workspaceId?: string; tabWorkspaceId?: string }) {
   const scope = workspaceId ? [workspaceId] as const : [] as const;
   const [expanded, setExpanded] = useState<string[]>([]);
   const [focused, setFocused] = useState('');
@@ -50,7 +50,7 @@ export function FileTree({ project, workspaceId }: { project: Project; workspace
     enabled: searchReady,
     retry: false,
   });
-  const active = useFileStore((state) => state.active[project.id]);
+  const active = useFileStore((state) => state.active[tabWorkspaceId ?? project.id]);
   const activePath = useFileStore((state) => state.tabs.find((file) => file.id === active && file.workspaceId === workspaceId)?.path);
   const { data: changes } = useQuery({
     queryKey: [...qk.projectFilesChanged(project.id), ...scope],
@@ -108,8 +108,8 @@ export function FileTree({ project, workspaceId }: { project: Project; workspace
       toggle(row);
       return;
     }
-    const fileScope = row.path.startsWith('/') ? [] as const : scope;
-    void useFileStore.getState().open(project, tabPath(row.path), row.name, ...fileScope);
+    const path = tabPath(row.path);
+    void useFileStore.getState().open(project, path, row.name, row.path.startsWith('/') ? undefined : workspaceId, undefined, tabWorkspaceId);
   }
 
   function onKeyDown(event: KeyboardEvent<HTMLDivElement>) {

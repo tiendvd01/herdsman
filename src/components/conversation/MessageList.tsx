@@ -84,10 +84,11 @@ export function MessageList({ sessionId, workspaceId, working, agentName, transc
   const openFile = useCallback<OpenFile>((path, position) => {
     const request = ++fileRequest.current;
     const isCurrent = () => request === fileRequest.current;
-    void useFileStore.getState().openSessionFile(sessionId, path, isCurrent, position, true).catch((error) => {
+    const tabWorkspaceId = useUiStore.getState().workspaceId ?? workspaceId;
+    void useFileStore.getState().openSessionFile(sessionId, path, isCurrent, position, true, tabWorkspaceId).catch((error) => {
       if (isCurrent()) toast(`Could not open file: ${errMsg(error)}`, 'error');
     });
-  }, [sessionId]);
+  }, [sessionId, workspaceId]);
   const previewScrollTop = useRef<number | null>(null);
   function closeImage() {
     const el = parentRef.current;

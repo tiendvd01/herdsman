@@ -126,7 +126,7 @@ describe('closing the last workspace session', () => {
     renderWorkspace();
     requestClose();
     await waitFor(() => expect(api.sessionClose).toHaveBeenCalledWith('s1'));
-    act(() => useFileStore.setState({ tabs: [{ id: 'file', projectId: 'p1', path: 'README.md', name: 'README.md' }] }));
+    act(() => useFileStore.setState({ tabs: [{ id: 'file', projectId: 'p1', tabWorkspaceId: 'w1', path: 'README.md', name: 'README.md' }] }));
     finishClose();
     await waitFor(() => expect(screen.queryByText('Final task')).toBeNull());
     expect(useUiStore.getState().workspaceId).toBe('w1');

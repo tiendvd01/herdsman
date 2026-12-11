@@ -41,7 +41,7 @@ describe('project file tabs', () => {
     const [tab] = useFileStore.getState().tabs;
 
     read.mockResolvedValueOnce({ text: 'external', writable: true });
-    await store.activate(project.id, tab.id);
+    await store.activate('worktree', tab.id);
     expect(read).toHaveBeenLastCalledWith(project.id, tab.path, 'worktree');
     expect(useFileStore.getState().tabs).toMatchObject([{ id: tab.id, draft: 'external' }]);
     expect(isDirty(useFileStore.getState().tabs[0])).toBe(false);
@@ -53,6 +53,25 @@ describe('project file tabs', () => {
     finishRead({ text: 'new external change', writable: true });
     await refresh;
     expect(useFileStore.getState().tabs).toMatchObject([{ draft: 'my draft', document: { text: 'external' } }]);
+  });
+
+  it('keeps separate drafts and selections for the same project file in different workspaces', async () => {
+    const project = projectAt('one', '/project');
+    vi.mocked(api.projectFileRead).mockResolvedValue({ text: 'saved', writable: true });
+    const store = useFileStore.getState();
+
+    await store.open(project, 'test.txt', 'test.txt', undefined, undefined, 'w1');
+    const [first] = useFileStore.getState().tabs;
+    store.edit(first.id, 'draft in w1');
+    await store.open(project, 'test.txt', 'test.txt', undefined, undefined, 'w2');
+    const [, second] = useFileStore.getState().tabs;
+
+    expect(second.id).not.toBe(first.id);
+    expect(second.draft).toBe('saved');
+    expect(useFileStore.getState().active).toEqual({ w1: first.id, w2: second.id });
+    store.close(second.id);
+    expect(useFileStore.getState().active).toEqual({ w1: first.id, w2: undefined });
+    expect(useFileStore.getState().tabs[0].draft).toBe('draft in w1');
   });
 
   it('isolates projects and retains the draft when saving fails', async () => {

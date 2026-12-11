@@ -224,10 +224,10 @@ it('opens an external Read tool path from the conversation', async () => {
     { type: 'tool_result', seq: 2, ts: 2, tool_use_id: 'read', is_error: false, content: '# Notes' },
   ]);
   render(<QueryClientProvider client={new QueryClient()}><TooltipProvider>
-    <MessageList sessionId="session" working={false} agentName="Claude" />
+    <MessageList sessionId="session" workspaceId="w1" working={false} agentName="Claude" />
   </TooltipProvider></QueryClientProvider>);
 
   fireEvent.click(screen.getByRole('link', { name: path }));
   expect(read).toHaveBeenCalledWith('session', path, true);
-  await waitFor(() => expect(useFileStore.getState().tabs[0]).toMatchObject({ path, document }));
+  await waitFor(() => expect(useFileStore.getState().tabs[0]).toMatchObject({ path, document, tabWorkspaceId: 'w1' }));
 });

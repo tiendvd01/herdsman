@@ -364,7 +364,7 @@ describe('workspace launcher', () => {
 
     act(() => {
       useFileStore.setState({
-        tabs: [{ id: 'file', projectId: 'p1', path: 'README.md', name: 'README.md' }],
+        tabs: [{ id: 'file', projectId: 'p1', tabWorkspaceId: 'w1', path: 'README.md', name: 'README.md' }],
         diffs: [{ id: 'diff', projectId: 'p1', workspaceId: 'w1', path: 'main.ts', name: 'main.ts' }],
       });
     });

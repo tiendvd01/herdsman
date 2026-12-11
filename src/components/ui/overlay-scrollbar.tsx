@@ -2,13 +2,17 @@
 // It takes no layout space, shows only while the scroller is hovered and overflowing, and can be dragged.
 import { useEffect, useRef, useState, type PointerEvent, type RefObject } from 'react';
 
-export function OverlayScrollbarX({ target }: { target: RefObject<HTMLElement | null> }) {
+export function OverlayScrollbarX({ target, content }: {
+  target: RefObject<HTMLElement | null>;
+  content: RefObject<HTMLElement | null>;
+}) {
   const [thumb, setThumb] = useState<{ left: number; width: number } | null>(null);
   const drag = useRef<{ x: number; scrollLeft: number } | null>(null);
 
   useEffect(() => {
     const el = target.current;
-    if (!el) return;
+    const track = content.current;
+    if (!el || !track) return;
     const update = () => {
       const { scrollWidth, clientWidth, scrollLeft } = el;
       if (scrollWidth <= clientWidth + 1) return setThumb(null);
@@ -19,14 +23,12 @@ export function OverlayScrollbarX({ target }: { target: RefObject<HTMLElement | 
     el.addEventListener('scroll', update, { passive: true });
     const resize = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(update);
     resize?.observe(el);
-    const mutations = new MutationObserver(update);
-    mutations.observe(el, { childList: true, subtree: true });
+    resize?.observe(track);
     return () => {
       el.removeEventListener('scroll', update);
       resize?.disconnect();
-      mutations.disconnect();
     };
-  }, [target]);
+  }, [target, content]);
 
   if (!thumb) return null;
 

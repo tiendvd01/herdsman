@@ -45,6 +45,7 @@ vi.mock('@/lib/queries', async (importOriginal) => ({
 
 afterEach(() => {
   cleanup();
+  vi.unstubAllGlobals();
   native.invoke.mockReset();
   native.mac = false;
 });
@@ -477,6 +478,20 @@ function renderDetailsShell() {
   render(<QueryClientProvider client={new QueryClient()}><TooltipProvider><AppShell /></TooltipProvider></QueryClientProvider>);
   fireEvent.click(screen.getByRole('button', { name: 'Pull Requests' }));
 }
+
+it('copies the PR link and keeps the list open', async () => {
+  native.invoke.mockImplementation(async (command) => command === 'pull_requests_refresh' ? detailFixture() : undefined);
+  const writeText = vi.fn().mockResolvedValue(undefined);
+  vi.stubGlobal('navigator', { clipboard: { writeText } });
+
+  renderDetailsShell();
+  const copy = await screen.findByRole('button', { name: 'Copy link for me/a #4' });
+  await act(async () => { fireEvent.click(copy); });
+
+  expect(writeText).toHaveBeenCalledWith('https://github.com/me/a/pull/4');
+  expect(screen.getByRole('button', { name: /^Change in A/ })).toBeTruthy();
+  expect(screen.queryByRole('button', { name: 'Back to list' })).toBeNull();
+});
 
 it('shows the description before CI and review details finish loading', async () => {
   let finishDetails!: (detail: typeof emptyDetail) => void;

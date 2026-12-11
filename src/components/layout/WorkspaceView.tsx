@@ -139,12 +139,14 @@ function WorkspacePane({ project, ws, visible }: { project: Project; ws?: Worksp
   const pathLabel = usePathLabel();
   const workspaceId = ws?.id ?? null;
   const qc = useQueryClient();
+  const tabScope = workspaceId ?? project.id;
   const fileTabs = useFileStore((state) => state.tabs);
-  const fileId = useFileStore((state) => state.active[project.id]);
+  const workspaceFiles = fileTabs.filter((file) => (file.tabWorkspaceId ?? file.projectId) === tabScope);
+  const fileId = useFileStore((state) => state.active[tabScope]);
   const diffs = useFileStore((state) => state.diffs);
   const workspaceDiffs = diffs.filter((diff) => diff.workspaceId === workspaceId && diff.projectId === project.id);
   const selectedDiff = workspaceDiffs.find((diff) => diff.id === fileId);
-  const selectedFile = fileTabs.find((file) => file.id === fileId);
+  const selectedFile = workspaceFiles.find((file) => file.id === fileId);
   const selectedDocument = selectedFile ?? selectedDiff;
   const launcherOpen = useUiStore((s) => s.sessionLauncherOpen);
   const setLauncherOpen = useUiStore((s) => s.setSessionLauncherOpen);
@@ -156,12 +158,13 @@ function WorkspacePane({ project, ws, visible }: { project: Project; ws?: Worksp
     launched.current = true;
     void createSession(qc, workspaceId, engine).then((session) => {
       if (!session) return;
-      useFileStore.getState().activate(project.id);
+      useFileStore.getState().activate(tabScope);
     });
   }
 
   const activeFileTab = useRef<HTMLButtonElement>(null);
   const rowRef = useRef<HTMLDivElement>(null);
+  const tabTrackRef = useRef<HTMLDivElement>(null);
   const newSessionRef = useRef<HTMLButtonElement>(null);
   const rightPanelRef = useRef<HTMLButtonElement>(null);
   const closeTrigger = useRef<HTMLButtonElement | null>(null);
@@ -220,18 +223,17 @@ function WorkspacePane({ project, ws, visible }: { project: Project; ws?: Worksp
     activeFileTab.current?.scrollIntoView?.({ block: 'nearest', inline: 'nearest' });
   }, [fileId, workspaceId, active?.id]);
   const visibleSession = visible && !selectedDocument ? active : undefined;
-  const projectFiles = fileTabs.filter((file) => file.projectId === project.id);
   const sessionKey = (id: string) => `session:${id}`;
   const fileKey = (id: string) => `file:${id}`;
   const diffKey = (id: string) => `diff:${id}`;
   const tabKeys = [
     ...tabs.map((session) => sessionKey(session.id)),
-    ...projectFiles.map((file) => fileKey(file.id)),
+    ...workspaceFiles.map((file) => fileKey(file.id)),
     ...workspaceDiffs.map((diff) => diffKey(diff.id)),
   ];
   // Reopened file and diff tabs have a new position even if another workspace had them open.
   const reorderKeys = new Map([
-    ...projectFiles.map((file) => [fileKey(file.id), fileKey(file.openedId ?? file.id)] as const),
+    ...workspaceFiles.map((file) => [fileKey(file.id), fileKey(file.openedId ?? file.id)] as const),
     ...workspaceDiffs.map((diff) => [diffKey(diff.id), diffKey(diff.openedId ?? diff.id)] as const),
   ]);
   const reorderKey = (key: string) => reorderKeys.get(key) ?? key;
@@ -275,14 +277,14 @@ function WorkspacePane({ project, ws, visible }: { project: Project; ws?: Worksp
 
   function selectNeighbor(key: string | undefined) {
     if (key?.startsWith('file:') || key?.startsWith('diff:')) {
-      useFileStore.getState().activate(project.id, key.slice(5));
+      useFileStore.getState().activate(tabScope, key.slice(5));
     } else if (key?.startsWith('session:') && workspaceId) {
-      useFileStore.getState().activate(project.id);
+      useFileStore.getState().activate(tabScope);
       useUiStore.getState().selectSession(workspaceId, key.slice(8));
     }
   }
 
-  function requestFileClose(file: typeof projectFiles[number], trigger: HTMLButtonElement) {
+  function requestFileClose(file: typeof workspaceFiles[number], trigger: HTMLButtonElement) {
     const key = fileKey(file.id);
     closeTrigger.current = trigger;
     const dirty = isDirty(file);
@@ -313,12 +315,10 @@ function WorkspacePane({ project, ws, visible }: { project: Project; ws?: Worksp
   const previousSession = useRef(current);
   useEffect(() => {
     if (current && previousSession.current !== current) {
-      const store = useFileStore.getState();
-      const diff = store.diffs.find((tab) => tab.id === store.active[project.id]);
-      if (!diff || diff.workspaceId === workspaceId) store.activate(project.id);
+      void useFileStore.getState().activate(tabScope);
     }
     previousSession.current = current;
-  }, [current, project.id, workspaceId]);
+  }, [current, tabScope]);
 
   useEffect(() => {
     if (workspaceId && !selectedDocument && active && active.id !== current) useUiStore.getState().selectSession(workspaceId, active.id);
@@ -361,7 +361,7 @@ function WorkspacePane({ project, ws, visible }: { project: Project; ws?: Worksp
       );
       const ui = useUiStore.getState();
       const files = useFileStore.getState();
-      const activeId = files.active[project.id];
+      const activeId = files.active[ws.id];
       const hasDocument = files.tabs.some((file) => file.id === activeId)
         || files.diffs.some((diff) => diff.id === activeId && diff.workspaceId === ws.id);
       const stillSelected = wasSelected && !hasDocument
@@ -417,7 +417,7 @@ function WorkspacePane({ project, ws, visible }: { project: Project; ws?: Worksp
             aria-selected={selected}
             ref={selected ? activeFileTab : undefined}
             onClick={() => {
-              useFileStore.getState().activate(project.id);
+              useFileStore.getState().activate(tabScope);
               if (workspaceId) useUiStore.getState().selectSession(workspaceId, s.id);
             }}
           >
@@ -438,14 +438,14 @@ function WorkspacePane({ project, ws, visible }: { project: Project; ws?: Worksp
         </WorkspaceTab>
       );
     }),
-    ...projectFiles.map((file) => {
+    ...workspaceFiles.map((file) => {
       const key = fileKey(file.id);
       return (
         <WorkspaceTab key={key} {...tabReorder.row(reorderKey(key))} className={tabReorder.indicator} selected={file.id === fileId}>
           <WorkspaceTabTrigger ref={file.id === fileId ? activeFileTab : undefined} {...tabReorder.item(reorderKey(key))} aria-selected={file.id === fileId} title={pathLabel(file.path)}
             id={domId(fileKey(file.id), 'tab')} aria-controls={domId(fileKey(file.id), 'panel')}
             tabIndex={file.id === fileId ? 0 : -1}
-            onClick={() => useFileStore.getState().activate(project.id, file.id)}>
+            onClick={() => useFileStore.getState().activate(tabScope, file.id)}>
             <FileText data-icon="inline-start" />
             <TruncatedText className="truncate">{file.name}</TruncatedText>
             {isDirty(file) ? <Badge variant="outline" aria-label="Unsaved changes">Unsaved</Badge> : null}
@@ -466,7 +466,7 @@ function WorkspacePane({ project, ws, visible }: { project: Project; ws?: Worksp
             aria-label={`Changes: ${pathLabel(diff.path)}${diff.commit ? ` (${diff.commit.shortId})` : diff.base ? ` (vs ${diff.base.label})` : ''}`}
             id={domId(key, 'tab')} aria-controls={domId(key, 'panel')}
             tabIndex={selected ? 0 : -1}
-            onClick={() => useFileStore.getState().activate(project.id, diff.id)}>
+            onClick={() => useFileStore.getState().activate(tabScope, diff.id)}>
             <FileDiff data-icon="inline-start" />
             <TruncatedText className="truncate">{diff.name}{diff.commit ? ` · ${diff.commit.shortId}` : diff.base ? ` · vs ${diff.base.label}` : ''}</TruncatedText>
           </WorkspaceTabTrigger>
@@ -536,10 +536,13 @@ function WorkspacePane({ project, ws, visible }: { project: Project; ws?: Worksp
         <SidebarToggle />
         <LayoutGroup>
           <div className="group/scroller relative flex min-w-0 items-center">
-            <motion.div layoutScroll ref={rowRef} data-workspace-tabs data-reorder-scroll onKeyDown={navigateTabs} className="flex min-w-0 max-w-full items-center gap-1 overflow-x-auto overflow-y-hidden py-0.5 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden" role="tablist" aria-label={ws ? "Workspace tabs" : "Project tabs"}>
-              {order.map((key) => tabNodes.get(key))}
+            <motion.div layoutScroll ref={rowRef} data-workspace-tabs data-reorder-scroll onKeyDown={navigateTabs} className="min-w-0 max-w-full overflow-x-auto overflow-y-hidden [scrollbar-width:none] [&::-webkit-scrollbar]:hidden" role="tablist" aria-label={ws ? "Workspace tabs" : "Project tabs"}>
+              {/* Keep the animated selection from adding to the horizontal scroll range. */}
+              <div ref={tabTrackRef} className="flex w-max items-center gap-1 overflow-x-clip py-0.5">
+                {order.map((key) => tabNodes.get(key))}
+              </div>
             </motion.div>
-            <OverlayScrollbarX target={rowRef} />
+            <OverlayScrollbarX target={rowRef} content={tabTrackRef} />
           </div>
         </LayoutGroup>
         {!showEmptySessionLauncher && sessionLauncher}

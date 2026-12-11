@@ -61,6 +61,43 @@ export function RightPanel() {
   const terminals = useWorkspaceTerminals(terminalWorkspaceId, visible);
   const worktreeId = workspace?.dir_kind === 'worktree' ? workspace.id : undefined;
   const sessionId = useUiStore((s) => (s.workspaceId ? s.sessionByWorkspace[s.workspaceId] : undefined));
+  const filesPanel = (
+    <section aria-label="Files" className="flex min-h-0 flex-1 flex-col">
+      {project ? (
+        <>
+          <div className={rightPanelHeader}>
+            <FolderTree className="size-4 shrink-0 text-muted-foreground" />
+            <h2 className="min-w-0 text-xs font-medium">
+              <TruncatedText className="block truncate">{project.name}</TruncatedText>
+            </h2>
+          </div>
+          <div className="flex min-h-0 flex-1 flex-col px-2 py-2">
+            {workspaceId && !workspace ? (
+              workspaces.isPending ? (
+                <p role="status" className="flex items-center gap-2 px-3 py-2 text-xs text-muted-foreground">
+                  <Spinner label="Loading" />Loading files…
+                </p>
+              ) : (
+                <Alert variant="destructive">
+                  <AlertDescription>{workspaces.error ? errMsg(workspaces.error) : 'The workspace folder is unavailable.'}</AlertDescription>
+                </Alert>
+              )
+            ) : (
+              <FileTree key={worktreeId ?? project.id} project={project} workspaceId={worktreeId} tabWorkspaceId={workspaceId ?? undefined} />
+            )}
+          </div>
+        </>
+      ) : (
+        <EmptyState className="m-3">
+          <EmptyHeader>
+            <EmptyMedia><FolderTree /></EmptyMedia>
+            <EmptyDescription>Select a project to browse files.</EmptyDescription>
+          </EmptyHeader>
+        </EmptyState>
+      )}
+    </section>
+  );
+
   return (
     <PanelReveal width={open ? width : 0} side="right" splitter={
       <ResizeHandle
@@ -106,44 +143,9 @@ export function RightPanel() {
             </Button>
           </div>
           <TabsContent value="agents" className="min-h-0 flex-1 overflow-y-auto">{tab === 'agents' && <AgentsPanel key={sessionId} sessionId={sessionId} />}</TabsContent>
-          <TabsContent value="files" className="flex min-h-0 flex-1 flex-col overflow-hidden data-[state=inactive]:hidden">{tab === 'files' && <GitPanel projectId={projectId} workspaceId={workspaceId} graphRatio={graphRatio} setGraphRatio={setGraphRatio} graphOpen={graphOpen} setGraphOpen={setGraphOpen} />}</TabsContent>
+          <TabsContent value="files" className="flex min-h-0 flex-1 flex-col overflow-hidden data-[state=inactive]:hidden">{tab === 'files' && <GitPanel projectId={projectId} workspaceId={workspaceId} graphRatio={graphRatio} setGraphRatio={setGraphRatio} graphOpen={graphOpen} setGraphOpen={setGraphOpen} filesPanel={project ? filesPanel : null} />}</TabsContent>
           <TabsContent value="project-files" className="flex min-h-0 flex-1 flex-col overflow-y-auto data-[state=inactive]:hidden">
-            {tab === 'project-files' && (
-              <section aria-label="Files" className="flex min-h-0 flex-1 flex-col">
-                {project ? (
-                  <>
-                    <div className={rightPanelHeader}>
-                      <FolderTree className="size-4 shrink-0 text-muted-foreground" />
-                      <h2 className="min-w-0 text-xs font-medium">
-                        <TruncatedText className="block truncate">{project.name}</TruncatedText>
-                      </h2>
-                    </div>
-                    <div className="flex min-h-0 flex-1 flex-col px-2 py-2">
-                      {workspaceId && !workspace ? (
-                        workspaces.isPending ? (
-                          <p role="status" className="flex items-center gap-2 px-3 py-2 text-xs text-muted-foreground">
-                            <Spinner label="Loading" />Loading files…
-                          </p>
-                        ) : (
-                          <Alert variant="destructive">
-                            <AlertDescription>{workspaces.error ? errMsg(workspaces.error) : 'The workspace folder is unavailable.'}</AlertDescription>
-                          </Alert>
-                        )
-                      ) : (
-                        <FileTree key={worktreeId ?? project.id} project={project} workspaceId={worktreeId} />
-                      )}
-                    </div>
-                  </>
-                ) : (
-                  <EmptyState className="m-3">
-                    <EmptyHeader>
-                      <EmptyMedia><FolderTree /></EmptyMedia>
-                      <EmptyDescription>Select a project to browse files.</EmptyDescription>
-                    </EmptyHeader>
-                  </EmptyState>
-                )}
-              </section>
-            )}
+            {tab === 'project-files' && filesPanel}
           </TabsContent>
           <TabsContent value="history" forceMount className="flex min-h-0 flex-1 flex-col overflow-hidden data-[state=inactive]:hidden">
             <HistoryPanel workspaceId={workspaceId} selectedSessionId={sessionId} active={tab === 'history'} />
@@ -284,13 +286,14 @@ function AgentRow({ node, sessionId, selected, toggle }: {
 }
 
 // ── Git ──
-function GitPanel({ projectId, workspaceId, graphRatio, setGraphRatio, graphOpen, setGraphOpen }: {
+function GitPanel({ projectId, workspaceId, graphRatio, setGraphRatio, graphOpen, setGraphOpen, filesPanel }: {
   projectId: string | null;
   workspaceId: string | null;
   graphRatio: number;
   setGraphRatio: (ratio: number) => void;
   graphOpen: boolean;
   setGraphOpen: (open: boolean) => void;
+  filesPanel: React.ReactNode;
 }) {
   const panel = useRef<HTMLDivElement>(null);
   const [height, setHeight] = useState(0);
@@ -305,12 +308,13 @@ function GitPanel({ projectId, workspaceId, graphRatio, setGraphRatio, graphOpen
   }, []);
 
   const min = Math.min(84, Math.floor(height / 2));
-  const max = height - min;
+  const max = height - (filesPanel ? Math.min(168, Math.floor(height * 2 / 3)) : min);
   const graphHeight = Math.max(min, Math.min(max, Math.round(height * graphRatio)));
 
   return (
     <div ref={panel} className="flex min-h-0 flex-1 flex-col">
       <ChangesPanel projectId={projectId} workspaceId={workspaceId} />
+      {filesPanel && <div className="flex min-h-0 flex-1 flex-col overflow-hidden border-t border-border">{filesPanel}</div>}
       <div className="relative min-h-0 shrink-0 border-t border-border"
         style={{ height: graphOpen ? (height ? graphHeight : '50%') : undefined }}>
         {graphOpen && (
@@ -397,7 +401,7 @@ function ChangesPanel({ projectId, workspaceId }: { projectId: string | null; wo
   const treeView = useUiStore((state) => state.gitTreeView);
   const toggleTreeView = useUiStore((state) => state.toggleGitTreeView);
   const activePath = useFileStore((state) => state.diffs.find((diff) =>
-    !diff.commit && !diff.base && diff.workspaceId === workspaceId && diff.id === state.active[diff.projectId])?.path);
+    !diff.commit && !diff.base && diff.workspaceId === workspaceId && diff.id === state.active[diff.workspaceId])?.path);
 
   function renderFile({ path, status }: ChangedFile) {
     const name = path.slice(path.lastIndexOf('/') + 1);

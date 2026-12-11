@@ -13,6 +13,7 @@ import { api, errMsg, type IssueMention, type IssueMentionContext } from '@/lib/
 import { IS_MAC } from '@/lib/platform';
 import { useUiStore } from '@/stores/useUiStore';
 import { CheckWithAiDialog, promptExcerpt } from './CheckWithAiDialog';
+import { CopyGitHubLinkButton } from './CopyGitHubLinkButton';
 import { ModuleHeader } from './ModuleHeader';
 
 // GitHub has no API to mark a notification unread, so "Mark as unread" is kept locally (thread ids).
@@ -206,6 +207,7 @@ export function IssueMentionsView() {
                         <Sparkles aria-hidden="true" />
                       </Button>
                     </Tooltip>
+                    <CopyGitHubLinkButton url={`https://github.com/${repository}/issues/${number}`} label={`${repository} #${number}`} />
                     <Tooltip content="Open in GitHub">
                       <Button variant="ghost" size="icon-sm" className="text-st-blocked hover:text-st-blocked" aria-label={`Open ${repository} #${number} on GitHub`} onClick={() => {
                         void api.issueMentionContext(account, repository, number)
