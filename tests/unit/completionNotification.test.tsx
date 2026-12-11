@@ -6,8 +6,9 @@ import { useBackendEvents } from '@/lib/events';
 import { useSessionStore } from '@/stores/useSessionStore';
 import { useUiStore } from '@/stores/useUiStore';
 
-const { listeners, send, granted, request, ack, nativeNotify } = vi.hoisted(() => ({
+const { listeners, send, granted, request, ack, nativeNotify, sessionGet } = vi.hoisted(() => ({
   nativeNotify: vi.fn(),
+  sessionGet: vi.fn(),
   listeners: new Map<string, (event: { payload: unknown }) => void>(),
   send: vi.fn(),
   granted: vi.fn(),
@@ -28,7 +29,7 @@ vi.mock('@tauri-apps/plugin-notification', () => ({
 }));
 const { openStored } = vi.hoisted(() => ({ openStored: vi.fn() }));
 vi.mock('@/lib/actions', () => ({ openStoredSession: openStored }));
-vi.mock('@/lib/api', () => ({ api: { workspaceList: async () => [{ id: 'workspace', project_id: 'p' }], sessionGet: async () => ({ title: 'Build project', workspace_id: 'workspace' }), sessionAckEvents: ack, notify: nativeNotify } }));
+vi.mock('@/lib/api', () => ({ api: { workspaceList: async () => [{ id: 'workspace', project_id: 'p' }], sessionGet, sessionAckEvents: ack, notify: nativeNotify } }));
 vi.mock('@/lib/platform', () => ({ IS_MAC: true }));
 
 function mountEvents() {
@@ -48,9 +49,13 @@ beforeEach(() => {
   granted.mockResolvedValue(true);
   request.mockResolvedValue('denied');
   nativeNotify.mockResolvedValue(false);
+  sessionGet.mockResolvedValue({ title: 'Build project', workspace_id: 'workspace' });
 });
 
-afterEach(() => vi.restoreAllMocks());
+afterEach(() => {
+  vi.useRealTimers();
+  vi.restoreAllMocks();
+});
 
 it('notifies once per successful turn with sound across focus and sessions', async () => {
   const focus = vi.spyOn(document, 'hasFocus').mockReturnValue(true);
@@ -70,8 +75,31 @@ it('notifies once per successful turn with sound across focus and sessions', asy
     status('first', 'idle', completed);
   });
   await waitFor(() => expect(send).toHaveBeenCalledTimes(3));
-  expect(send).toHaveBeenCalledWith({ title: 'Agent finished', body: 'Session', sound: 'Tink' });
+  expect(nativeNotify).toHaveBeenCalledWith('Agent finished', 'Build project', true, 'second');
   expect(useUiStore.getState().statuses.first).toMatchObject({ completionSeq: 9, completionTs: completed.ts });
+});
+
+it('uses the session title when it is saved after the completion event', async () => {
+  vi.useFakeTimers();
+  mountEvents();
+  sessionGet.mockResolvedValueOnce({ title: null });
+  const completed = { seq: 1, ts: Date.now(), title: null };
+  await act(async () => {
+    status('late-title', 'idle', completed);
+    status('late-title', 'idle', completed);
+  });
+  expect(nativeNotify).not.toHaveBeenCalled();
+  await vi.advanceTimersByTimeAsync(1000);
+  expect(nativeNotify).toHaveBeenCalledExactlyOnceWith('Agent finished', 'Build project', true, 'late-title');
+});
+
+it('still notifies when the session remains untitled', async () => {
+  vi.useFakeTimers();
+  mountEvents();
+  sessionGet.mockResolvedValue({ title: null });
+  await act(async () => status('untitled', 'idle', { seq: 1, ts: Date.now(), title: null }));
+  await vi.advanceTimersByTimeAsync(6000);
+  expect(nativeNotify).toHaveBeenCalledExactlyOnceWith('Agent finished', 'Session', true, 'untitled');
 });
 
 it('notifies for a finished turn while a shell keeps the session working', async () => {

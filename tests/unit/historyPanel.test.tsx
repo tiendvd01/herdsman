@@ -45,7 +45,7 @@ beforeEach(() => {
   vi.mocked(api.projectList).mockResolvedValue([]);
   vi.mocked(api.historyCodex).mockResolvedValue([]);
   vi.mocked(api.historyClaudeRunning).mockResolvedValue([]);
-  useUiStore.setState({ rightOpen: true, rightTab: 'history', projectId: 'p1', workspaceId: 'w1', statuses: {}, tempTabs: {}, sessionByWorkspace: {} });
+  useUiStore.setState({ rightOpen: true, rightTab: 'history', projectId: 'p1', workspaceId: 'w1', statuses: {}, tempTabs: {}, historyTabs: {}, sessionByWorkspace: {} });
 });
 
 function renderPanel() {
@@ -124,6 +124,22 @@ it('finds a linked Codex session by CLI preview and opens the stored session onc
   expect(api.historyCodex).toHaveBeenCalledTimes(1);
   fireEvent.click(linkedRow);
   await waitFor(() => expect(useUiStore.getState().tempTabs.w1).toContain('s1'));
+});
+
+it('opens an All projects result in the selected workspace using its original working folder', async () => {
+  useUiStore.setState({ projectId: 'p2', workspaceId: null });
+  vi.mocked(api.historyStored).mockResolvedValue([saved]);
+  vi.mocked(api.historyClaude).mockResolvedValue({ hits: [], partial: false });
+  const panel = renderPanel();
+  act(() => useUiStore.getState().selectWorkspace('p2', 'w2'));
+
+  const row = await within(panel).findByRole('button', { name: /Saved session/ });
+  await act(async () => { fireEvent.click(row); });
+  expect(useUiStore.getState()).toMatchObject({
+    projectId: 'p2', workspaceId: 'w2', sessionByWorkspace: { w2: 's1' },
+    historyTabs: { w2: { s1: { workspace, session: saved.session } } },
+  });
+  expect(api.sessionRehome).not.toHaveBeenCalled();
 });
 
 it('resumes a Codex CLI conversation in a Herdsman workspace', async () => {

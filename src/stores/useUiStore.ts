@@ -1,7 +1,7 @@
 // UI selection (open project/workspace/session, panels, theme); remembers the latest choice.
 import { create } from 'zustand';
 import { persist } from 'zustand/middleware';
-import type { Session, SessionStatus } from '@/lib/types';
+import type { Session, SessionStatus, Workspace } from '@/lib/types';
 import { clampWidth, COMPOSER, LEFT, RIGHT } from '@/lib/layout';
 import { DEFAULT_FONT } from '@/lib/fonts';
 import { clampContentStep, clampZoom, CONTENT_STEP, nextZoom, normalizeCodeFontSize, ZOOM_DEFAULT } from '@/lib/uiZoom';
@@ -20,6 +20,8 @@ interface LiveStatus {
   completionTs?: number;
 }
 
+type HistoryTab = { session: Session; workspace: Workspace };
+
 interface UiState {
   projectId: string | null;
   workspaceId: string | null;
@@ -27,9 +29,11 @@ interface UiState {
   recentWorkspaceIds: string[];
   reopenedWorkspaceIds: string[];
   tempTabs: Record<string, string[]>; // finished sessions reopened from history (temporary tabs)
+  historyTabs: Record<string, Record<string, HistoryTab>>;
   collapsed: Record<string, boolean>;
   rightTab: RightTab;
   gitTreeView: boolean;
+  gitCompareTreeView: boolean;
   rightOpen: boolean;
   rightWidth: number; // saved width of the right side panel (px)
   sidebarOpen: boolean;
@@ -75,10 +79,13 @@ interface UiState {
   selectSession: (workspaceId: string, sessionId: string | null) => void;
   addTempTab: (workspaceId: string, sessionId: string) => void;
   removeTempTab: (workspaceId: string, sessionId: string) => void;
+  openHistoryTab: (workspaceId: string, tab: HistoryTab) => void;
+  hideHistoryTab: (workspaceId: string, sessionId: string) => void;
   toggleCollapsed: (projectId: string) => void;
   setCollapsed: (projectId: string, collapsed: boolean) => void;
   setRightTab: (t: RightTab) => void;
   toggleGitTreeView: () => void;
+  toggleGitCompareTreeView: () => void;
   setRightOpen: (o: boolean) => void;
   setRightWidth: (px: number) => void;
   setSidebarOpen: (o: boolean) => void;
@@ -116,6 +123,7 @@ export const useUiStore = create<UiState>()(
       recentWorkspaceIds: [],
       reopenedWorkspaceIds: [],
       tempTabs: {},
+      historyTabs: {},
       collapsed: {},
       rightTab: 'agents',
       agentOutput: null,
@@ -123,6 +131,7 @@ export const useUiStore = create<UiState>()(
         agentOutput: { sessionId, toolKey }, rightTab: 'agents', rightOpen: true,
       }),
       gitTreeView: false,
+      gitCompareTreeView: false,
       rightOpen: true,
       rightWidth: RIGHT.def,
       sidebarOpen: true,
@@ -191,10 +200,22 @@ export const useUiStore = create<UiState>()(
         }),
       removeTempTab: (workspaceId, sessionId) =>
         set((s) => ({ tempTabs: { ...s.tempTabs, [workspaceId]: (s.tempTabs[workspaceId] ?? []).filter((x) => x !== sessionId) } })),
+      openHistoryTab: (workspaceId, tab) => set((s) => ({
+        historyTabs: { ...s.historyTabs, [workspaceId]: { ...s.historyTabs[workspaceId], [tab.session.id]: tab } },
+        sessionByWorkspace: { ...s.sessionByWorkspace, [workspaceId]: tab.session.id },
+      })),
+      hideHistoryTab: (workspaceId, sessionId) => set((s) => {
+        const tabs = { ...s.historyTabs[workspaceId] };
+        delete tabs[sessionId];
+        const sessionByWorkspace = { ...s.sessionByWorkspace };
+        if (sessionByWorkspace[workspaceId] === sessionId) delete sessionByWorkspace[workspaceId];
+        return { historyTabs: { ...s.historyTabs, [workspaceId]: tabs }, sessionByWorkspace };
+      }),
       toggleCollapsed: (projectId) => set((s) => ({ collapsed: { ...s.collapsed, [projectId]: !s.collapsed[projectId] } })),
       setCollapsed: (projectId, collapsed) => set((s) => ({ collapsed: { ...s.collapsed, [projectId]: collapsed } })),
       setRightTab: (rightTab) => set({ rightTab, rightOpen: true }),
       toggleGitTreeView: () => set((s) => ({ gitTreeView: !s.gitTreeView })),
+      toggleGitCompareTreeView: () => set((s) => ({ gitCompareTreeView: !s.gitCompareTreeView })),
       setRightOpen: (rightOpen) => set({ rightOpen }),
       setRightWidth: (px) => set({ rightWidth: clampWidth(px, RIGHT) }),
       setSidebarOpen: (sidebarOpen) => set({ sidebarOpen }),
@@ -255,6 +276,7 @@ export const useUiStore = create<UiState>()(
         reopenedWorkspaceIds: s.reopenedWorkspaceIds,
         collapsed: s.collapsed,
         rightTab: s.rightTab,
+        gitCompareTreeView: s.gitCompareTreeView,
         rightOpen: s.rightOpen,
         rightWidth: s.rightWidth,
         workspaceTerminalNames: s.workspaceTerminalNames,

@@ -7,7 +7,7 @@ import { WorkspaceView } from '@/components/layout/WorkspaceView';
 import { runTabShortcut } from '@/lib/keyboardShortcuts';
 import { api } from '@/lib/api';
 import { qk } from '@/lib/queries';
-import type { Session, SessionStatus } from '@/lib/types';
+import type { Session, SessionStatus, Workspace } from '@/lib/types';
 import { useFileStore } from '@/stores/useFileStore';
 import { useUiStore } from '@/stores/useUiStore';
 
@@ -54,7 +54,7 @@ describe('closing the last workspace session', () => {
     vi.clearAllMocks();
     useFileStore.setState({ tabs: [], diffs: [], active: {} });
     useUiStore.setState({
-      screen: 'projects', projectId: 'p1', workspaceId: 'w1', sessionByWorkspace: { w1: 's1' }, tempTabs: {}, statuses: {}, newWorkspaceFor: null,
+      screen: 'projects', projectId: 'p1', workspaceId: 'w1', sessionByWorkspace: { w1: 's1' }, tempTabs: {}, historyTabs: {}, statuses: {}, newWorkspaceFor: null,
     });
   });
 
@@ -98,6 +98,26 @@ describe('closing the last workspace session', () => {
     await waitFor(() => expect(screen.queryByText('Final task')).toBeNull());
     expect(screen.getByRole('tab', { name: /Other task/ }).getAttribute('aria-selected')).toBe('true');
     expect(useUiStore.getState().workspaceId).toBe('w1');
+  });
+
+  it('hides a running history tab without stopping the agent or unpinning it', async () => {
+    renderWorkspace();
+    const workspace = { id: 'w2', project_id: 'p2', work_dir: '/original' } as Workspace;
+    const session = { id: 's2', workspace_id: 'w2', status: 'working', title: 'External task', engine: 'claude' } as Session;
+    act(() => {
+      useUiStore.getState().selectSession('w2', 's2');
+      useUiStore.getState().selectWorkspace('p1', 'w1');
+      useUiStore.getState().openHistoryTab('w1', { session, workspace });
+    });
+    expect(screen.getByRole('tab', { name: /External task/, selected: true })).toBeTruthy();
+
+    act(() => runTabShortcut('close-tab'));
+    expect(screen.queryByRole('alertdialog')).toBeNull();
+    expect(screen.queryByRole('tab', { name: /External task/ })).toBeNull();
+    expect(screen.getByRole('tab', { name: /Final task/, selected: true })).toBeTruthy();
+    expect(useUiStore.getState().sessionByWorkspace.w2).toBe('s2');
+    expect(api.sessionClose).not.toHaveBeenCalled();
+    expect(api.sessionSetPinned).not.toHaveBeenCalled();
   });
 
   it('keeps the workspace open when a file tab opens while the session is closing', async () => {

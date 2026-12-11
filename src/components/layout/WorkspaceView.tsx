@@ -10,8 +10,8 @@ import { useFileClose } from '@/components/files/FileCloseDialog';
 import { isDirty, useFileStore } from '@/stores/useFileStore';
 import { TruncatedText } from '@/components/ui/truncated-text';
 // Center column: workspace header, session tab row, conversation.
-import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react';
-import { useQueryClient } from '@tanstack/react-query';
+import { useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent } from 'react';
+import { useQueries, useQueryClient } from '@tanstack/react-query';
 import { FileDiff, FileText, PanelLeft, PanelRight, Plus, X } from 'lucide-react';
 import { Button, Kbd } from '@/components/ui/button';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
@@ -196,21 +196,25 @@ function WorkspacePane({ project, ws, visible }: { project: Project; ws?: Worksp
   const viewedCompletions = useUiStore((s) => s.viewedCompletions);
   const current = useUiStore((s) => workspaceId ? s.sessionByWorkspace[workspaceId] : undefined);
   const temp = useUiStore((s) => workspaceId ? s.tempTabs[workspaceId] : undefined) ?? [];
+  const historyTabs = useUiStore((s) => workspaceId ? s.historyTabs[workspaceId] : undefined);
+  const historyEntries = Object.values(historyTabs ?? {});
+  const sourceIds = [...new Set(historyEntries.map(({ workspace }) => workspace.id))];
+  const sources = useQueries({ queries: sourceIds.map((id) => ({
+    queryKey: qk.sessions(id), queryFn: () => api.sessionHistory(id),
+  })) });
+  const historySessions = historyEntries.map(({ session, workspace }) =>
+    sources[sourceIds.indexOf(workspace.id)]?.data?.find((item) => item.id === session.id) ?? session);
 
   const [pendingClose, setPendingClose] = useState<{ id: string; wasDone: boolean } | null>(null);
   const closePending = pendingClose !== null;
   const statusOf = (s: Session) => statuses[s.id]?.state ?? s.status;
-  // the tab row only shows unfinished sessions + the one being viewed + temporary tabs.
-  const tabs = useMemo(
-    () =>
-      sessions
-        .filter((s) => s.id === current || s.id === pendingClose?.id || temp.includes(s.id) || (s.pinned_tab && statusOf(s) !== 'done'))
-        .sort((a, b) => a.created_at - b.created_at),
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    [sessions, current, pendingClose, temp, statuses],
-  );
+  const tabs = sessions
+    .filter((s) => !historyTabs?.[s.id] &&
+      (s.id === current || s.id === pendingClose?.id || temp.includes(s.id) || (s.pinned_tab && statusOf(s) !== 'done')))
+    .sort((a, b) => a.created_at - b.created_at)
+    .concat(historySessions);
   // Never fall back to the tab being closed, or the effect below would select it again.
-  const active = sessions.find((s) => s.id === current) ?? tabs.find((s) => s.id !== pendingClose?.id);
+  const active = tabs.find((s) => s.id === current) ?? tabs.find((s) => s.id !== pendingClose?.id);
   // Keep the selected tab (session, file or diff) visible in the scrolling tab row.
   useEffect(() => {
     activeFileTab.current?.scrollIntoView?.({ block: 'nearest', inline: 'nearest' });
@@ -262,6 +266,7 @@ function WorkspacePane({ project, ws, visible }: { project: Project; ws?: Worksp
       if (candidate.startsWith('diff:')) return useFileStore.getState().diffs.some((diff) => diffKey(diff.id) === candidate);
       if (candidate.startsWith('file:')) return useFileStore.getState().tabs.some((file) => fileKey(file.id) === candidate);
       const ui = useUiStore.getState();
+      if (workspaceId && ui.historyTabs[workspaceId]?.[candidate.slice(8)]) return true;
       return !!workspaceId && (qc.getQueryData<Session[]>(qk.sessions(workspaceId)) ?? []).some((session) =>
         sessionKey(session.id) === candidate &&
         (ui.tempTabs[workspaceId]?.includes(session.id) || (session.pinned_tab && (ui.statuses[session.id]?.state ?? session.status) !== 'done') || ui.sessionByWorkspace[workspaceId] === session.id));
@@ -323,6 +328,14 @@ function WorkspacePane({ project, ws, visible }: { project: Project; ws?: Worksp
   const [closing, setClosing] = useState<Session | null>(null);
 
   function requestClose(s: Session, trigger: HTMLButtonElement) {
+    if (workspaceId && historyTabs?.[s.id]) {
+      const ui = useUiStore.getState();
+      ui.hideHistoryTab(workspaceId, s.id);
+      const target = !selectedDocument && active?.id === s.id ? nextTab(sessionKey(s.id), order) : undefined;
+      selectNeighbor(target);
+      focusAfterClose(target ?? '');
+      return;
+    }
     closeTrigger.current = trigger;
     const st = statusOf(s);
     if (st === 'working' || st === 'blocked') {
@@ -537,7 +550,7 @@ function WorkspacePane({ project, ws, visible }: { project: Project; ws?: Worksp
       {ws?.dir_kind === 'worktree' && <WorktreePostscriptStatus workspaceId={ws.id} />}
       <div className="relative flex min-h-0 flex-1 flex-col">
         {ws && tabs.map((session) => (
-          <SessionTabPanel key={session.id} session={session} ws={ws}
+          <SessionTabPanel key={session.id} session={session} ws={historyTabs?.[session.id]?.workspace ?? ws}
             id={domId(sessionKey(session.id), 'panel')} tabId={domId(sessionKey(session.id), 'tab')}
             visible={session.id === visibleSession?.id} />
         ))}

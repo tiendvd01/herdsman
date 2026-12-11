@@ -73,7 +73,7 @@ beforeEach(() => {
   useUiStore.setState({
     cmdOpen: false, addProjectOpen: false, screen: 'projects', sidebarOpen: true, rightOpen: true,
     projectId: 'p1', workspaceId: 'w1', recentWorkspaceIds: [], reopenedWorkspaceIds: [],
-    collapsed: { p1: true }, sessionByWorkspace: {}, tempTabs: {},
+    collapsed: { p1: true }, sessionByWorkspace: {}, tempTabs: {}, statuses: {},
   });
 });
 
@@ -85,6 +85,45 @@ function openPalette(showSidebar = false) {
   fireEvent.keyDown(window, { key: 'k', metaKey: true });
   return screen.getByRole('combobox', { name: 'Search sessions, projects or commands' });
 }
+
+it('shows workspace attention before running and unread completion', async () => {
+  useUiStore.setState({ collapsed: {}, viewedCompletions: {} });
+  const session = { id: 's-w1', workspace_id: 'w1', status: 'working' } as Session;
+  vi.mocked(api.sessionHistory).mockImplementation(async (id) => id === 'w1'
+    ? [session]
+    : []);
+
+  render(<QueryClientProvider client={new QueryClient()}><TooltipProvider>
+    <Sidebar />
+  </TooltipProvider></QueryClientProvider>);
+
+  const row = within((await screen.findByText('Current')).closest('button')!);
+  expect(await row.findByRole('img', { name: 'Agent running' })).toBeTruthy();
+
+  act(() => useUiStore.getState().setStatus(session.id, {
+    state: 'idle', kind: 'turn_complete', workspace_id: 'w1', completionSeq: 10,
+  }));
+  expect(row.getByRole('img', { name: 'Done' })).toBeTruthy();
+
+  act(() => useUiStore.getState().setStatus('other', { state: 'working', workspace_id: 'w1' }));
+  expect(row.getByRole('img', { name: 'Agent running' })).toBeTruthy();
+  expect(row.queryByRole('img', { name: 'Done' })).toBeNull();
+
+  act(() => useUiStore.getState().setStatus('approval', { state: 'blocked', workspace_id: 'w1' }));
+  expect(row.getByRole('img', { name: 'Awaiting approval' })).toBeTruthy();
+  expect(row.queryByRole('img', { name: 'Agent running' })).toBeNull();
+  expect(row.queryByRole('img', { name: 'Done' })).toBeNull();
+
+  act(() => {
+    const ui = useUiStore.getState();
+    ui.setStatus('other', { state: 'idle', workspace_id: 'w1' });
+    ui.setStatus('approval', { state: 'idle', workspace_id: 'w1' });
+  });
+  expect(row.getByRole('img', { name: 'Done' })).toBeTruthy();
+
+  act(() => useUiStore.getState().acknowledgeCompletion(session));
+  expect(row.queryByRole('img', { name: 'Done' })).toBeNull();
+});
 
 it('opens nested workspace files and external home paths from Quick Open', async () => {
   useFileStore.setState({ tabs: [], active: {} });

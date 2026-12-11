@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { homeDir, isAbsolute, sep } from '@tauri-apps/api/path';
 import { open as openDialog } from '@tauri-apps/plugin-dialog';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Dialog, DialogContent, DialogFooter, DialogHeader } from '@/components/ui/dialog';
@@ -11,7 +12,20 @@ import { api, errMsg } from '@/lib/api';
 import { qk } from '@/lib/queries';
 import { useUiStore } from '@/stores/useUiStore';
 
-const baseName = (p: string) => p.replace(/[/\\]+$/, '').split(/[/\\]/).pop() ?? '';
+const baseName = (p: string) => {
+  const trimmed = p.trim().replace(/[/\\]+$/, '');
+  const name = trimmed.split(/[/\\]/).pop() ?? '';
+  return trimmed === '~' || name === '.' || name === '..' ? '' : name;
+};
+
+async function resolveFolderPath(path: string) {
+  if (await isAbsolute(path)) return path;
+  const home = await homeDir();
+  if (path === '~') return home;
+  const separator = sep();
+  const relative = path.startsWith('~/') || path.startsWith(`~${separator}`) ? path.slice(2) : path;
+  return home + separator + relative;
+}
 
 export function AddProjectDialog({ open, onOpenChange }: { open: boolean; onOpenChange: (o: boolean) => void }) {
   const qc = useQueryClient();
@@ -100,7 +114,7 @@ export function AddProjectDialog({ open, onOpenChange }: { open: boolean; onOpen
           e.preventDefault();
           if (!path.trim()) return;
           void add(async () => {
-            const project = await api.projectAdd(path.trim());
+            const project = await api.projectAdd(await resolveFolderPath(path.trim()));
             const display = name.trim();
             return display && display !== project.name ? api.projectRename(project.id, display) : project;
           });

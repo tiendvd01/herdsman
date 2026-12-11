@@ -251,7 +251,6 @@ function ProjectNode({ project, reorder, switcher, pulls, removeProject }: {
   const toggle = useUiStore((s) => s.toggleCollapsed);
   const selectedProject = useUiStore((s) => s.projectId === project.id);
   const selectedWs = useUiStore((s) => s.workspaceId);
-  const statuses = useUiStore((s) => s.statuses);
   const reopenedWorkspaceIds = useUiStore((s) => s.reopenedWorkspaceIds);
   const { data: projectWorkspaces = [], isSuccess: workspacesLoaded } = useWorkspaces(project.id, true);
   const workspaces = projectWorkspaces.filter((w) => w.deleted_at == null && (w.archived_at == null || reopenedWorkspaceIds.includes(w.id)));
@@ -339,9 +338,6 @@ function ProjectNode({ project, reorder, switcher, pulls, removeProject }: {
           {workspaces.length === 0 ? <li className="px-2 py-1.5 text-xs text-muted-foreground">No workspaces yet</li> : null}
           {workspaceOrder.order.map((id) => {
             const w = workspacesById.get(id)!;
-            const mine = w.archived_at == null ? Object.values(statuses).filter((s) => s.workspace_id === w.id) : [];
-            const needs = mine.some((s) => s.state === 'blocked' || s.state === 'error');
-            const running = mine.some((s) => s.state === 'working');
             const on = selectedWs === w.id;
             const isWt = w.dir_kind === 'worktree';
             const linkedPulls = isWt && !w.worktree_removed && w.branch ? pullsByBranch.get(w.branch) : undefined;
@@ -351,8 +347,6 @@ function ProjectNode({ project, reorder, switcher, pulls, removeProject }: {
                 workspace={w}
                 reorder={workspaceOrder}
                 selected={on}
-                running={running}
-                needsAttention={needs}
                 repository={repository}
                 linkedPulls={linkedPulls}
                 onSelect={() => useUiStore.getState().selectWorkspace(project.id, w.id)}

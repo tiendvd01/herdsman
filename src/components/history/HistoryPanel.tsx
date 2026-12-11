@@ -12,8 +12,9 @@ import { TruncatedText } from '@/components/ui/truncated-text';
 import { openHistorySession } from '@/lib/actions';
 import { api, errMsg } from '@/lib/api';
 import { qk } from '@/lib/queries';
-import type { ClaudeHit, CodexHistoryEntry, StoredHistoryEntry } from '@/lib/types';
+import type { ClaudeHit, CodexHistoryEntry, Session, StoredHistoryEntry, Workspace } from '@/lib/types';
 import { timeAgo } from '@/lib/utils';
+import { useFileStore } from '@/stores/useFileStore';
 import { useUiStore } from '@/stores/useUiStore';
 
 function codexHistoryTitle(entry: CodexHistoryEntry) {
@@ -136,21 +137,31 @@ export function HistoryPanel({ workspaceId, selectedSessionId, active }: {
     if (!workspaceId) setScope('all');
     setOpenError('');
     setOpening(true);
+    const targetWorkspaceId = scope === 'all' ? workspaceId : null;
+    async function show(entry: { workspace: Workspace; session: Session }) {
+      if (targetWorkspaceId && targetWorkspaceId !== entry.workspace.id) {
+        const ui = useUiStore.getState();
+        ui.openHistoryTab(targetWorkspaceId, entry);
+        if (ui.workspaceId === targetWorkspaceId && ui.projectId) useFileStore.getState().activate(ui.projectId);
+      } else {
+        await openHistorySession(qc, entry);
+      }
+    }
     try {
       if (row.stored) {
         const { workspace, session } = row.stored;
         if (workspace.deleted_at != null) {
           // A deleted workspace opens read-only; rehome so the session can resume.
-          await openHistorySession(qc, await api.sessionRehome(session.id));
+          await show(await api.sessionRehome(session.id));
         } else {
           const status = useUiStore.getState().statuses[session.id]?.state ?? session.status;
-          await openHistorySession(qc, { workspace, session: { ...session, status } });
+          await show({ workspace, session: { ...session, status } });
         }
       } else if (row.claude) {
-        await openHistorySession(qc, await api.claudeOpen(row.claude.claude_session_id, row.claude.workspace_id ?? undefined));
+        await show(await api.claudeOpen(row.claude.claude_session_id, row.claude.workspace_id ?? undefined));
         void qc.invalidateQueries({ queryKey: ['history-claude'] });
       } else if (row.codex) {
-        await openHistorySession(qc, await api.codexHistoryOpen(row.codex.id, row.codex.cwd, codexHistoryTitle(row.codex), workspaceId ?? undefined));
+        await show(await api.codexHistoryOpen(row.codex.id, row.codex.cwd, codexHistoryTitle(row.codex), scopedId));
         void qc.invalidateQueries({ queryKey: qk.historySessions });
       }
     } catch (error) {

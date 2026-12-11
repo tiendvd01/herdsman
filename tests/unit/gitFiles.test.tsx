@@ -1,6 +1,6 @@
 import { Blob } from 'node:buffer';
 import { afterAll, beforeAll, beforeEach, expect, it, vi } from 'vitest';
-import { fireEvent, render, screen } from '@testing-library/react';
+import { fireEvent, render, screen, within } from '@testing-library/react';
 import { act } from 'react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { RightPanel } from '@/components/panels/RightPanel';
@@ -23,7 +23,7 @@ vi.mock('@/lib/api', () => ({
     removedProjects: vi.fn(async () => []),
     commitChanges: vi.fn(), commitFileDiff: vi.fn(), branchChanges: vi.fn(), branchFileDiff: vi.fn(), projectCheckout: vi.fn(),
     gitBranches: vi.fn(), projectSwitchBranch: vi.fn(),
-    sessionOpen: vi.fn(async () => {}), sessionCloseView: vi.fn(async () => {}),
+    sessionHistory: vi.fn(async () => []), sessionOpen: vi.fn(async () => {}), sessionCloseView: vi.fn(async () => {}),
     sessionListModels: vi.fn(async () => ({ models: [] })),
     sessionListCommands: vi.fn(async () => ({ commands: [] })),
   },
@@ -41,7 +41,7 @@ beforeEach(() => {
   vi.clearAllMocks();
   useUiStore.setState({
     projectId: 'p1', workspaceId: 'w1', rightOpen: true, rightTab: 'files', gitTreeView: false,
-    sidebarOpen: false, sessionByWorkspace: {}, tempTabs: {}, statuses: {},
+    gitCompareTreeView: false, sidebarOpen: false, sessionByWorkspace: {}, tempTabs: {}, statuses: {},
   });
   useFileStore.setState({ tabs: [], diffs: [], active: {} });
 });
@@ -269,6 +269,18 @@ it('groups the current workspace changes and keeps the same diff when switching 
   expect(toggle().getAttribute('aria-pressed')).toBe('true');
 });
 
+it('restores the saved compare tree preference', async () => {
+  useUiStore.getState().toggleGitCompareTreeView();
+  const saved = localStorage.getItem('herdsman-ui')!;
+  useUiStore.setState({ gitCompareTreeView: false });
+
+  localStorage.setItem('herdsman-ui', saved);
+  await useUiStore.persist.rehydrate();
+
+  expect(useUiStore.getState().gitCompareTreeView).toBe(true);
+  expect(useUiStore.getState().gitTreeView).toBe(false);
+});
+
 it.each(['tasks', 'log'])('restores the Agents tab when an older preference selected %s', async (rightTab) => {
   const stored = JSON.parse(localStorage.getItem('herdsman-ui')!);
   localStorage.setItem('herdsman-ui', JSON.stringify({
@@ -397,6 +409,16 @@ it('expands one commit and opens independent historical diffs in workspace tabs'
   fireEvent.click(await screen.findByRole('menuitem', { name: 'Compare with bbb' }));
   expect(await screen.findByText('Changes since bbb')).toBeTruthy();
   expect(api.branchChanges).toHaveBeenCalledWith('w1', 'second');
+  const compareFiles = within(await screen.findByRole('list', { name: 'Files changed since bbb' }));
+  const compareTree = screen.getByRole('button', { name: 'Compare tree view' });
+  expect(compareFiles.queryByRole('button', { name: 'src' })).toBeNull();
+  fireEvent.click(compareTree);
+  const folder = compareFiles.getByRole('button', { name: 'src' });
+  expect(folder.closest('li')?.contains(compareFiles.getByRole('button', { name: /src\/main.ts.*Modified/ }))).toBe(true);
+  fireEvent.click(folder);
+  expect(compareFiles.queryByRole('button', { name: /src\/main.ts.*Modified/ })).toBeNull();
+  fireEvent.click(compareTree);
+  expect(compareFiles.getByRole('button', { name: /src\/main.ts.*Modified/ })).toBeTruthy();
   fireEvent.click(screen.getByRole('button', { name: 'Back to history' }));
   expect(screen.getByRole('button', { name: /Add file/ })).toBeTruthy();
 });
@@ -410,7 +432,7 @@ it('lists branch changes and opens them as a separate diff tab', async () => {
   vi.mocked(api.branchChanges).mockResolvedValue([{ path, status: 'R', original: 'old.ts' }]);
   vi.mocked(api.branchFileDiff).mockResolvedValue('+Branch patch');
   render(<QueryClientProvider client={client}><TooltipProvider>
-    <WorkspaceView /><BranchFiles base={{ ref: 'main', label: 'main' }} projectId="p1" workspaceId="w1" />
+    <WorkspaceView /><BranchFiles treeView base={{ ref: 'main', label: 'main' }} projectId="p1" workspaceId="w1" />
   </TooltipProvider></QueryClientProvider>);
 
   fireEvent.click(await screen.findByRole('button', { name: /old.ts → src\/main.ts.*Renamed/ }));

@@ -156,6 +156,10 @@ it('opens a separate PR screen, filters content and routes unread events without
   const projects = screen.getByRole('button', { name: 'Projects', current: 'page' });
   expect(screen.getByRole('navigation', { name: 'Views' }).querySelector('button')).toBe(projects);
   expect(icon.querySelector('[data-slot="unread-dot"]')).toBeTruthy();
+  const expand = screen.getByRole('button', { name: 'Expand navigation' });
+  expect(expand.getAttribute('aria-expanded')).toBe('false');
+  expect(icon.textContent).toBe('');
+  fireEvent.click(expand);
   const collapse = screen.getByRole('button', { name: 'Collapse navigation' });
   expect(collapse.getAttribute('aria-expanded')).toBe('true');
   expect(projects.textContent).toBe('Projects');
@@ -654,26 +658,42 @@ it.each([
   { mergeStateStatus: 'BEHIND', reviewDecision: 'REVIEW_REQUIRED', button: 'Check with AI', task: 'behind main' },
   { mergeStateStatus: 'BEHIND', reviewDecision: 'REVIEW_REQUIRED', button: 'Rebase', task: 'onto main' },
   { mergeStateStatus: 'CLEAN', reviewDecision: 'CHANGES_REQUESTED', button: 'Check with AI', task: 'Review the requested changes' },
-])('prefills $button when $mergeStateStatus / $reviewDecision needs action', async ({ mergeStateStatus, reviewDecision, button, task }) => {
+  { mergeStateStatus: 'DIRTY', button: 'Check with AI', task: 'merge conflicts with main' },
+  { ci: 'FAILURE', button: 'Check with AI', task: 'Investigate the failing CI checks' },
+  { ci: 'ERROR', button: 'Check with AI', task: 'Investigate the failing CI checks' },
+  { failedCheck: true, button: 'Check with AI', task: 'Lint (TIMED_OUT)' },
+  { failedWorkflow: true, button: 'Check with AI', task: 'Build (startup_failure, attempt 2, run 12)' },
+  { unresolved: true, button: 'Check with AI', task: 'Handle a failed save.' },
+])('prefills $button with "$task" when a PR needs action', async ({
+  mergeStateStatus = 'CLEAN', reviewDecision = 'REVIEW_REQUIRED', ci = 'PENDING', failedCheck, failedWorkflow, unresolved, button, task,
+}) => {
   const snapshot = detailFixture();
   const draft = vi.spyOn(composer, 'setComposerDraft').mockImplementation(() => {});
-  native.invoke.mockImplementation(async (command) => {
+  native.invoke.mockImplementation(async (command, args) => {
     if (command === 'pull_requests_refresh') return {
       ...snapshot,
       projects: {
         ...snapshot.projects,
         a: { ...snapshot.projects.a, pulls: [
-          { ...snapshot.projects.a.pulls[0], mergeStateStatus, reviewDecision, headRefName: 'feature' },
+          { ...snapshot.projects.a.pulls[0], mergeStateStatus, reviewDecision, ci, headRefName: 'feature' },
           { ...snapshot.projects.a.pulls[0], number: 5, title: 'Clean PR' },
         ] },
       },
     };
+    if (command === 'pull_request_detail' && args?.number === 5) return {
+      ...emptyDetail,
+      body: 'Waiting for CI and review.',
+      checks: { data: { state: 'PENDING', items: [] } },
+      threads: { data: [{ id: 'outdated', isResolved: false, isOutdated: true, comments: [] }] },
+    };
     if (command === 'pull_request_detail') return {
       ...emptyDetail,
       body: 'Improve the save flow.',
+      checks: { data: { state: ci, items: failedCheck ? [{ id: 'lint', name: 'Lint', conclusion: 'TIMED_OUT' }] : [] } },
+      workflows: { data: failedWorkflow ? [{ id: 12, name: 'Build', conclusion: 'startup_failure', run_attempt: 2, jobs: { data: [] } }] : [] },
       reviews: { data: [{ id: 1, state: 'CHANGES_REQUESTED', body: 'Cover the failure case.', user: { login: 'reviewer' } }] },
       threads: { data: [
-        { id: 'open', path: 'src/save.ts', line: 9, isResolved: false, isOutdated: false, comments: [{ id: '1', body: 'Handle a failed save.' }] },
+        { id: 'open', path: 'src/save.ts', line: 9, isResolved: false, isOutdated: !unresolved, comments: [{ id: '1', body: 'Handle a failed save.' }] },
         { id: 'resolved', isResolved: true, comments: [{ id: '2', body: 'Already addressed.' }] },
       ] },
     };
@@ -687,6 +707,7 @@ it.each([
   try {
     renderDetailsShell();
     fireEvent.click(await screen.findByRole('button', { name: /^Clean PR/ }));
+    await screen.findByText('Waiting for CI and review.');
     expect(screen.queryByRole('button', { name: 'Check with AI' })).toBeNull();
     expect(screen.queryByRole('button', { name: 'Rebase' })).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: 'Back to list' }));
@@ -704,7 +725,8 @@ it.each([
       expect(native.invoke.mock.calls).toContainEqual(['session_create', expect.objectContaining({ title: 'Rebase me/a #4' })]);
     } else {
       expect(prompt).toContain('Cover the failure case.');
-      expect(prompt).toContain('src/save.ts:9');
+      if (unresolved) expect(prompt).toContain('src/save.ts:9');
+      else expect(prompt).not.toContain('src/save.ts:9');
       expect(prompt).not.toContain('Already addressed.');
     }
     expect(native.invoke).toHaveBeenCalledWith('workspace_list', { projectId: 'a', includeArchived: false, includeClosed: true });

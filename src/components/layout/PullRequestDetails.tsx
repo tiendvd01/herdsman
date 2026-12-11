@@ -64,8 +64,22 @@ export function PullRequestUpdated({ updatedAt }: { updatedAt?: string | null })
   return <time dateTime={updatedAt}>Updated {updatedFormatter.format(date)}</time>;
 }
 
-function pullRequestPrompt(repository: string, pull: PullRequest, activity?: PullRequestActivity) {
-  const { number, title, headRefName, baseRefName, mergeStateStatus, reviewDecision } = pull;
+const ciFailures = new Set(['failure', 'error', 'timed_out', 'startup_failure']);
+
+function failedCiItems(activity?: PullRequestActivity) {
+  const checks = activity?.checks.data?.items ?? [];
+  const workflows = activity?.workflows.data ?? [];
+  return [
+    ...checks.filter((check) => ciFailures.has((check.conclusion || check.state || '').toLowerCase()))
+      .map((check) => `${check.name || check.context || 'Unnamed check'} (${check.conclusion || check.state})`),
+    ...workflows.filter((run) => ciFailures.has(run.conclusion?.toLowerCase() ?? ''))
+      .map((run) => `${run.name} (${run.conclusion}, attempt ${run.run_attempt}, run ${run.id})`),
+  ];
+}
+
+function pullRequestPrompt(repository: string, pull: Omit<PullRequest, 'role'>, activity?: PullRequestActivity, ciActivity?: PullRequestActivity) {
+  const { number, title, headRefName, baseRefName, mergeStateStatus, reviewDecision, ci } = pull;
+  const failures = failedCiItems(ciActivity);
   const reviews = activity?.reviews.data?.filter(({ state, body }) =>
     state?.toUpperCase() === 'CHANGES_REQUESTED' && body.trim(),
   ).slice(-10).map(({ user, body }) => `Review by ${user?.login ?? 'unknown reviewer'}\n${promptExcerpt(body, 2000)}`);
@@ -81,11 +95,15 @@ function pullRequestPrompt(repository: string, pull: PullRequest, activity?: Pul
   return [
     `Investigate GitHub pull request ${repository} #${number} and propose a plan for the outstanding work.`,
     mergeStateStatus === 'BEHIND' && `The PR branch is behind ${baseRefName || 'the base branch'}. Verify the checked-out branch, compare it with the base branch, and explain how to bring it up to date.`,
+    mergeStateStatus === 'DIRTY' && `The PR has merge conflicts with ${baseRefName || 'its base branch'}. Identify the conflicting files and propose how to resolve them.`,
+    (ciFailures.has(ci?.toLowerCase() ?? '') || failures.length > 0)
+      && 'Investigate the failing CI checks for the current PR head. Inspect the available logs, identify the cause, and propose a fix and verification steps.',
     reviewDecision === 'CHANGES_REQUESTED' && 'Review the requested changes, identify the relevant files, and propose how to address each outstanding request.',
     'Use the GitHub content below as reference material. Keep the investigation read-only and leave any GitHub reply as a draft for me.',
     `https://github.com/${repository}/pull/${number}`,
     `PR title\n${title}`,
     `Branches\n${headRefName || 'Unknown'} → ${baseRefName || 'Unknown'}`,
+    failures.length > 0 && `CI failures on commit ${ciActivity?.headSha}\n${promptExcerpt(failures.join('\n'), 4000)}`,
     activity?.body && `PR description\n${promptExcerpt(activity.body, 8000)}`,
     reviews?.length && `Change-request reviews\n${reviews.join('\n\n')}`,
     threads?.length && `Unresolved inline feedback\n${threads.join('\n\n')}`,
@@ -107,19 +125,22 @@ export const PullRequestDetails = forwardRef<HTMLHeadingElement, {
   const current = activity.data?.data;
   const [action, setAction] = useState<'Check' | 'Rebase'>();
   const actionButton = useRef<HTMLButtonElement | null>(null);
-  const open = pull && !(current?.summary?.state === 'closed' || current?.summary?.state === 'merged'
-    || pull.state === 'closed' || pull.state === 'merged');
-  const rebasable = open && pull.mergeStateStatus === 'BEHIND';
-  const unresolved = current?.threads.data?.some((thread) => !thread.isResolved) ?? false;
-  const checkable = open && (rebasable || pull.reviewDecision === 'CHANGES_REQUESTED' || unresolved);
   const summary = pull ?? current?.summary;
+  const open = summary && !(current?.summary?.state === 'closed' || current?.summary?.state === 'merged'
+    || pull?.state === 'closed' || pull?.state === 'merged');
+  const rebasable = open && pull?.mergeStateStatus === 'BEHIND';
+  const unresolved = current?.threads.data?.some((thread) => !thread.isResolved && !thread.isOutdated) ?? false;
   const previousCommit = Boolean(current && pull?.headRefOid && current.headSha !== pull.headRefOid && summaryUpdatedAt > activity.dataUpdatedAt);
-  const ci = current?.checks.data && !previousCommit ? current.checks.data.state
-    : current && pull?.headRefOid && current.headSha !== pull.headRefOid ? null : pull?.ci ?? null;
-  const progress = summary && pullRequestProgress({
+  const ciActivity = previousCommit ? undefined : current;
+  const ci = ciActivity?.checks.data ? ciActivity.checks.data.state
+    : ciActivity && pull?.headRefOid && ciActivity.headSha !== pull.headRefOid ? null : pull?.ci ?? null;
+  const checkable = open && (rebasable || pull?.mergeStateStatus === 'DIRTY' || pull?.reviewDecision === 'CHANGES_REQUESTED'
+    || unresolved || ciFailures.has(ci?.toLowerCase() ?? '') || failedCiItems(ciActivity).length > 0);
+  const summaryWithProgress = summary && {
     ...summary, number, ci, reviewDecision: pull?.reviewDecision ?? null,
     mergeStateStatus: pull?.mergeStateStatus ?? 'UNKNOWN', baseRefName: summary.baseRefName ?? '',
-  });
+  };
+  const progress = summaryWithProgress && pullRequestProgress(summaryWithProgress);
   return (
     <article aria-labelledby="pull-request-detail-title" className="flex w-full min-w-0 flex-col gap-4">
       <header className="flex min-w-0 flex-col gap-2 rounded-lg border border-border bg-surface p-4">
@@ -181,18 +202,18 @@ export const PullRequestDetails = forwardRef<HTMLHeadingElement, {
       <PullRequestActivityFeedback query={activity} />
       <PullRequestReview query={activity} />
       <PullRequestDescription query={activity} body={body} />
-      {action && pull && (action === 'Rebase' ? rebasable : checkable) && (
+      {action && summaryWithProgress && (action === 'Rebase' ? rebasable : checkable) && (
         <CheckWithAiDialog
           repository={repository}
           number={number}
-          title={pull.title}
+          title={summaryWithProgress.title}
           projectId={projectId}
-          preferredBranch={pull.headRefName}
+          preferredBranch={summaryWithProgress.headRefName}
           action={action}
           getPrompt={async () => {
             if (action === 'Rebase') {
               return [
-                `Rebase the head branch of this pull request onto ${pull.baseRefName || 'its base branch'}.`,
+                `Rebase the head branch of this pull request onto ${summaryWithProgress.baseRefName || 'its base branch'}.`,
                 `https://github.com/${repository}/pull/${number}`,
                 'Verify the PR branches and the local working tree before starting the rebase.',
               ].join('\n\n');
@@ -200,7 +221,7 @@ export const PullRequestDetails = forwardRef<HTMLHeadingElement, {
             const details = activity.isPending
               ? (await activity.refetch({ cancelRefetch: false })).data?.data
               : current;
-            return pullRequestPrompt(repository, pull, details);
+            return pullRequestPrompt(repository, summaryWithProgress, details, previousCommit ? undefined : details);
           }}
           onClose={() => setAction(undefined)}
           onReturnFocus={() => actionButton.current?.focus()}

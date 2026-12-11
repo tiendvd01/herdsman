@@ -8,8 +8,8 @@ import { TruncatedText } from '@/components/ui/truncated-text';
 import { Tooltip } from '@/components/ui/tooltip';
 import { HistoryPanel } from '@/components/history/HistoryPanel';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { useId, useLayoutEffect, useRef, useState, type KeyboardEvent } from 'react';
-import { Bot, ChevronDown, ChevronRight, ChevronUp, FolderTree, GitBranch, GitCompare, History, Maximize2, Minimize2, RefreshCw, X } from 'lucide-react';
+import { useId, useLayoutEffect, useRef, useState } from 'react';
+import { Bot, ChevronDown, ChevronUp, FolderTree, GitBranch, GitCompare, History, Maximize2, Minimize2, RefreshCw, X } from 'lucide-react';
 import { api, errMsg } from '@/lib/api';
 import { qk, useProjects, useSessions, useWorkspaces } from '@/lib/queries';
 import type { AgentNode, ChangedFile, SessionStatus } from '@/lib/types';
@@ -29,6 +29,7 @@ import { activityStatusLabel } from '@/components/conversation/ActivityTrace';
 import { hcSubagentStatus, SubagentTrace } from './SubagentTrace';
 import { WorkspaceTerminalPanel, useWorkspaceTerminals } from '@/components/terminal/WorkspaceTerminalPanel';
 import { HcOutputPanel } from './HcOutputPanel';
+import { ChangedDirectoryRows, changedFileRow, groupChangedFiles, navigateChangedFiles } from './ChangedDirectoryRows';
 
 const TABS: { id: RightTab; label: string; Icon: typeof Bot }[] = [
   { id: 'project-files', label: 'Files', Icon: FolderTree },
@@ -283,83 +284,6 @@ function AgentRow({ node, sessionId, selected, toggle }: {
 }
 
 // ── Git ──
-function navigateChangedFiles(event: KeyboardEvent<HTMLUListElement>) {
-  const rows = Array.from(event.currentTarget.querySelectorAll('button')).filter((row) => !row.closest('[hidden]'));
-  const index = rows.findIndex((row) => row === event.target);
-  if (index < 0) return;
-  let next: number;
-  switch (event.key) {
-    case 'ArrowDown': next = Math.min(index + 1, rows.length - 1); break;
-    case 'ArrowUp': next = Math.max(index - 1, 0); break;
-    case 'Home': next = 0; break;
-    case 'End': next = rows.length - 1; break;
-    default: return;
-  }
-  event.preventDefault();
-  rows[next].focus();
-}
-
-interface ChangedDirectory {
-  folders: Map<string, ChangedDirectory>;
-  files: ChangedFile[];
-}
-
-function groupChangedFiles(files: ChangedFile[]) {
-  const root: ChangedDirectory = { folders: new Map(), files: [] };
-  for (const file of files) {
-    const parts = file.path.split('/');
-    parts.pop();
-    let directory = root;
-    for (const name of parts) {
-      let child = directory.folders.get(name);
-      if (!child) {
-        child = { folders: new Map(), files: [] };
-        directory.folders.set(name, child);
-      }
-      directory = child;
-    }
-    directory.files.push(file);
-  }
-  return root;
-}
-
-const changedFileRow = 'h-[30px] w-full px-2 focus-visible:border-ring focus-visible:ring-inset focus-visible:ring-offset-0';
-
-function ChangedFolder({ name, directory, renderFile }: {
-  name: string;
-  directory: ChangedDirectory;
-  renderFile: (file: ChangedFile) => JSX.Element;
-}) {
-  const [expanded, setExpanded] = useState(true);
-  const Icon = expanded ? ChevronDown : ChevronRight;
-  return (
-    <li>
-      <Button variant="ghost" size="xs" aria-expanded={expanded} title={name}
-        className={cn(changedFileRow, fileRow)} onClick={() => setExpanded((value) => !value)}>
-        <Icon data-icon="inline-start" />
-        <TruncatedText className="min-w-0 flex-1 truncate text-left">{name}</TruncatedText>
-      </Button>
-      <ul hidden={!expanded} className="pl-4">
-        <ChangedDirectoryRows directory={directory} renderFile={renderFile} />
-      </ul>
-    </li>
-  );
-}
-
-function ChangedDirectoryRows({ directory, renderFile }: {
-  directory: ChangedDirectory;
-  renderFile: (file: ChangedFile) => JSX.Element;
-}) {
-  return (
-    <>
-      {Array.from(directory.folders, ([name, child]) => (
-        <ChangedFolder key={'folder:' + name} name={name} directory={child} renderFile={renderFile} />
-      ))}
-      {directory.files.map(renderFile)}
-    </>
-  );
-}
-
 function GitPanel({ projectId, workspaceId, graphRatio, setGraphRatio, graphOpen, setGraphOpen }: {
   projectId: string | null;
   workspaceId: string | null;
@@ -412,6 +336,8 @@ function GitHistoryPanel({ projectId, workspaceId, open, setOpen }: {
   const id = useId();
   const Chevron = open ? ChevronDown : ChevronUp;
   const [compare, setCompare] = useState<CompareTarget | null>(null);
+  const compareTreeView = useUiStore((state) => state.gitCompareTreeView);
+  const toggleCompareTreeView = useUiStore((state) => state.toggleGitCompareTreeView);
   const { data, isPending, error } = useQuery({
     queryKey: qk.gitHistory(workspaceId ?? ''),
     queryFn: () => api.gitHistory(workspaceId!),
@@ -434,11 +360,16 @@ function GitHistoryPanel({ projectId, workspaceId, open, setOpen }: {
             <div className="flex h-7 items-center gap-2 px-2 text-xs text-muted-foreground">
               <GitCompare className="size-3.5 shrink-0" aria-hidden="true" />
               <TruncatedText className="min-w-0 flex-1 truncate" title={compare.ref}>Changes since {compare.label}</TruncatedText>
+              <Button variant={compareTreeView ? 'secondary' : 'ghost'} size="icon-sm" aria-label="Compare tree view"
+                aria-pressed={compareTreeView} title={compareTreeView ? 'Show as list' : 'Show as tree'}
+                onClick={toggleCompareTreeView}>
+                <FolderTree aria-hidden="true" />
+              </Button>
               <Button variant="ghost" size="icon-sm" aria-label="Back to history" title="Back to history" onClick={() => setCompare(null)}>
                 <X aria-hidden="true" />
               </Button>
             </div>
-            <BranchFiles base={compare} projectId={projectId} workspaceId={workspaceId} />
+            <BranchFiles key={compare.ref} treeView={compareTreeView} base={compare} projectId={projectId} workspaceId={workspaceId} />
           </>
           : isPending ? <Loading />
           : error ? <LoadError error={error} />

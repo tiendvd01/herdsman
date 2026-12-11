@@ -32,6 +32,7 @@ vi.mock('@/components/composer/ReasoningSwitcher', () => ({ ReasoningSwitcher: (
 
 import { api } from '@/lib/api';
 import { Composer } from '@/components/composer/Composer';
+import { useUiStore } from '@/stores/useUiStore';
 
 beforeAll(() => {
   globalThis.ResizeObserver ??= class {
@@ -173,5 +174,33 @@ describe('Claude session commands', () => {
     fireEvent.keyDown(box, { key: 'Enter' });
     expect(api.sessionFork).toHaveBeenCalledExactlyOnceWith(current.id, expect.any(String));
     await waitFor(() => expect(box.value).toBe(''));
+  });
+
+  it('forks an answered side question into a new session with an unsent draft', async () => {
+    const source = { ...session, id: 'side-fork-source', workspace_id: 'side-fork-workspace' };
+    const next = { ...source, id: 'side-fork-result' };
+    const { workspaceId, sessionByWorkspace, tempTabs } = useUiStore.getState();
+    useUiStore.setState({ workspaceId: source.workspace_id, sessionByWorkspace: { [source.workspace_id]: source.id } });
+    vi.mocked(api.sessionFork).mockClear().mockResolvedValueOnce(next);
+    try {
+      const view = renderComposer('idle', source);
+      const box = screen.getByRole('textbox') as HTMLTextAreaElement;
+      fireEvent.change(box, { target: { value: '/btw Which config?' } });
+      fireEvent.click(screen.getByRole('button', { name: 'Send' }));
+      const fork = await screen.findByRole('button', { name: 'Fork to new session' });
+      fireEvent.click(fork);
+      fireEvent.click(fork);
+      await waitFor(() => expect(useUiStore.getState().sessionByWorkspace[source.workspace_id]).toBe(next.id));
+      expect(api.sessionFork).toHaveBeenCalledExactlyOnceWith(source.id, expect.any(String));
+      expect(api.sessionPromptQueue).not.toHaveBeenCalled();
+      expect(api.sessionPrompt).not.toHaveBeenCalled();
+      view.unmount();
+      renderComposer('idle', next);
+      expect((screen.getByRole('textbox') as HTMLTextAreaElement).value).toBe(
+        "Side question:\nWhich config?\n\nClaude's answer:\nThe config is quartz.toml.",
+      );
+    } finally {
+      useUiStore.setState({ workspaceId, sessionByWorkspace, tempTabs });
+    }
   });
 });

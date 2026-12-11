@@ -2,7 +2,7 @@ import { TruncatedText } from '@/components/ui/truncated-text';
 // Message box: send, paste/attach images, slash commands, interrupt a turn; permission mode.
 import { useEffect, useId, useImperativeHandle, useRef, useState, type ReactNode, type Ref } from 'react';
 import { Content as DialogContent } from '@radix-ui/react-dialog';
-import { ArrowUp, FileIcon, FolderIcon, Gauge, ImageIcon, Maximize2, Minimize2, Paperclip, Square, X } from 'lucide-react';
+import { ArrowUp, FileIcon, FolderIcon, Gauge, GitFork, ImageIcon, Maximize2, Minimize2, Paperclip, Square, X } from 'lucide-react';
 import { create } from 'zustand';
 import { skipToken, useIsMutating, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api, errCode, errMsg, type PromptQueueAction } from '@/lib/api';
@@ -476,6 +476,41 @@ export function Composer({
     }
   }
 
+  async function forkSession(source: Session, forkKey: string, throughSeq?: number, draftText?: string) {
+    if (onNeedResume) await onNeedResume();
+    const requestId = forkRequests.get(forkKey) ?? crypto.randomUUID();
+    forkRequests.set(forkKey, requestId);
+    const next = throughSeq === undefined
+      ? await api.sessionFork(source.id, requestId)
+      : await api.sessionFork(source.id, requestId, throughSeq);
+    forkRequests.delete(forkKey);
+    if (draftText) setComposerDraft(next.id, draftText);
+    qc.setQueryData<Session[]>(qk.sessions(source.workspace_id), (old) =>
+      [next, ...(old ?? []).filter((item) => item.id !== next.id)]);
+    void qc.invalidateQueries({ queryKey: qk.sessions(source.workspace_id) });
+    const ui = useUiStore.getState();
+    if (ui.workspaceId === source.workspace_id && ui.sessionByWorkspace[source.workspace_id] === source.id) {
+      ui.addTempTab(source.workspace_id, next.id);
+      ui.selectSession(source.workspace_id, next.id);
+    }
+  }
+
+  async function forkSideQuestion(entry: SideQuestionEntry) {
+    if (!session || !entry.answer || disabled || queueOnSend || sendInFlight.current) return;
+    sendInFlight.current = true;
+    setSending(true);
+    try {
+      await forkSession(session, `${sessionId}:side-question:${entry.id}`, undefined,
+        `Side question:\n${entry.question}\n\nClaude's answer:\n${entry.answer}`);
+      qc.setQueryData<SideQuestion>(sideQuestionKey, (current) => current && { ...current, hidden: true });
+    } catch (error) {
+      toast(errMsg(error), 'error');
+    } finally {
+      sendInFlight.current = false;
+      setSending(false);
+    }
+  }
+
   async function send(compact = false, throughSeq?: number) {
     const forkFromMessage = throughSeq !== undefined;
     const body = forkFromMessage ? '/fork' : compact ? '/compact' : text.trim();
@@ -532,22 +567,7 @@ export function Composer({
     }
     try {
       if (forking) {
-        if (onNeedResume) await onNeedResume();
-        const forkKey = throughSeq === undefined ? sessionId : `${sessionId}:${throughSeq}`;
-        const requestId = forkRequests.get(forkKey) ?? crypto.randomUUID();
-        forkRequests.set(forkKey, requestId);
-        const next = throughSeq === undefined
-          ? await api.sessionFork(sessionId, requestId)
-          : await api.sessionFork(sessionId, requestId, throughSeq);
-        forkRequests.delete(forkKey);
-        qc.setQueryData<Session[]>(qk.sessions(session.workspace_id), (old) =>
-          [next, ...(old ?? []).filter((item) => item.id !== next.id)]);
-        void qc.invalidateQueries({ queryKey: qk.sessions(session.workspace_id) });
-        const ui = useUiStore.getState();
-        if (ui.workspaceId === session.workspace_id && ui.sessionByWorkspace[session.workspace_id] === sessionId) {
-          ui.addTempTab(session.workspace_id, next.id);
-          ui.selectSession(session.workspace_id, next.id);
-        }
+        await forkSession(session, throughSeq === undefined ? sessionId : `${sessionId}:${throughSeq}`, throughSeq);
       } else if (clearCommand && !compact) {
         const workspaceId = session.workspace_id;
         const key = qk.sessions(workspaceId);
@@ -699,7 +719,17 @@ export function Composer({
                         </div>
                       )}
                       {entry.error && <p role="alert" className="text-sm text-destructive">{entry.error}</p>}
-                      {entry.answer && <Markdown text={entry.answer} />}
+                      {entry.answer && (
+                        <>
+                          <Markdown text={entry.answer} />
+                          <Button type="button" variant="outline" size="sm" className="self-start"
+                            disabled={disabled || queueOnSend || sending}
+                            title={queueOnSend ? 'Wait for Claude and its prompt queue to finish before forking.' : undefined}
+                            onClick={() => void forkSideQuestion(entry)}>
+                            <GitFork /> Fork to new session
+                          </Button>
+                        </>
+                      )}
                     </section>
                   ))}
                   {sideQuestion.error && <p role="alert" className="text-sm text-destructive">{sideQuestion.error}</p>}

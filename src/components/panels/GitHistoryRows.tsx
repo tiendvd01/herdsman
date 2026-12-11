@@ -11,6 +11,7 @@ import { api, errMsg } from '@/lib/api';
 import type { ChangedFile, GitCommit } from '@/lib/types';
 import { cn } from '@/lib/utils';
 import { useFileStore, type DiffTab } from '@/stores/useFileStore';
+import { ChangedDirectoryRows, groupChangedFiles, navigateChangedFiles } from './ChangedDirectoryRows';
 
 const COLUMN = 12;
 const ROW = 28;
@@ -46,7 +47,9 @@ function CommitFiles({ commit, projectId, workspaceId }: { commit: GitCommit; pr
 export type CompareTarget = { ref: string; label: string };
 
 /** Files that changed on HEAD since it forked from `base`, like a pull request. */
-export function BranchFiles({ base, projectId, workspaceId }: { base: CompareTarget; projectId: string | null; workspaceId: string }) {
+export function BranchFiles({ base, projectId, workspaceId, treeView }: {
+  base: CompareTarget; projectId: string | null; workspaceId: string; treeView?: boolean;
+}) {
   const query = useQuery({
     queryKey: ['branch-changes', workspaceId, base.ref],
     queryFn: () => api.branchChanges(workspaceId, base.ref),
@@ -55,49 +58,56 @@ export function BranchFiles({ base, projectId, workspaceId }: { base: CompareTar
   return (
     <ChangeList query={query} label={`Files changed since ${base.label}`} loading="Loading branch changes…"
       projectId={projectId} workspaceId={workspaceId}
-      open={(_, original) => ({ base: { ...base, original } })} />
+      treeView={treeView} open={(_, original) => ({ base: { ...base, original } })} />
   );
 }
 
 type ChangeTarget = { commit?: DiffTab['commit']; base?: DiffTab['base'] };
 
-function ChangeList({ query: { data, isPending, isError, error }, label, loading, projectId, workspaceId, open }: {
-  query: UseQueryResult<(ChangedFile & { original: string | null })[]>;
+type HistoryChange = ChangedFile & { original: string | null };
+
+function ChangeList({ query: { data, isPending, isError, error }, label, loading, projectId, workspaceId, treeView, open }: {
+  query: UseQueryResult<HistoryChange[]>;
   label: string;
   loading: string;
   projectId: string | null;
   workspaceId: string;
+  treeView?: boolean;
   open: (path: string, original: string | undefined) => ChangeTarget;
 }) {
   if (isPending) return <p role="status" className="px-2 py-1 text-muted-foreground">{loading}</p>;
   if (isError) return <p role="alert" className="px-2 py-1 break-words text-destructive">{errMsg(error)}</p>;
   if (!data.length) return <p className="px-2 py-1 text-muted-foreground">No files changed.</p>;
+  function renderFile({ path, status, original }: HistoryChange) {
+    const slash = path.lastIndexOf('/');
+    const name = path.slice(slash + 1);
+    const directory = path.slice(0, slash + 1);
+    const change = gitStatusPresentation(status);
+    const title = original ? `${original} → ${path}` : path;
+    return (
+      <li key={'file:' + path}>
+        <Button variant="ghost" size="xs" className={cn(fileRow, 'w-full min-w-0')}
+          title={title} aria-label={`Changes for ${title}, Git status ${status}: ${change.label}`}
+          disabled={!projectId}
+          onClick={() => {
+            if (!projectId) return;
+            const { commit, base } = open(path, original ?? undefined);
+            useFileStore.getState().openDiff(projectId, workspaceId, path, commit, base);
+          }}>
+          <img src={materialFileIcon(name, false)} alt="" className="size-4 shrink-0" />
+          <span className="min-w-0 truncate">{name}</span>
+          {!treeView && directory && <span className="min-w-0 truncate text-muted-foreground">{directory}</span>}
+          <span aria-hidden="true" className={cn(gitStatusMarker, 'ml-auto', change.className)}>{change.marker}</span>
+        </Button>
+      </li>
+    );
+  }
+
   return (
-    <ul aria-label={label}>
-      {data.map(({ path, status, original }) => {
-        const slash = path.lastIndexOf('/');
-        const name = path.slice(slash + 1);
-        const directory = path.slice(0, slash + 1);
-        const change = gitStatusPresentation(status);
-        const title = original ? `${original} → ${path}` : path;
-        return (
-          <li key={path}>
-            <Button variant="ghost" size="xs" className={cn(fileRow, 'w-full min-w-0')}
-              title={title} aria-label={`Changes for ${title}, Git status ${status}: ${change.label}`}
-              disabled={!projectId}
-              onClick={() => {
-                if (!projectId) return;
-                const { commit, base } = open(path, original ?? undefined);
-                useFileStore.getState().openDiff(projectId, workspaceId, path, commit, base);
-              }}>
-              <img src={materialFileIcon(name, false)} alt="" className="size-4 shrink-0" />
-              <span className="min-w-0 truncate">{name}</span>
-              {directory && <span className="min-w-0 truncate text-muted-foreground">{directory}</span>}
-              <span aria-hidden="true" className={cn(gitStatusMarker, 'ml-auto', change.className)}>{change.marker}</span>
-            </Button>
-          </li>
-        );
-      })}
+    <ul aria-label={label} onKeyDown={treeView ? navigateChangedFiles : undefined}>
+      {treeView
+        ? <ChangedDirectoryRows directory={groupChangedFiles(data)} renderFile={renderFile} />
+        : data.map(renderFile)}
     </ul>
   );
 }

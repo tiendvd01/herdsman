@@ -2,10 +2,13 @@ import { GitBranch, GitMerge, GitPullRequest, GitPullRequestClosed, GitPullReque
 import { openOriginal, type WorktreePull } from '@/components/layout/PullRequests';
 import { Badge } from '@/components/ui/badge';
 import { Spinner } from '@/components/ui/spinner';
+import { StatusDot } from '@/components/ui/status-dot';
 import { TruncatedText } from '@/components/ui/truncated-text';
+import { useSessions } from '@/lib/queries';
 import type { Workspace } from '@/lib/types';
 import type { useNavigationOrder } from '@/lib/useNavigationOrder';
 import { cn } from '@/lib/utils';
+import { sessionTabStatus, useUiStore } from '@/stores/useUiStore';
 import { WorkspaceMenu } from './WorkspaceMenu';
 
 const pullStatuses = {
@@ -19,8 +22,6 @@ interface WorkspaceTreeItemProps {
   workspace: Workspace;
   reorder: Pick<ReturnType<typeof useNavigationOrder>, 'row' | 'item' | 'indicator'>;
   selected: boolean;
-  running: boolean;
-  needsAttention: boolean;
   repository?: string;
   linkedPulls?: WorktreePull[];
   onSelect: () => void;
@@ -30,12 +31,28 @@ export function WorkspaceTreeItem({
   workspace,
   reorder,
   selected,
-  running,
-  needsAttention,
   repository,
   linkedPulls,
   onSelect,
 }: WorkspaceTreeItemProps) {
+  const active = workspace.archived_at == null;
+  const { data: sessions = [] } = useSessions(active ? workspace.id : null);
+  const statuses = useUiStore((s) => s.statuses);
+  const viewedCompletions = useUiStore((s) => s.viewedCompletions);
+  const sessionStates = new Set(active
+    ? sessions.map((session) => sessionTabStatus(session, statuses[session.id], viewedCompletions[session.id]))
+    : []);
+  // A live event can arrive before the session list refreshes.
+  if (active) {
+    for (const status of Object.values(statuses)) {
+      if (status.workspace_id === workspace.id && status.state !== 'idle' && status.state !== 'done') {
+        sessionStates.add(status.state);
+      }
+    }
+  }
+  const attention = sessionStates.has('blocked') ? 'blocked' : sessionStates.has('error') ? 'error' : null;
+  const running = !attention && sessionStates.has('working');
+  const indicator = attention ?? (!running && sessionStates.has('done') ? 'done' : null);
   const isWt = workspace.dir_kind === 'worktree';
   const WorkspaceIcon = isWt ? GitBranch : Square;
   return (
@@ -57,7 +74,7 @@ export function WorkspaceTreeItem({
             )}
           </span>
           <TruncatedText className={cn('min-w-0 flex-1 truncate text-xs', selected && 'font-semibold')}>{workspace.name ?? 'New workspace'}</TruncatedText>
-          {needsAttention ? <span className="size-1.5 shrink-0 rounded-full bg-st-blocked" role="img" aria-label="Session awaiting approval" /> : null}
+          {indicator && <StatusDot status={indicator} />}
         </button>
         <WorkspaceMenu ws={workspace} variant="sidebar" />
       </div>

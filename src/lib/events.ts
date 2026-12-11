@@ -28,6 +28,17 @@ interface Completion {
   title: string | null;
 }
 
+async function completionTitle(sessionId: string, title?: string | null) {
+  if (title?.trim()) return title;
+  // Allow the backend's five-second title watcher to pick up a newly saved name.
+  for (let attempt = 0; attempt <= 6; attempt++) {
+    if (attempt > 0) await new Promise((resolve) => setTimeout(resolve, 1000));
+    const session = await api.sessionGet(sessionId).catch(() => null);
+    if (session?.title?.trim()) return session.title;
+  }
+  return 'Session';
+}
+
 let notifyReady: Promise<boolean> | null = null;
 async function notify(title: string, body: string, sound?: string, sessionId?: string) {
   // The plugin's macOS path uses the retired NSUserNotificationCenter and fails silently.
@@ -106,13 +117,13 @@ export function useBackendEvents() {
           notifiedTurns.set(session_id, seq);
           if (ui.completionNotifications) {
             const sound = ui.completionSound ? (IS_MAC ? 'Tink' : 'message-new-instant') : undefined;
-            const body = completion ? Promise.resolve(completion.title ?? 'Session') : sessionTitle();
-            void body.then((title) => notify('Agent finished', title, sound, session_id)).catch(console.error);
+            void completionTitle(session_id, completion?.title)
+              .then((title) => notify('Agent finished', title, sound, session_id)).catch(console.error);
           }
         }
         const title = NOTIFY[state];
         const viewingSession = ui.screen === 'projects' && !ui.sessionLauncherOpen
-          && ui.workspaceId === workspace_id && ui.sessionByWorkspace[workspace_id] === session_id;
+          && !!ui.workspaceId && ui.sessionByWorkspace[ui.workspaceId] === session_id;
         if (title && prev !== state && (!document.hasFocus() || !viewingSession)) {
           void sessionTitle().then((body) => notify(title, body, undefined, session_id)).catch(console.error);
         }
