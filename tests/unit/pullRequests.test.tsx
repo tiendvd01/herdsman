@@ -7,7 +7,11 @@ import { Toaster } from '@/components/ui/toast';
 import { TooltipProvider } from '@/components/ui/tooltip';
 import { useUiStore } from '@/stores/useUiStore';
 
-const native = vi.hoisted(() => ({ invoke: vi.fn() }));
+const native = vi.hoisted(() => ({ invoke: vi.fn(), mac: false }));
+vi.mock('@/lib/platform', async (importOriginal) => ({
+  ...await importOriginal<typeof import('@/lib/platform')>(),
+  get IS_MAC() { return native.mac; },
+}));
 vi.mock('@tauri-apps/api/core', () => ({
   isTauri: () => true,
   invoke: native.invoke,
@@ -42,6 +46,7 @@ vi.mock('@/lib/queries', async (importOriginal) => ({
 afterEach(() => {
   cleanup();
   native.invoke.mockReset();
+  native.mac = false;
 });
 
 function chooseView(label: RegExp) {
@@ -344,7 +349,8 @@ it.each(['Overview', 'Notifications'])('opens a merged PR on GitHub from %s with
   expect(screen.getByRole('tab', { name: new RegExp(`^${view}`), selected: true })).toBeTruthy();
 });
 
-it('opens a toast from the workspace in the PR detail of its project', async () => {
+it.each([false, true])('delivers new PR notifications from the workspace (macOS: %s)', async (mac) => {
+  native.mac = mac;
   useUiStore.getState().setScreen('projects');
   useUiStore.getState().selectWorkspace('a', 'workspace-a');
   const client = new QueryClient();
@@ -368,6 +374,15 @@ it('opens a toast from the workspace in the PR detail of its project', async () 
   expect(screen.getByRole('region', { name: 'Active workspace' })).toBeTruthy();
   hasUpdate = true;
   await act(() => client.invalidateQueries({ queryKey: ['pull-requests'] }));
+  if (mac) {
+    await waitFor(() => expect(native.invoke).toHaveBeenCalledWith('notify', {
+      title: 'Pull request · Review requested', body: 'me/b #9 · Check permissions', sound: false, sessionId: null,
+    }));
+    expect(screen.queryByRole('button', { name: 'View' })).toBeNull();
+    await act(() => client.invalidateQueries({ queryKey: ['pull-requests'] }));
+    expect(native.invoke.mock.calls.filter(([command]) => command === 'notify')).toHaveLength(1);
+    return;
+  }
   fireEvent.click(await screen.findByRole('button', { name: 'View' }));
   expect(screen.getByRole('article', { name: 'Check permissions' })).toBeTruthy();
   const description = screen.getByRole('region', { name: 'Description' });
@@ -655,6 +670,8 @@ it('opens Process Manager from the sidebar and confirms stopping the filtered ru
 });
 
 it.each([
+  { reviewDecision: 'REVIEW_REQUIRED', ci: 'SUCCESS', button: 'Check with AI', task: 'Investigate GitHub pull request me/a #4' },
+  { reviewDecision: null, ci: 'SUCCESS', button: 'Check with AI', task: 'Investigate GitHub pull request me/a #4' },
   { mergeStateStatus: 'BEHIND', reviewDecision: 'REVIEW_REQUIRED', button: 'Check with AI', task: 'behind main' },
   { mergeStateStatus: 'BEHIND', reviewDecision: 'REVIEW_REQUIRED', button: 'Rebase', task: 'onto main' },
   { mergeStateStatus: 'CLEAN', reviewDecision: 'CHANGES_REQUESTED', button: 'Check with AI', task: 'Review the requested changes' },
@@ -676,7 +693,7 @@ it.each([
         ...snapshot.projects,
         a: { ...snapshot.projects.a, pulls: [
           { ...snapshot.projects.a.pulls[0], mergeStateStatus, reviewDecision, ci, headRefName: 'feature' },
-          { ...snapshot.projects.a.pulls[0], number: 5, title: 'Clean PR' },
+          { ...snapshot.projects.a.pulls[0], number: 5, title: 'Clean PR', reviewDecision: 'APPROVED' },
         ] },
       },
     };

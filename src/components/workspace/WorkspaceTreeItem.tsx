@@ -39,15 +39,24 @@ export function WorkspaceTreeItem({
   const { data: sessions = [] } = useSessions(active ? workspace.id : null);
   const statuses = useUiStore((s) => s.statuses);
   const viewedCompletions = useUiStore((s) => s.viewedCompletions);
-  const sessionStates = new Set(active
-    ? sessions.map((session) => sessionTabStatus(session, statuses[session.id], viewedCompletions[session.id]))
-    : []);
-  // A live event can arrive before the session list refreshes.
+  const current = useUiStore((s) => s.sessionByWorkspace[workspace.id]);
+  const temp = useUiStore((s) => s.tempTabs[workspace.id]);
+  const historyTabs = useUiStore((s) => s.historyTabs[workspace.id]);
+  const sessionStates = new Set<ReturnType<typeof sessionTabStatus>>();
   if (active) {
-    for (const status of Object.values(statuses)) {
-      if (status.workspace_id === workspace.id && status.state !== 'idle' && status.state !== 'done') {
-        sessionStates.add(status.state);
-      }
+    const openIds = new Set(temp);
+    if (current) openIds.add(current);
+    const openSessions = sessions.filter((session) => !historyTabs?.[session.id] &&
+      (openIds.has(session.id) || (session.pinned_tab && (statuses[session.id]?.state ?? session.status) !== 'done')));
+    for (const { session } of Object.values(historyTabs ?? {})) openSessions.push(session);
+    for (const session of openSessions) {
+      sessionStates.add(sessionTabStatus(session, statuses[session.id], viewedCompletions[session.id]));
+      openIds.delete(session.id);
+    }
+    // An open tab's live event can arrive before the session list refreshes.
+    for (const id of openIds) {
+      const status = statuses[id];
+      if (status?.workspace_id === workspace.id && status.state !== 'done') sessionStates.add(status.state);
     }
   }
   const attention = sessionStates.has('blocked') ? 'blocked' : sessionStates.has('error') ? 'error' : null;

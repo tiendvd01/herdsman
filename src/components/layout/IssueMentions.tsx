@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { isTauri } from '@tauri-apps/api/core';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { AtSign, ChevronDown, ExternalLink, Mail, MailOpen, RefreshCw, Sparkles } from 'lucide-react';
@@ -10,6 +10,7 @@ import { Input, NativeSelect } from '@/components/ui/input';
 import { toast } from '@/components/ui/toast';
 import { Tooltip, TooltipProvider } from '@/components/ui/tooltip';
 import { api, errMsg, type IssueMention, type IssueMentionContext } from '@/lib/api';
+import { IS_MAC } from '@/lib/platform';
 import { useUiStore } from '@/stores/useUiStore';
 import { CheckWithAiDialog, promptExcerpt } from './CheckWithAiDialog';
 import { ModuleHeader } from './ModuleHeader';
@@ -54,9 +55,9 @@ function issuePrompt({ repository, number, reason }: IssueMention, context: Issu
   ].join('\n\n');
 }
 
-export function useIssueMentions() {
+export function useIssueMentions(notify = false) {
   const account = useUiStore((state) => state.githubAccount);
-  return useQuery({
+  const query = useQuery({
     queryKey: ['issue-mentions', account],
     queryFn: () => api.issueMentions(account),
     enabled: isTauri(),
@@ -65,6 +66,24 @@ export function useIssueMentions() {
     refetchInterval: 60_000,
     refetchIntervalInBackground: true,
   });
+  const previous = useRef<{ account: typeof account; updates: Map<string, string> }>();
+  const mentions = query.data;
+  useEffect(() => {
+    if (!notify || !IS_MAC || !mentions) return;
+    const last = previous.current;
+    const sameAccount = last?.account === account;
+    const updates = sameAccount ? new Map(last.updates) : new Map<string, string>();
+    for (const item of mentions) {
+      if (sameAccount && item.unread && updates.get(item.threadId) !== item.updatedAt) {
+        const title = item.reason === 'assign' ? 'GitHub issue assignment' : 'GitHub issue mention';
+        void api.notify(title, `${item.repository} #${item.number} · ${item.title}`, false)
+          .catch((error) => console.error('Could not send issue notification', error));
+      }
+      updates.set(item.threadId, item.updatedAt);
+    }
+    previous.current = { account, updates };
+  }, [account, mentions, notify]);
+  return query;
 }
 
 export function IssueMentionsView() {

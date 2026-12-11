@@ -1,14 +1,18 @@
 import { afterEach, expect, it, vi } from 'vitest';
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, renderHook, screen, waitFor } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { TooltipProvider } from '@/components/ui/tooltip';
 import { Composer } from '@/components/composer/Composer';
 import type { Session } from '@/lib/types';
-import { IssueMentionsView } from '@/components/layout/IssueMentions';
+import { IssueMentionsView, useIssueMentions } from '@/components/layout/IssueMentions';
 import { useUiStore } from '@/stores/useUiStore';
 
 const invoke = vi.hoisted(() => vi.fn());
 vi.mock('@tauri-apps/api/core', () => ({ isTauri: () => true, invoke }));
+vi.mock('@/lib/platform', async (importOriginal) => ({
+  ...await importOriginal<typeof import('@/lib/platform')>(),
+  IS_MAC: true,
+}));
 
 afterEach(() => {
   cleanup();
@@ -17,6 +21,28 @@ afterEach(() => {
   useUiStore.getState().setGitHubAccount(null);
   useUiStore.getState().selectWorkspace('project', null);
   useUiStore.getState().setScreen('projects');
+});
+
+it('sends one macOS notification for a new unread update to an issue thread', async () => {
+  const client = new QueryClient();
+  const mention = {
+    threadId: '1', repository: 'org/app', number: 42, title: 'New issue', reason: 'mention',
+    unread: true, updatedAt: '2026-12-01T02:15:00Z',
+  };
+  invoke.mockImplementation(async (command) => command === 'issue_mentions' ? [{ ...mention }] : undefined);
+  const { result } = renderHook(() => useIssueMentions(true), {
+    wrapper: ({ children }) => <QueryClientProvider client={client}>{children}</QueryClientProvider>,
+  });
+  await waitFor(() => expect(result.current.data).toEqual([mention]));
+  expect(invoke.mock.calls.filter(([command]) => command === 'notify')).toHaveLength(0);
+
+  mention.updatedAt = '2026-12-01T02:16:00Z';
+  await act(() => client.invalidateQueries({ queryKey: ['issue-mentions'] }));
+  await waitFor(() => expect(invoke).toHaveBeenCalledWith('notify', {
+    title: 'GitHub issue mention', body: 'org/app #42 · New issue', sound: false, sessionId: null,
+  }));
+  await act(() => client.invalidateQueries({ queryKey: ['issue-mentions'] }));
+  expect(invoke.mock.calls.filter(([command]) => command === 'notify')).toHaveLength(1);
 });
 
 it('loads mentions for the selected account and opens the issue matching both filters', async () => {

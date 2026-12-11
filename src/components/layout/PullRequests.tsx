@@ -9,7 +9,8 @@ import { Button } from '@/components/ui/button';
 import { Empty, EmptyDescription, EmptyMedia } from '@/components/ui/empty';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { toast } from '@/components/ui/toast';
-import { errCode, errMsg } from '@/lib/api';
+import { api, errCode, errMsg } from '@/lib/api';
+import { IS_MAC } from '@/lib/platform';
 import { useGitHubProjects } from '@/lib/queries';
 import { useUiStore } from '@/stores/useUiStore';
 import { PullRequestStatusChip, pullRequestDetailKey } from './PullRequestActivity';
@@ -285,10 +286,15 @@ export function usePullRequests() {
     for (const item of data.notifications) {
       if (last && last.account === data.account && !keys.has(notificationKey(item)) && !item.event.read) {
         const name = item.projects.map((project) => project.name).join(', ');
-        toast(`${name} · #${item.event.number} ${item.event.title} · ${item.event.kind}`, 'info', {
-          label: 'View',
-          run: () => openNotification.current?.(item, data.account),
-        }, <NotificationTypeBadge kind={item.event.kind} />);
+        if (IS_MAC) {
+          void api.notify(`Pull request · ${item.event.kind}`, `${item.repository} #${item.event.number} · ${item.event.title}`, false)
+            .catch((error) => console.error('Could not send pull request notification', error));
+        } else {
+          toast(`${name} · #${item.event.number} ${item.event.title} · ${item.event.kind}`, 'info', {
+            label: 'View',
+            run: () => openNotification.current?.(item, data.account),
+          }, <NotificationTypeBadge kind={item.event.kind} />);
+        }
       }
       keys.add(notificationKey(item));
     }

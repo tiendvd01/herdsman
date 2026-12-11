@@ -134,7 +134,7 @@ export const PullRequestDetails = forwardRef<HTMLHeadingElement, {
   const ciActivity = previousCommit ? undefined : current;
   const ci = ciActivity?.checks.data ? ciActivity.checks.data.state
     : ciActivity && pull?.headRefOid && ciActivity.headSha !== pull.headRefOid ? null : pull?.ci ?? null;
-  const checkable = open && (rebasable || pull?.mergeStateStatus === 'DIRTY' || pull?.reviewDecision === 'CHANGES_REQUESTED'
+  const checkable = open && (pull?.reviewDecision !== 'APPROVED' || rebasable || pull?.mergeStateStatus === 'DIRTY'
     || unresolved || ciFailures.has(ci?.toLowerCase() ?? '') || failedCiItems(ciActivity).length > 0);
   const summaryWithProgress = summary && {
     ...summary, number, ci, reviewDecision: pull?.reviewDecision ?? null,

@@ -47,6 +47,25 @@ beforeEach(() => {
 });
 
 describe('ProjectMcpSection', () => {
+  it('lists the built-in workspace MCP without management controls and includes it in search', async () => {
+    vi.mocked(api.mcpCatalog).mockResolvedValueOnce({ servers: [], native: [] });
+    renderSection();
+    const server = await screen.findByText('herdsman-workspace');
+    const row = within(server.closest('li')!);
+    expect(row.getByText('Built in')).toBeTruthy();
+    expect(row.getByText(/Available in Claude and Codex/)).toBeTruthy();
+    expect(row.queryByRole('switch')).toBeNull();
+    expect(row.queryByRole('button')).toBeNull();
+
+    const search = screen.getByRole('textbox', { name: 'Search MCP servers' });
+    fireEvent.change(search, { target: { value: 'codex' } });
+    expect(screen.getByText('herdsman-workspace')).toBeTruthy();
+    expect(screen.queryByText('No matching MCP servers.')).toBeNull();
+    fireEvent.change(search, { target: { value: 'missing' } });
+    expect(screen.queryByText('herdsman-workspace')).toBeNull();
+    expect(screen.getByText('No matching MCP servers.')).toBeTruthy();
+  });
+
   it('lists Herdsman servers with a switch', async () => {
     renderSection();
     const toggle = await screen.findByRole('switch', { name: 'Enable github-tools' });

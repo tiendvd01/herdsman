@@ -86,11 +86,12 @@ function openPalette(showSidebar = false) {
   return screen.getByRole('combobox', { name: 'Search sessions, projects or commands' });
 }
 
-it('shows workspace attention before running and unread completion', async () => {
-  useUiStore.setState({ collapsed: {}, viewedCompletions: {} });
+it('shows attention before running and unread completion for open workspace sessions only', async () => {
+  useUiStore.setState({ collapsed: {}, viewedCompletions: {}, historyTabs: {}, sessionByWorkspace: { w1: 's-w1' } });
   const session = { id: 's-w1', workspace_id: 'w1', status: 'working' } as Session;
+  const closed = { id: 'closed', workspace_id: 'w1', status: 'blocked', pinned_tab: false } as Session;
   vi.mocked(api.sessionHistory).mockImplementation(async (id) => id === 'w1'
-    ? [session]
+    ? [session, closed]
     : []);
 
   render(<QueryClientProvider client={new QueryClient()}><TooltipProvider>
@@ -105,19 +106,32 @@ it('shows workspace attention before running and unread completion', async () =>
   }));
   expect(row.getByRole('img', { name: 'Done' })).toBeTruthy();
 
-  act(() => useUiStore.getState().setStatus('other', { state: 'working', workspace_id: 'w1' }));
+  act(() => {
+    const ui = useUiStore.getState();
+    ui.setStatus(closed.id, { state: 'blocked', workspace_id: 'w1' });
+    ui.setStatus('other', { state: 'working', workspace_id: 'w1' });
+  });
+  expect(row.getByRole('img', { name: 'Done' })).toBeTruthy();
+  expect(row.queryByRole('img', { name: 'Agent running' })).toBeNull();
+  expect(row.queryByRole('img', { name: 'Awaiting approval' })).toBeNull();
+
+  act(() => useUiStore.getState().addTempTab('w1', 'other'));
   expect(row.getByRole('img', { name: 'Agent running' })).toBeTruthy();
   expect(row.queryByRole('img', { name: 'Done' })).toBeNull();
 
-  act(() => useUiStore.getState().setStatus('approval', { state: 'blocked', workspace_id: 'w1' }));
+  act(() => {
+    const ui = useUiStore.getState();
+    ui.addTempTab('w1', 'approval');
+    ui.setStatus('approval', { state: 'blocked', workspace_id: 'w1' });
+  });
   expect(row.getByRole('img', { name: 'Awaiting approval' })).toBeTruthy();
   expect(row.queryByRole('img', { name: 'Agent running' })).toBeNull();
   expect(row.queryByRole('img', { name: 'Done' })).toBeNull();
 
   act(() => {
     const ui = useUiStore.getState();
-    ui.setStatus('other', { state: 'idle', workspace_id: 'w1' });
-    ui.setStatus('approval', { state: 'idle', workspace_id: 'w1' });
+    ui.removeTempTab('w1', 'other');
+    ui.removeTempTab('w1', 'approval');
   });
   expect(row.getByRole('img', { name: 'Done' })).toBeTruthy();
 

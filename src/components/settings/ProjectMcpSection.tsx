@@ -15,6 +15,8 @@ const SCOPE = { project: 'Claude project', local: 'Claude local', user: 'Claude 
 
 const target = (server: McpServerView) =>
   server.transport === 'stdio' ? [server.command, ...server.args].filter(Boolean).join(' ') : server.url ?? '';
+const BUILT_IN_NAME = 'herdsman-workspace';
+const BUILT_IN_DESCRIPTION = 'Lets agents inspect the current workspace and create Git worktrees in this project. Available in Claude and Codex.';
 
 export function ProjectMcpSection({ projectId }: { projectId: string }) {
   const queryClient = useQueryClient();
@@ -48,6 +50,7 @@ export function ProjectMcpSection({ projectId }: { projectId: string }) {
   const matches = (name: string, detail: string) => name.toLowerCase().includes(term) || detail.toLowerCase().includes(term);
   const servers = catalog.data?.servers.filter((server) => matches(server.name, target(server)));
   const native = catalog.data?.native.filter((server) => matches(server.name, server.source));
+  const showBuiltIn = matches(BUILT_IN_NAME, `Built in ${BUILT_IN_DESCRIPTION}`);
   const failed = [toggle, nativeToggle, remove].find((mutation) => mutation.isError);
   const error = failed ? errMsg(failed.error) : '';
 
@@ -67,11 +70,20 @@ export function ProjectMcpSection({ projectId }: { projectId: string }) {
       {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
       {catalog.data && (
         <>
-          <p className="text-xs text-muted-foreground">Enabled servers apply to new Claude sessions in this project.</p>
-          {servers?.length === 0 && (
-            <p className="text-sm text-muted-foreground">{term ? 'No matching MCP servers.' : 'No MCP servers yet. Add one to use it in this project.'}</p>
+          <p className="text-xs text-muted-foreground">Servers you add and enable apply to new Claude sessions in this project.</p>
+          {!showBuiltIn && servers?.length === 0 && native?.length === 0 && (
+            <p className="text-sm text-muted-foreground">No matching MCP servers.</p>
           )}
           <ul aria-label="Herdsman MCP servers" className="divide-y divide-border">
+            {showBuiltIn && (
+              <li className="flex flex-col gap-1 py-3">
+                <span className="flex flex-wrap items-center gap-2 text-sm font-medium">
+                  <span className="break-words font-mono">{BUILT_IN_NAME}</span>
+                  <Badge variant="muted">Built in</Badge>
+                </span>
+                <span className="text-xs text-muted-foreground">{BUILT_IN_DESCRIPTION}</span>
+              </li>
+            )}
             {servers?.map((server) => (
               <li key={server.id} className="flex items-start justify-between gap-4 py-3">
                 <div className="flex min-w-0 flex-col gap-1">
@@ -104,7 +116,7 @@ export function ProjectMcpSection({ projectId }: { projectId: string }) {
           <section aria-labelledby="mcp-native-title" className="flex flex-col gap-2 border-t border-border pt-4">
             <h3 id="mcp-native-title" className="text-sm font-medium">Loaded by Claude</h3>
             <p className="text-xs text-muted-foreground">Turn a server off to keep it out of new Claude sessions in this project. Claude's config files stay unchanged.</p>
-            {native?.length === 0 && <p className="text-xs text-muted-foreground">Claude loads no MCP servers of its own for this project.</p>}
+            {!term && native?.length === 0 && <p className="text-xs text-muted-foreground">Claude loads no MCP servers of its own for this project.</p>}
             <ul className="divide-y divide-border">
               {native?.map((server) => (
                 <li key={`${server.scope}:${server.name}`} className="flex items-start justify-between gap-4 py-2">

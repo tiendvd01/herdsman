@@ -58,7 +58,7 @@ export function AppShell() {
   });
   const { appearance } = useThemeColors();
   const pullRequests = usePullRequests();
-  const mentionsUnread = useIssueMentions().data?.filter(({ unread }) => unread).length ?? 0;
+  const mentionsUnread = useIssueMentions(true).data?.filter(({ unread }) => unread).length ?? 0;
   const screen = useUiStore((s) => s.screen);
   const [settingsSection, setSettingsSection] = useState<SettingsSection>('appearance');
   const projectsVisible = screen === 'projects';
