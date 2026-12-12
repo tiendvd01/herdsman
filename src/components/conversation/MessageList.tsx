@@ -45,12 +45,13 @@ export type ConversationTranscript = Pick<SessionView, 'items' | 'streaming'>;
 
 const estimatedRowHeight = 120;
 
-export function MessageList({ sessionId, workspaceId, working, agentName, transcript, onEditMessage, onFork }: {
+export function MessageList({ sessionId, workspaceId, working, agentName, transcript, sendCount, onEditMessage, onFork }: {
   sessionId: string;
   workspaceId?: string;
   working: boolean;
   agentName: string;
   transcript?: ConversationTranscript;
+  sendCount?: number;
   onEditMessage?: (text: string, seq: number) => void;
   onFork?: (throughSeq: number) => Promise<void>;
 }) {
@@ -77,7 +78,7 @@ export function MessageList({ sessionId, workspaceId, working, agentName, transc
   }, [sessionId, conversation, hasStreamText]);
   const parentRef = useRef<HTMLDivElement>(null);
   const innerRef = useRef<HTMLDivElement>(null);
-  const { stick, awayFromLatest, updateScroll, followLatest, restoreScroll } = useMessageScroller(parentRef);
+  const { stick, awayFromLatest, updateScroll, followLatest, restoreScroll } = useMessageScroller();
   const [selection, setSelection] = useState<ImageSelection | null>(null);
   const fileRequest = useRef(0);
   useEffect(() => () => { fileRequest.current += 1; }, [sessionId]);
@@ -232,17 +233,23 @@ export function MessageList({ sessionId, workspaceId, working, agentName, transc
     v.scrollToIndex(matchRow, { align: 'center' });
   }, [matchRow, query, stick, v]);
 
-  // Follow structural changes. Live text growth is handled by measurement below.
+  const previousSendCount = useRef(sendCount);
+  // Follow new sends and structural changes. Live text growth is handled by measurement below.
   const transcriptStreamLength = transcript?.streaming?.text.length;
   const pinToLatest = useCallback(() => {
     const viewport = parentRef.current;
     if (viewport && viewport.scrollHeight - viewport.scrollTop - viewport.clientHeight > 1) v.scrollToEnd();
   }, [v]);
   useEffect(() => {
+    if (sendCount !== previousSendCount.current) {
+      previousSendCount.current = sendCount;
+      readingAnchor.current = undefined;
+      followLatest();
+    }
     if (!stick.current) return;
     if (workspaceId) pinToLatest();
     else v.scrollToIndex(total - 1, { align: 'end' });
-  }, [total, transcriptStreamLength, pinToLatest, stick, v, workspaceId]);
+  }, [sendCount, followLatest, total, transcriptStreamLength, pinToLatest, stick, v, workspaceId]);
   // Lazy content can change the geometry after the initial virtualizer estimates.
   useEffect(() => {
     const inner = innerRef.current;
@@ -425,6 +432,7 @@ export function MessageList({ sessionId, workspaceId, working, agentName, transc
         <MessageScrollerButton onClick={() => {
           releaseReadingAnchor();
           followLatest();
+          parentRef.current?.focus({ preventScroll: true });
           if (workspaceId) pinToLatest();
           else v.scrollToIndex(total - 1, { align: 'end' });
         }} />

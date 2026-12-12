@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { isTauri } from '@tauri-apps/api/core';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { AtSign, ChevronDown, ExternalLink, Mail, MailOpen, RefreshCw, Sparkles } from 'lucide-react';
+import { AtSign, ChevronDown, Mail, MailOpen, RefreshCw, Sparkles } from 'lucide-react';
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -173,10 +173,22 @@ export function IssueMentionsView() {
               const { repository, number, title, reason, unread, updatedAt } = mention;
               const date = new Date(updatedAt);
               return (
-                <li key={`${repository}#${number}`} className="flex min-w-0 flex-wrap items-center justify-between gap-3 rounded-lg border border-border bg-surface p-3">
-                  <div className="min-w-0">
+                <li key={`${repository}#${number}`} className="relative flex min-w-0 flex-wrap items-center justify-between gap-3 rounded-lg border border-border bg-surface p-3">
+                  <button
+                    type="button"
+                    aria-label={`Open ${repository} #${number} on GitHub`}
+                    className="peer absolute inset-0 cursor-pointer rounded-lg hover:bg-primary/5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                    onClick={() => {
+                      void api.issueMentionContext(account, repository, number)
+                        .then((context) => context.mentionedComment?.databaseId, () => undefined)
+                        .then((commentId) => api.issueMentionOpen(repository, number, commentId))
+                        .then(() => { if (unread) void markRead(mention); })
+                        .catch((error) => toast(errMsg(error), 'error'));
+                    }}
+                  />
+                  <div className="min-w-0 peer-hover:[&_h3]:text-primary peer-hover:[&_h3]:underline peer-focus-visible:[&_h3]:text-primary peer-focus-visible:[&_h3]:underline">
                     <div className="flex flex-wrap items-center gap-2">
-                      <h3 className="wrap-anywhere text-sm font-medium">{title}</h3>
+                      <h3 className="wrap-anywhere text-sm font-medium underline-offset-2">{title}</h3>
                       {reason === 'assign' && <Badge variant="muted">Assigned</Badge>}
                       {unread && <Badge variant="info">Unread</Badge>}
                     </div>
@@ -185,7 +197,7 @@ export function IssueMentionsView() {
                       {Number.isFinite(date.getTime()) && <time dateTime={updatedAt}>{dateFormat.format(date)}</time>}
                     </div>
                   </div>
-                  <div className="flex gap-1">
+                  <div className="relative flex gap-1">
                     {unread ? (
                       <Tooltip content="Mark as read">
                         <Button variant="ghost" size="icon-sm" className="text-st-done hover:text-st-done" aria-label={`Mark ${repository} #${number} as read`} onClick={() => void markRead(mention)}>
@@ -208,16 +220,6 @@ export function IssueMentionsView() {
                       </Button>
                     </Tooltip>
                     <CopyGitHubLinkButton url={`https://github.com/${repository}/issues/${number}`} label={`${repository} #${number}`} />
-                    <Tooltip content="Open in GitHub">
-                      <Button variant="ghost" size="icon-sm" className="text-st-blocked hover:text-st-blocked" aria-label={`Open ${repository} #${number} on GitHub`} onClick={() => {
-                        void api.issueMentionContext(account, repository, number)
-                          .then((context) => context.mentionedComment?.databaseId, () => undefined)
-                          .then((commentId) => api.issueMentionOpen(repository, number, commentId)).then(() => { if (unread) void markRead(mention); })
-                          .catch((error) => toast(errMsg(error), 'error'));
-                      }}>
-                        <ExternalLink aria-hidden="true" />
-                      </Button>
-                    </Tooltip>
                   </div>
                 </li>
               );

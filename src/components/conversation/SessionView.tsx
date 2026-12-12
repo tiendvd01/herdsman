@@ -37,6 +37,7 @@ export function SessionView({ session, ws, visible = true }: { session: Session;
   const [opening, setOpening] = useState(true);
   const [resuming, setResuming] = useState(false);
   const [nonce, setNonce] = useState(0);
+  const [sendCount, setSendCount] = useState(0);
   const [edited, setEdited] = useState<{ seq: number; text: string; id: string }>();
   const [resending, setResending] = useState(false);
   const agentName = ENGINE_LABEL[session.engine] ?? 'Agent';
@@ -136,6 +137,7 @@ export function SessionView({ session, ws, visible = true }: { session: Session;
         <EmptySession />
       ) : (
         <MessageList key={session.id} sessionId={session.id} workspaceId={ws.id} working={working} agentName={agentName}
+          sendCount={sendCount}
           onEditMessage={canEdit ? editMessage : undefined} onFork={canFork ? forkConversation : undefined} />
       )}
       {view?.syncError && !view.error ? (
@@ -199,6 +201,7 @@ export function SessionView({ session, ws, visible = true }: { session: Session;
         mode={view?.mode ?? session.permission_mode}
         disabled={!canCompose}
         onNeedResume={needsResume ? resume : undefined}
+        onSend={() => setSendCount((count) => count + 1)}
         agentName={agentName}
         firstPrompt={!!isEmpty}
         branch={branch && (ws.dir_kind === 'project'

@@ -1,4 +1,4 @@
-import { afterEach, expect, it, vi } from 'vitest';
+import { afterEach, beforeAll, expect, it, vi } from 'vitest';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import * as composer from '@/components/composer/Composer';
@@ -43,6 +43,10 @@ vi.mock('@/lib/queries', async (importOriginal) => ({
   ], isSuccess: true, refetch: async () => {} }),
 }));
 
+beforeAll(() => {
+  Element.prototype.scrollIntoView ??= () => {};
+});
+
 afterEach(() => {
   cleanup();
   vi.unstubAllGlobals();
@@ -54,6 +58,11 @@ function chooseView(label: RegExp) {
   const tab = screen.getByRole('tab', { name: label });
   fireEvent.mouseDown(tab, { button: 0, ctrlKey: false });
   expect(tab.getAttribute('aria-selected')).toBe('true');
+}
+
+async function filterByProject(name: string) {
+  fireEvent.keyDown(screen.getByRole('combobox', { name: 'Filter by project' }), { key: 'ArrowDown' });
+  fireEvent.click(await screen.findByRole('option', { name }));
 }
 
 it('filters and updates only selected PR notifications in the current scope', async () => {
@@ -88,7 +97,10 @@ it('filters and updates only selected PR notifications in the current scope', as
   });
   render(<QueryClientProvider client={new QueryClient()}><TooltipProvider><AppShell /><Toaster /></TooltipProvider></QueryClientProvider>);
   fireEvent.click(screen.getByRole('button', { name: 'Pull Requests' }));
-  const list = within(await screen.findByRole('region', { name: 'PR Notifications' }));
+  await screen.findByRole('tab', { name: /^Inbox.*0/ });
+  chooseView(/^Inbox/);
+  await filterByProject('Project A');
+  const list = within(await screen.findByRole('region', { name: 'Inbox' }));
   const filter = within(list.getByRole('group', { name: 'Filter notifications' }));
   expect(filter.getByRole('button', { name: 'Unread', pressed: true })).toBeTruthy();
   await list.findByText('No unread PR notifications.');
@@ -123,8 +135,7 @@ it('filters and updates only selected PR notifications in the current scope', as
 
   fireEvent.click(filter.getByRole('button', { name: 'All' }));
   fireEvent.click(selectAll());
-  const picker = within(screen.getByRole('navigation', { name: 'Select project' }));
-  fireEvent.click(picker.getByRole('button', { name: 'All projects' }));
+  await filterByProject('All projects');
   expect(selectAll().checked).toBe(false);
   expect(list.queryByRole('button', { name: 'Delete' })).toBeNull();
   fireEvent.click(list.getByRole('checkbox', { name: /^Select Change B/ }));
@@ -147,7 +158,11 @@ it('opens a separate PR screen, filters content and routes unread events without
     account: 'developer',
     projects: {
       a: { repository: 'me/a', pulls: [{ ...pr, role: 'authored', title: 'Own change' }] },
-      b: { repository: 'me/b', pulls: [{ ...pr, role: 'requested', title: 'Requested change' }] },
+      b: { repository: 'me/b', pulls: [
+        { ...pr, role: 'requested', title: 'Requested change' },
+        { ...pr, number: 5, role: '', title: 'Contributor change',
+          author: { login: 'contributor', avatarUrl: 'https://avatars.githubusercontent.com/u/2' } },
+      ] },
     },
     notifications: [
       { repository: 'me/b', projects: [{ id: 'b', name: 'Project B' }],
@@ -174,6 +189,7 @@ it('opens a separate PR screen, filters content and routes unread events without
   fireEvent.click(icon);
   expect(icon.getAttribute('aria-current')).toBe('page');
   expect(screen.queryByRole('navigation', { name: 'Project sidebar' })).toBeNull();
+  expect(screen.queryByRole('navigation', { name: 'Select project' })).toBeNull();
   expect(icon.textContent).toBe('Pull Requests');
   fireEvent.click(collapse);
   expect(icon.textContent).toBe('');
@@ -181,42 +197,73 @@ it('opens a separate PR screen, filters content and routes unread events without
   expect(screen.getByRole('button', { name: 'Expand navigation' }).getAttribute('aria-expanded')).toBe('false');
   expect(screen.queryByRole('region', { name: 'Active workspace' })).toBeNull();
   expect(screen.queryByRole('complementary', { name: 'Right panel' })).toBeNull();
-  const ownRow = within(screen.getByRole('region', { name: 'Authored by Me' })).getByRole('button', { name: /^Own change/ });
+  const picker = screen.getByRole('combobox', { name: 'Filter by project' });
+  expect(picker.textContent).toBe('All projects');
+  expect(screen.getByRole('tab', { name: /^Authored by Me/, selected: true })).toBeTruthy();
+  expect(screen.queryByRole('button', { name: /^Contributor change/ })).toBeNull();
+  chooseView(/^Overview/);
+  expect(screen.getByRole('button', { name: 'me/a', expanded: true })).toBeTruthy();
+  expect(screen.getByRole('button', { name: 'me/b', expanded: true })).toBeTruthy();
+  const ownRow = within(screen.getByRole('table', { name: 'me/a' })).getByRole('button', { name: /^Own change/ });
   expect(within(ownRow).getByText('CI failed')).toBeTruthy();
   expect(ownRow.querySelector('time')?.dateTime).toBe('2026-11-25T09:30:00Z');
   const prPanel = screen.getByRole('tabpanel', { name: 'Overview' });
   prPanel.scrollTop = 180;
   fireEvent.click(ownRow);
-  expect(screen.getByRole('article', { name: 'Own change' })).toBeTruthy();
-  expect(prPanel.scrollTop).toBe(0);
-  prPanel.scrollTop = 600;
-  const back = screen.getByRole('button', { name: 'Back to list' });
+  const detailPanel = screen.getByRole('dialog', { name: 'Pull request details' });
+  expect(within(detailPanel).getByRole('article', { name: 'Own change' })).toBeTruthy();
+  expect(prPanel.scrollTop).toBe(180);
+  expect(prPanel.contains(ownRow)).toBe(true);
+  const back = within(detailPanel).getByRole('button', { name: 'Back to list' });
   expect(prPanel.contains(back)).toBe(false);
   back.focus();
   expect(document.activeElement).toBe(back);
   fireEvent.click(back);
   expect(screen.queryByRole('button', { name: 'Back to list' })).toBeNull();
   expect(prPanel.scrollTop).toBe(180);
-  expect(document.activeElement).toBe(within(screen.getByRole('region', { name: 'Authored by Me' })).getByRole('button', { name: /^Own change/ }));
-  expect(screen.queryByRole('button', { name: /^Requested change/ })).toBeNull();
-
-  const picker = within(screen.getByRole('navigation', { name: 'Select project' }));
-  expect(picker.getByRole('button', { name: 'Project A', current: true })).toBeTruthy();
-  fireEvent.click(picker.getByRole('button', { name: 'All projects' }));
+  await waitFor(() => expect(document.activeElement).toBe(ownRow));
+  const overview = within(prPanel);
+  const toggleA = overview.getByRole('button', { name: 'me/a', expanded: true });
+  fireEvent.click(toggleA);
+  expect(toggleA.getAttribute('aria-expanded')).toBe('false');
+  expect(overview.queryByRole('table', { name: 'me/a' })).toBeNull();
+  expect(within(overview.getByRole('table', { name: 'me/b' })).getByRole('button', { name: /^Requested change/ })).toBeTruthy();
+  const contributorRow = overview.getByRole('button', { name: /^Contributor change/ });
+  expect(within(contributorRow).getByText('contributor')).toBeTruthy();
+  expect(contributorRow.querySelector('img')?.getAttribute('src')).toBe('https://avatars.githubusercontent.com/u/2');
+  fireEvent.click(contributorRow);
+  const article = screen.getByRole('article', { name: 'Contributor change' });
+  expect(within(article).getByText('contributor')).toBeTruthy();
+  fireEvent.keyDown(article, { key: 'Escape' });
+  expect(screen.queryByRole('dialog', { name: 'Pull request details' })).toBeNull();
+  await waitFor(() => expect(document.activeElement).toBe(contributorRow));
+  fireEvent.click(contributorRow);
+  expect(screen.getByRole('dialog', { name: 'Pull request details' })).toBeTruthy();
+  await waitFor(() => {
+    const outside = screen.getByRole('heading', { name: 'Pull Requests' });
+    fireEvent.pointerDown(outside, { button: 0, pointerType: 'mouse' });
+    fireEvent.click(outside);
+    expect(screen.queryByRole('dialog', { name: 'Pull request details' })).toBeNull();
+  });
   chooseView(/^Review Requested.*1/);
   expect(screen.getByRole('tab', { name: /^Authored by Me.*1/ })).toBeTruthy();
   expect(screen.queryByRole('button', { name: /^Own change/ })).toBeNull();
+  expect(screen.queryByRole('button', { name: /^Contributor change/ })).toBeNull();
   expect(screen.getByRole('button', { name: /^Requested change/ })).toBeTruthy();
-  chooseView(/^Notifications.*2/);
+  chooseView(/^Overview/);
+  const reopenedOverview = within(screen.getByRole('tabpanel', { name: 'Overview' }));
+  fireEvent.click(reopenedOverview.getByRole('button', { name: 'me/a', expanded: false }));
+  expect(within(reopenedOverview.getByRole('table', { name: 'me/a' })).getByRole('button', { name: /^Own change/ })).toBeTruthy();
+  chooseView(/^Inbox.*2/);
   fireEvent.click(screen.getByRole('button', { name: /^Requested change.*Open on GitHub/ }));
   await screen.findByRole('button', { name: 'Pull Requests, 1 unread' });
   expect(icon.querySelector('[data-slot="unread-dot"]')).toBeTruthy();
   expect(native.invoke).toHaveBeenCalledWith('pull_request_open', { repository: 'me/b', number: 4 });
-  expect(picker.getByRole('button', { name: 'All projects', current: true })).toBeTruthy();
-  expect(screen.getByRole('tab', { name: /^Notifications.*1/, selected: true })).toBeTruthy();
+  expect(picker.textContent).toBe('All projects');
+  expect(screen.getByRole('tab', { name: /^Inbox.*1/, selected: true })).toBeTruthy();
   expect(screen.queryByRole('article')).toBeNull();
 
-  fireEvent.click(picker.getByRole('button', { name: 'Project A' }));
+  await filterByProject('Project A');
   expect(screen.queryByRole('button', { name: /^Requested change/ })).toBeNull();
   fireEvent.click(screen.getByRole('button', { name: /^Own change.*Open on GitHub/ }));
   expect(native.invoke).toHaveBeenCalledWith('pull_request_open', { repository: 'me/a', number: 4 });
@@ -227,6 +274,8 @@ it('opens a separate PR screen, filters content and routes unread events without
   expect(screen.getByRole('region', { name: 'Active workspace' })).toBeTruthy();
   expect(screen.getByRole('complementary', { name: 'Right panel' })).toBeTruthy();
   expect(useUiStore.getState().workspaceId).toBe('workspace-a');
+  fireEvent.click(icon);
+  expect(screen.getByRole('tab', { name: /^Authored by Me/, selected: true })).toBeTruthy();
 
   try {
     act(() => useUiStore.getState().setGitHubAccount('work-account'));
@@ -266,13 +315,15 @@ it('keeps module headings in main and shows the Settings heading once', () => {
   expect(useUiStore.getState().workspaceId).toBe('workspace-a');
   expect(screen.queryByRole('navigation', { name: 'Settings sections' })).toBeNull();
 
-  const skillsHeader = screen.getByRole('heading', { name: 'Skills' }).closest('header');
   fireEvent.click(screen.getByRole('button', { name: 'Pull Requests' }));
-  expect(screen.queryByRole('button', { name: 'Local Folder' })).toBeNull();
+  expect(screen.queryByRole('navigation', { name: 'Select project' })).toBeNull();
   const pullRequests = screen.getByRole('region', { name: 'Pull Requests' });
   const pullRequestsHeader = within(pullRequests).getByRole('heading', { name: 'Pull Requests' }).closest('header');
-  expect(pullRequestsHeader?.className).toBe(skillsHeader?.className);
-  expect(within(pullRequests).getByRole('tablist', { name: 'Pull request views' })).toBeTruthy();
+  expect(pullRequestsHeader?.contains(within(pullRequests).getByRole('combobox', { name: 'Filter by project' }))).toBe(true);
+  const pullRequestsSidebar = within(pullRequests).getByRole('complementary', { name: 'Pull request navigation' });
+  const views = within(pullRequestsSidebar).getByRole('tablist', { name: 'Pull request views' });
+  expect(views.getAttribute('aria-orientation')).toBe('vertical');
+  expect(within(views).getAllByRole('tab')).toHaveLength(4);
   expect(within(pullRequests).getByRole('button', { name: /Refresh/ })).toBeTruthy();
 
   fireEvent.click(screen.getByRole('button', { name: 'Projects' }));
@@ -318,36 +369,39 @@ it('keeps readable details through an offline refresh and removes them when acce
   expect(screen.queryByText('Private change')).toBeNull();
 });
 
-it.each(['Overview', 'Notifications'])('opens a merged PR on GitHub from %s without choosing a project', async (view) => {
+it('lists Inbox events once in time order and opens merged PRs without choosing a project', async () => {
   useUiStore.getState().setScreen('projects');
   useUiStore.getState().selectWorkspace('a', 'workspace-a');
   native.invoke.mockImplementation(async (command) => command === 'pull_requests_refresh' ? {
     account: 'developer',
     projects: { a: { repository: 'me/shared', pulls: [] }, b: { repository: 'me/shared', pulls: [] } },
-    notifications: [{
-      repository: 'me/shared',
-      projects: [{ id: 'a', name: 'Project A' }, { id: 'b', name: 'Project B' }],
-      event: { key: 'done', title: 'No longer tracked', number: 4, kind: 'New comment', read: false },
-    }],
+    notifications: [
+      { repository: 'me/shared', projects: [{ id: 'a', name: 'Project A' }, { id: 'b', name: 'Project B' }],
+        event: { key: 'done', title: 'No longer tracked', number: 4, kind: 'New comment', read: false, at: '2026-12-12T11:00:00Z' } },
+      { repository: 'me/shared', projects: [{ id: 'b', name: 'Project B' }],
+        event: { key: 'older', title: 'Older change', number: 3, kind: 'Approved', read: false, at: '2026-12-11T11:00:00Z' } },
+      { repository: 'me/shared', projects: [{ id: 'a', name: 'Project A' }],
+        event: { key: 'oldest', title: 'Oldest change', number: 2, kind: 'Approved', read: false, at: '2026-12-10T11:00:00Z' } },
+    ],
   } : undefined);
   render(<QueryClientProvider client={new QueryClient()}><TooltipProvider><AppShell /></TooltipProvider></QueryClientProvider>);
-  fireEvent.click(await screen.findByRole('button', { name: 'Pull Requests, 1 unread' }));
-  const picker = within(screen.getByRole('navigation', { name: 'Select project' }));
-  fireEvent.click(picker.getByRole('button', { name: 'All projects' }));
-  chooseView(new RegExp(`^${view}`));
-  const notifications = within(screen.getByRole('region', { name: 'PR Notifications' }));
-  const projectA = within(notifications.getByRole('region', { name: 'Project A' }));
-  const projectB = within(notifications.getByRole('region', { name: 'Project B' }));
-  const name = /^No longer tracked.*Open on GitHub/;
-  const notification = projectA.getByRole('button', { name });
-  expect(projectB.getByRole('button', { name })).toBeTruthy();
+  fireEvent.click(await screen.findByRole('button', { name: 'Pull Requests, 3 unread' }));
+  expect(screen.queryByRole('region', { name: 'Inbox' })).toBeNull();
+  chooseView(/^Inbox/);
+  const inbox = within(screen.getByRole('region', { name: 'Inbox' }));
+  const titles = () => inbox.getAllByRole('button', { name: /Open on GitHub/ }).map((button) => button.textContent);
+  expect(titles()).toEqual(['No longer tracked', 'Older change', 'Oldest change']);
+  await filterByProject('Project A');
+  expect(titles()).toEqual(['No longer tracked', 'Oldest change']);
+  await filterByProject('All projects');
+  const notification = inbox.getByRole('button', { name: /^No longer tracked.*Open on GitHub/ });
   expect(notification.hasAttribute('aria-expanded')).toBe(false);
   fireEvent.click(notification);
   expect(native.invoke).toHaveBeenCalledWith('pull_request_open', { repository: 'me/shared', number: 4 });
-  await waitFor(() => expect(screen.queryByRole('button', { name: 'Pull Requests, 1 unread' })).toBeNull());
+  await screen.findByRole('button', { name: 'Pull Requests, 2 unread' });
   expect(native.invoke.mock.calls.some(([command]) => command === 'pull_request_detail')).toBe(false);
   expect(screen.queryByRole('group', { name: 'Choose a project' })).toBeNull();
-  expect(screen.getByRole('tab', { name: new RegExp(`^${view}`), selected: true })).toBeTruthy();
+  expect(screen.getByRole('tab', { name: /^Inbox/, selected: true })).toBeTruthy();
 });
 
 it.each([false, true])('delivers new PR notifications from the workspace (macOS: %s)', async (mac) => {
@@ -370,7 +424,7 @@ it.each([false, true])('delivers new PR notifications from the workspace (macOS:
   render(<QueryClientProvider client={client}><TooltipProvider><AppShell /><Toaster /></TooltipProvider></QueryClientProvider>);
   const navigation = within(screen.getByRole('navigation', { name: 'Views' }));
   fireEvent.click(navigation.getByRole('button', { name: 'Pull Requests' }));
-  await screen.findByRole('tab', { name: /^Notifications.*0/ });
+  await screen.findByRole('tab', { name: /^Inbox.*0/ });
   fireEvent.click(navigation.getByRole('button', { name: 'Projects' }));
   expect(screen.getByRole('region', { name: 'Active workspace' })).toBeTruthy();
   hasUpdate = true;
@@ -389,13 +443,13 @@ it.each([false, true])('delivers new PR notifications from the workspace (macOS:
   const description = screen.getByRole('region', { name: 'Description' });
   expect(await within(description).findByText('Details are unavailable.')).toBeTruthy();
   expect(native.invoke.mock.calls.some(([command]) => command === 'pull_request_open')).toBe(false);
-  expect(screen.getByRole('button', { name: 'Project B', current: true })).toBeTruthy();
-  await waitFor(() => expect(screen.getByRole('tab', { name: /^Notifications.*0/ })).toBeTruthy());
+  expect(screen.getByRole('combobox', { name: 'Filter by project' }).textContent).toBe('Project B');
+  await waitFor(() => expect(screen.getByRole('tab', { name: /^Inbox.*0/ })).toBeTruthy());
   fireEvent.click(screen.getByRole('button', { name: 'Back to list' }));
   expect(screen.getByRole('tab', { name: 'Overview', selected: true })).toBeTruthy();
 });
 
-it('shows event chips in both notification lists and keeps type chips on toasts', async () => {
+it('shows event chips in Inbox and keeps type chips on toasts', async () => {
   useUiStore.getState().setScreen('projects');
   useUiStore.getState().selectWorkspace('a', 'workspace-a');
   const client = new QueryClient();
@@ -428,8 +482,9 @@ it('shows event chips in both notification lists and keeps type chips on toasts'
   } : undefined);
   render(<QueryClientProvider client={client}><TooltipProvider><AppShell /><Toaster /></TooltipProvider></QueryClientProvider>);
   fireEvent.click(screen.getByRole('button', { name: 'Pull Requests' }));
-  await screen.findByRole('tab', { name: /^Notifications.*0/ });
-  const section = screen.getByRole('region', { name: 'PR Notifications' });
+  await screen.findByRole('tab', { name: /^Inbox.*0/ });
+  chooseView(/^Inbox/);
+  const section = screen.getByRole('region', { name: 'Inbox' });
 
   for (const [index, [kind, label]] of cases.entries()) {
     visible += 1;
@@ -439,13 +494,6 @@ it('shows event chips in both notification lists and keeps type chips on toasts'
     expect(toast.textContent).toContain(kind);
     fireEvent.click(within(toast).getByRole('button', { name: 'Dismiss' }));
     const title = within(section).getByRole('button', { name: new RegExp(`^Change ${index} ·`) });
-    expect(within(title.closest('li')!).getByText(kind, { exact: true }).classList.contains(chipColors[label])).toBe(true);
-  }
-
-  chooseView(/^Notifications.*8/);
-  const list = screen.getByRole('region', { name: 'PR Notifications' });
-  for (const [index, [kind, label]] of cases.entries()) {
-    const title = within(list).getByRole('button', { name: new RegExp(`^Change ${index} ·`) });
     expect(within(title.closest('li')!).getByText(kind, { exact: true }).classList.contains(chipColors[label])).toBe(true);
   }
 
@@ -478,6 +526,72 @@ function renderDetailsShell() {
   render(<QueryClientProvider client={new QueryClient()}><TooltipProvider><AppShell /></TooltipProvider></QueryClientProvider>);
   fireEvent.click(screen.getByRole('button', { name: 'Pull Requests' }));
 }
+
+it('resizes the PR detail drawer from its left edge and resets to the default width', async () => {
+  native.invoke.mockImplementation(async (command) => command === 'pull_requests_refresh' ? detailFixture() : undefined);
+  renderDetailsShell();
+  const pull = await screen.findByRole('button', { name: /^Change in A/ });
+  const clientWidth = vi.spyOn(Element.prototype, 'clientWidth', 'get').mockReturnValue(1000);
+  try {
+    fireEvent.click(pull);
+  } finally {
+    clientWidth.mockRestore();
+  }
+
+  const drawer = screen.getByRole('dialog', { name: 'Pull request details' });
+  const handle = within(drawer).getByRole('separator', { name: 'Resize pull request details' });
+  expect(drawer.style.width).toBe('768px');
+
+  fireEvent.pointerDown(handle, { button: 0, clientX: 232, pointerId: 1 });
+  fireEvent.pointerMove(handle, { clientX: 132, pointerId: 1 });
+  fireEvent.pointerUp(handle, { pointerId: 1 });
+  expect(drawer.style.width).toBe('868px');
+
+  fireEvent.keyDown(handle, { key: 'Home' });
+  expect(drawer.style.width).toBe('480px');
+  fireEvent.doubleClick(handle);
+  expect(drawer.style.width).toBe('768px');
+});
+
+it('filters each project by PR state and opens a historical PR', async () => {
+  const snapshot = detailFixture();
+  const { a, b } = snapshot.projects;
+  native.invoke.mockImplementation(async (command) => command === 'pull_requests_refresh' ? {
+    ...snapshot,
+    projects: {
+      a: {
+        ...a,
+        recentPulls: [
+          { ...a.pulls[0], number: 5, title: 'Merged by me', state: 'MERGED' },
+          { ...a.pulls[0], number: 6, title: 'Closed by contributor', state: 'CLOSED', role: '' },
+        ],
+      },
+      b,
+    },
+  } : undefined);
+  renderDetailsShell();
+  const filters = within(await screen.findByRole('group', { name: 'PR status for me/a' }));
+  expect(filters.getByRole('button', { name: 'Open', pressed: true })).toBeTruthy();
+  fireEvent.click(filters.getByRole('button', { name: 'Merged' }));
+  expect(screen.queryByRole('button', { name: /^Change in A/ })).toBeNull();
+  expect(screen.getByRole('button', { name: /^Change in B/ })).toBeTruthy();
+  fireEvent.click(screen.getByRole('button', { name: /^Merged by me/ }));
+  const detail = within(screen.getByRole('article', { name: 'Merged by me' }));
+  expect(detail.getByText('Merged')).toBeTruthy();
+  expect(detail.queryByRole('button', { name: 'Check with AI' })).toBeNull();
+  fireEvent.click(screen.getByRole('button', { name: 'Back to list' }));
+  const projectFilter = () => within(screen.getByRole('group', { name: 'PR status for me/a' }));
+  expect(projectFilter().getByRole('button', { name: 'Merged', pressed: true })).toBeTruthy();
+  fireEvent.click(projectFilter().getByRole('button', { name: 'Closed' }));
+  expect(screen.getByText('No recently closed pull requests.')).toBeTruthy();
+
+  chooseView(/^Overview/);
+  expect(projectFilter().getByRole('button', { name: 'Open', pressed: true })).toBeTruthy();
+  fireEvent.click(projectFilter().getByRole('button', { name: 'Closed' }));
+  expect(screen.getByRole('button', { name: /^Closed by contributor/ })).toBeTruthy();
+  expect(screen.queryByRole('button', { name: /^Merged by me/ })).toBeNull();
+  expect(within(screen.getByRole('group', { name: 'PR status for me/b' })).getByRole('button', { name: 'Open', pressed: true })).toBeTruthy();
+});
 
 it('copies the PR link and keeps the list open', async () => {
   native.invoke.mockImplementation(async (command) => command === 'pull_requests_refresh' ? detailFixture() : undefined);
@@ -527,7 +641,7 @@ it.each(['loading', 'failed'])('returns to the list when PR detail status is %s'
   expect((await screen.findAllByText(message)).length).toBeGreaterThan(0);
   fireEvent.click(screen.getByRole('button', { name: 'Back to list' }));
   expect(screen.queryByRole('article', { name: 'Change in A' })).toBeNull();
-  expect(document.activeElement).toBe(screen.getByRole('button', { name: /^Change in A/ }));
+  await waitFor(() => expect(document.activeElement).toBe(screen.getByRole('button', { name: /^Change in A/ })));
 });
 
 it('reads Markdown and review threads and shows CI steps for parallel jobs and the current attempt', async () => {
@@ -608,7 +722,7 @@ it('drops late results from another repository and removes details on access los
   renderDetailsShell();
   fireEvent.click(await screen.findByRole('button', { name: /^Change in A/ }));
   await waitFor(() => expect(native.invoke).toHaveBeenCalledWith('pull_request_detail', expect.objectContaining({ repository: 'me/a' })));
-  fireEvent.click(within(screen.getByRole('navigation', { name: 'Select project' })).getByRole('button', { name: 'Project B' }));
+  await filterByProject('Project B');
   fireEvent.click(screen.getByRole('button', { name: /^Change in B/ }));
   expect(await screen.findByText('Details from B')).toBeTruthy();
   await act(async () => finishA({ ...emptyDetail, body: 'Private details from A' }));

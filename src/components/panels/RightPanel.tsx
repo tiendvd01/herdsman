@@ -143,7 +143,7 @@ export function RightPanel() {
             </Button>
           </div>
           <TabsContent value="agents" className="min-h-0 flex-1 overflow-y-auto">{tab === 'agents' && <AgentsPanel key={sessionId} sessionId={sessionId} />}</TabsContent>
-          <TabsContent value="files" className="flex min-h-0 flex-1 flex-col overflow-hidden data-[state=inactive]:hidden">{tab === 'files' && <GitPanel projectId={projectId} workspaceId={workspaceId} graphRatio={graphRatio} setGraphRatio={setGraphRatio} graphOpen={graphOpen} setGraphOpen={setGraphOpen} filesPanel={project ? filesPanel : null} />}</TabsContent>
+          <TabsContent value="files" className="flex min-h-0 flex-1 flex-col overflow-hidden data-[state=inactive]:hidden">{tab === 'files' && <GitPanel projectId={projectId} workspaceId={workspaceId} graphRatio={graphRatio} setGraphRatio={setGraphRatio} graphOpen={graphOpen} setGraphOpen={setGraphOpen} />}</TabsContent>
           <TabsContent value="project-files" className="flex min-h-0 flex-1 flex-col overflow-y-auto data-[state=inactive]:hidden">
             {tab === 'project-files' && filesPanel}
           </TabsContent>
@@ -286,14 +286,13 @@ function AgentRow({ node, sessionId, selected, toggle }: {
 }
 
 // ── Git ──
-function GitPanel({ projectId, workspaceId, graphRatio, setGraphRatio, graphOpen, setGraphOpen, filesPanel }: {
+function GitPanel({ projectId, workspaceId, graphRatio, setGraphRatio, graphOpen, setGraphOpen }: {
   projectId: string | null;
   workspaceId: string | null;
   graphRatio: number;
   setGraphRatio: (ratio: number) => void;
   graphOpen: boolean;
   setGraphOpen: (open: boolean) => void;
-  filesPanel: React.ReactNode;
 }) {
   const panel = useRef<HTMLDivElement>(null);
   const [height, setHeight] = useState(0);
@@ -308,13 +307,12 @@ function GitPanel({ projectId, workspaceId, graphRatio, setGraphRatio, graphOpen
   }, []);
 
   const min = Math.min(84, Math.floor(height / 2));
-  const max = height - (filesPanel ? Math.min(168, Math.floor(height * 2 / 3)) : min);
+  const max = height - min;
   const graphHeight = Math.max(min, Math.min(max, Math.round(height * graphRatio)));
 
   return (
     <div ref={panel} className="flex min-h-0 flex-1 flex-col">
       <ChangesPanel projectId={projectId} workspaceId={workspaceId} />
-      {filesPanel && <div className="flex min-h-0 flex-1 flex-col overflow-hidden border-t border-border">{filesPanel}</div>}
       <div className="relative min-h-0 shrink-0 border-t border-border"
         style={{ height: graphOpen ? (height ? graphHeight : '50%') : undefined }}>
         {graphOpen && (

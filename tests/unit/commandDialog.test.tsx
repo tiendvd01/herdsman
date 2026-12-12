@@ -203,11 +203,11 @@ it('finds saved sessions for a closed project and reopens the project when selec
   fireEvent.change(input, { target: { value: 'Shared content' } });
 
   const hit = await screen.findByText('Session w3');
-  expect(screen.queryByRole('button', { name: 'Close Remote', hidden: true })).toBeNull();
+  expect(screen.queryByRole('button', { name: 'Remote', hidden: true })).toBeNull();
   fireEvent.click(hit);
   await waitFor(() => expect(useUiStore.getState()).toMatchObject({ projectId: 'p2', workspaceId: 'w3' }));
   expect(api.projectRestore).toHaveBeenCalledWith('p2');
-  expect(await screen.findByRole('button', { name: 'Close Remote' })).toBeTruthy();
+  expect(await screen.findByRole('button', { name: 'Remote' })).toBeTruthy();
 });
 
 it('focuses the project immediately above the closed project in sidebar order', async () => {
@@ -225,7 +225,9 @@ it('focuses the project immediately above the closed project in sidebar order', 
 
   try {
     await waitFor(() => expect(client.getQueryData(qk.workspaces('p2', true))).toBeDefined());
-    fireEvent.click(screen.getByRole('button', { name: 'Close Local' }));
+    const local = screen.getByRole('button', { name: 'Local', current: true });
+    fireEvent.contextMenu(local);
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'Close project' }));
     await waitFor(() => expect(useUiStore.getState()).toMatchObject({ projectId: 'p2', workspaceId: 'w3' }));
   } finally {
     view.unmount();
@@ -252,8 +254,15 @@ it('closes a sidebar project and reopens it from Recent Projects', async () => {
   expect(await picker.findByText('No closed projects')).toBeTruthy();
   fireEvent.keyDown(picker.getByRole('textbox'), { key: 'Escape' });
   const sidebar = within(screen.getByRole('navigation', { name: 'Projects' }));
-  fireEvent.click(await sidebar.findByRole('button', { name: 'Close Remote' }));
-  await waitFor(() => expect(sidebar.queryByRole('button', { name: 'Close Remote' })).toBeNull());
+  const remote = await sidebar.findByRole('button', { name: 'Remote' });
+  expect(sidebar.queryByRole('button', { name: 'Close Remote' })).toBeNull();
+  fireEvent.contextMenu(remote);
+  const menu = within(await screen.findByRole('menu', { name: 'Options for project Remote' }));
+  expect(menu.getByRole('menuitem', { name: 'Rename' })).toBeTruthy();
+  expect(menu.getByRole('menuitem', { name: 'CodeGraph Index' })).toBeTruthy();
+  expect(menu.getByRole('menuitem', { name: 'Worktree Postscript' })).toBeTruthy();
+  fireEvent.click(menu.getByRole('menuitem', { name: 'Close project' }));
+  await waitFor(() => expect(sidebar.queryByRole('button', { name: 'Remote' })).toBeNull());
   expect(api.projectDelete).toHaveBeenCalledWith('p2', false);
 
   picker = openRecentProjects();
@@ -265,7 +274,7 @@ it('closes a sidebar project and reopens it from Recent Projects', async () => {
   fireEvent.change(picker.getByRole('textbox', { name: 'Search projects' }), { target: { value: '/remote' } });
   fireEvent.click(picker.getByRole('button', { name: 'Remote' }));
   await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Recent projects' })).toBeNull());
-  expect(await sidebar.findByRole('button', { name: 'Close Remote' })).toBeTruthy();
+  expect(await sidebar.findByRole('button', { name: 'Remote' })).toBeTruthy();
   expect(api.projectRestore).toHaveBeenCalledWith('p2');
   expect(useUiStore.getState().projectId).toBe('p2');
 

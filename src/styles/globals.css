@@ -364,3 +364,13 @@ body.reordering-navigation * {
   from { opacity: 1; transform: translateY(0); }
   to { opacity: 0; transform: translateY(24px); }
 }
+
+@keyframes pr-detail-enter {
+  from { transform: translateX(100%); }
+  to { transform: translateX(0); }
+}
+
+@keyframes pr-detail-exit {
+  from { transform: translateX(0); }
+  to { transform: translateX(100%); }
+}

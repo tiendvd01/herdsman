@@ -1,5 +1,5 @@
 import { forwardRef, useRef, useState, type ComponentProps } from 'react';
-import { Activity, ArrowDownToLine, ChevronRight, GitBranch, Check, CircleAlert, CircleHelp, Clock, ExternalLink, GitPullRequest, GitPullRequestDraft, GitPullRequestClosed, GitMerge, GitPullRequestArrow, Sparkles, X } from 'lucide-react';
+import { Activity, ArrowDownToLine, ChevronRight, GitBranch, Check, CircleAlert, CircleHelp, Clock, ExternalLink, GitPullRequest, GitPullRequestDraft, GitPullRequestClosed, GitMerge, GitPullRequestArrow, Sparkles, UserRound, X } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { CheckWithAiDialog, promptExcerpt } from './CheckWithAiDialog';
 import { PullRequestActivityFeedback, PullRequestCi, PullRequestDescription, PullRequestReview, PullRequestStatusChip, usePullRequestActivity, type PullRequestActivity } from './PullRequestActivity';
@@ -7,7 +7,8 @@ import { PullRequestActivityFeedback, PullRequestCi, PullRequestDescription, Pul
 export interface PullRequest {
   number: number;
   title: string;
-  role: 'authored' | 'requested';
+  role: '' | 'authored' | 'requested';
+  author?: { login: string; avatarUrl?: string | null } | null;
   isDraft: boolean;
   reviewDecision: string | null;
   ci: string | null;
@@ -16,7 +17,7 @@ export interface PullRequest {
   headRefName?: string | null;
   headRefOid?: string | null;
   updatedAt?: string | null;
-  state?: 'open' | 'closed' | 'merged';
+  state?: 'open' | 'closed' | 'merged' | 'OPEN' | 'CLOSED' | 'MERGED';
 }
 
 type Status = ComponentProps<typeof PullRequestStatusChip>;
@@ -38,8 +39,9 @@ const reviewStatus: Record<string, Status> = {
 };
 
 export function pullRequestProgress(pr: Omit<PullRequest, 'role'>) {
-  const state: Status = pr.state === 'merged' ? { value: 'Merged', variant: 'info', icon: GitMerge }
-    : pr.state === 'closed' ? { value: 'Closed', variant: 'muted', icon: GitPullRequestClosed }
+  const status = pr.state?.toLowerCase();
+  const state: Status = status === 'merged' ? { value: 'Merged', variant: 'info', icon: GitMerge }
+    : status === 'closed' ? { value: 'Closed', variant: 'muted', icon: GitPullRequestClosed }
     : pr.isDraft ? { value: 'Draft', variant: 'muted', icon: GitPullRequestDraft }
     : { value: 'Open', variant: 'success', icon: GitPullRequest };
   const base: Status = pr.mergeStateStatus === 'BEHIND'
@@ -62,6 +64,18 @@ export function PullRequestUpdated({ updatedAt }: { updatedAt?: string | null })
   const date = new Date(updatedAt);
   if (!Number.isFinite(date.getTime())) return null;
   return <time dateTime={updatedAt}>Updated {updatedFormatter.format(date)}</time>;
+}
+
+export function PullRequestAuthor({ author }: { author: PullRequest['author'] }) {
+  if (!author?.login) return null;
+  return (
+    <span className="inline-flex min-w-0 items-center gap-1.5">
+      {author.avatarUrl
+        ? <img src={author.avatarUrl} alt="" loading="lazy" referrerPolicy="no-referrer" className="size-4 shrink-0 rounded-full bg-muted object-cover" />
+        : <UserRound aria-hidden="true" className="size-4 shrink-0" />}
+      <span className="truncate" title={author.login}>{author.login}</span>
+    </span>
+  );
 }
 
 const ciFailures = new Set(['failure', 'error', 'timed_out', 'startup_failure']);
@@ -126,8 +140,8 @@ export const PullRequestDetails = forwardRef<HTMLHeadingElement, {
   const [action, setAction] = useState<'Check' | 'Rebase'>();
   const actionButton = useRef<HTMLButtonElement | null>(null);
   const summary = pull ?? current?.summary;
-  const open = summary && !(current?.summary?.state === 'closed' || current?.summary?.state === 'merged'
-    || pull?.state === 'closed' || pull?.state === 'merged');
+  const open = summary && (summary.state?.toLowerCase() ?? 'open') === 'open'
+    && (current?.summary?.state ?? 'open') === 'open';
   const rebasable = open && pull?.mergeStateStatus === 'BEHIND';
   const unresolved = current?.threads.data?.some((thread) => !thread.isResolved && !thread.isOutdated) ?? false;
   const previousCommit = Boolean(current && pull?.headRefOid && current.headSha !== pull.headRefOid && summaryUpdatedAt > activity.dataUpdatedAt);
@@ -147,6 +161,7 @@ export const PullRequestDetails = forwardRef<HTMLHeadingElement, {
         <p className="wrap-anywhere text-xs font-medium text-muted-foreground">{repository} · #{number}</p>
         <h2 id="pull-request-detail-title" ref={ref} tabIndex={-1} className="wrap-anywhere text-base leading-tight font-semibold outline-none">{summary?.title ?? notificationTitle ?? `Pull request #${number}`}</h2>
         {summary && <p className="flex flex-wrap gap-x-3 gap-y-1 text-xs text-muted-foreground">
+          {pull?.author && <PullRequestAuthor author={pull.author} />}
           <span className="inline-flex min-w-0 items-start gap-1.5 wrap-anywhere rounded-md bg-background px-2 py-1 text-foreground"><GitBranch aria-hidden="true" className="size-3.5 shrink-0" />{summary.headRefName || 'Unknown'} → {summary.baseRefName || 'Unknown'}</span>
           <span className="py-1"><PullRequestUpdated updatedAt={summary.updatedAt} /></span>
         </p>}

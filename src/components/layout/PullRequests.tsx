@@ -1,21 +1,26 @@
-import { ModuleHeader } from './ModuleHeader';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { Content as DialogPanel, Title as DialogTitle } from '@radix-ui/react-dialog';
 import { invoke, isTauri } from '@tauri-apps/api/core';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { ArrowLeft, Bell, ChevronDown, CircleCheck, CircleX, GitPullRequest, Info, Mail, MailOpen, RefreshCw, Trash2, TriangleAlert } from 'lucide-react';
+import { ArrowLeft, ChevronRight, CircleCheck, CircleX, GitPullRequest, GitPullRequestArrow, Inbox, Info, LayoutGrid, Mail, MailOpen, RefreshCw, ScanEye, Trash2, TriangleAlert } from 'lucide-react';
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
+import { Dialog, DialogClose } from '@/components/ui/dialog';
 import { Empty, EmptyDescription, EmptyMedia } from '@/components/ui/empty';
+import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { toast } from '@/components/ui/toast';
 import { api, errCode, errMsg } from '@/lib/api';
 import { IS_MAC } from '@/lib/platform';
 import { useGitHubProjects } from '@/lib/queries';
+import { readProjectOrder } from '@/lib/useNavigationOrder';
+import { cn } from '@/lib/utils';
 import { useUiStore } from '@/stores/useUiStore';
 import { CopyGitHubLinkButton } from './CopyGitHubLinkButton';
 import { PullRequestStatusChip, pullRequestDetailKey } from './PullRequestActivity';
-import { PullRequestDetails, PullRequestUpdated, pullRequestProgress, type PullRequest } from './PullRequestDetails';
+import { PullRequestAuthor, PullRequestDetails, PullRequestUpdated, pullRequestProgress, type PullRequest } from './PullRequestDetails';
+import { ResizeHandle } from './ResizeHandle';
 
 interface Notification {
   repository: string;
@@ -25,6 +30,14 @@ interface Notification {
 
 type NotificationFilter = 'Unread' | 'Read' | 'All';
 type NotificationAction = 'read' | 'unread' | 'delete';
+
+const inboxCheckboxClass = [
+  'grid size-4 shrink-0 appearance-none place-items-center rounded-[2px] border border-input bg-muted text-primary',
+  'hover:border-primary focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring disabled:opacity-50',
+  'checked:border-primary/60 checked:bg-primary/15 checked:before:h-1.5 checked:before:w-2.5 checked:before:-translate-y-px checked:before:-rotate-45 checked:before:border-b-2 checked:before:border-l-2 checked:before:border-current checked:before:content-[""]',
+  'indeterminate:border-primary/60 indeterminate:bg-primary/15 indeterminate:before:h-0.5 indeterminate:before:w-2.5 indeterminate:before:bg-current indeterminate:before:content-[""]',
+  'forced-colors:appearance-auto forced-colors:before:hidden',
+].join(' ');
 
 function notificationKey({ repository, event }: Notification) {
   return JSON.stringify([repository, event.key]);
@@ -75,17 +88,17 @@ export type WorktreePull = {
 interface Snapshot {
   account?: string;
   error?: string;
-  projects: Record<string, { repository?: string; error?: string; stale?: boolean; pulls: PullRequest[]; worktreePulls?: WorktreePull[] }>;
+  projects: Record<string, { repository?: string; error?: string; stale?: boolean; pulls: PullRequest[]; recentPulls?: PullRequest[]; worktreePulls?: WorktreePull[] }>;
   notifications: Notification[];
 }
 
 const queryKey = ['pull-requests'] as const;
 export const allProjects = 'all';
 const views = [
-  { key: 'overview', label: 'Overview', countVariant: 'muted' },
-  { key: 'authored', label: 'Authored by Me', countVariant: 'success' },
-  { key: 'requested', label: 'Review Requested', countVariant: 'info' },
-  { key: 'notifications', label: 'Notifications', countVariant: 'warn' },
+  { key: 'overview', label: 'Overview', countVariant: 'muted', Icon: LayoutGrid },
+  { key: 'authored', label: 'Authored by Me', countVariant: 'success', Icon: GitPullRequestArrow },
+  { key: 'requested', label: 'Review Requested', countVariant: 'info', Icon: ScanEye },
+  { key: 'notifications', label: 'Inbox', countVariant: 'warn', Icon: Inbox },
 ] as const;
 type ContentView = typeof views[number]['key'];
 type Target = { projectId: string; repository: string; number: number; account: string; notificationTitle?: string };
@@ -110,10 +123,9 @@ export function usePullRequests() {
   const githubAccount = useUiStore((s) => s.githubAccount);
   const accountQueryKey = [...queryKey, githubAccount] as const;
   const screen = useUiStore((s) => s.screen);
-  const workspaceProjectId = useUiStore((s) => s.projectId);
   const setScreen = useUiStore((s) => s.setScreen);
-  const [projectFilter, setProjectFilter] = useState<string>();
-  const [view, setView] = useState<ContentView>('overview');
+  const [projectFilter, setProjectFilter] = useState(allProjects);
+  const [view, setView] = useState<ContentView>('authored');
   const [target, setTarget] = useState<Target>();
   const [choice, setChoice] = useState<Notification>();
   const [updatingNotifications, setUpdatingNotifications] = useState(false);
@@ -161,11 +173,17 @@ export function usePullRequests() {
   }, [client, data, githubAccount]);
   const error = query.isError ? errMsg(query.error) : data?.error;
   const stale = query.isError && Boolean(data?.account);
-  const preferredProject = projectFilter ?? workspaceProjectId;
-  const projectId = projects.find((project) => project.id === preferredProject)?.id ?? allProjects;
+  const projectId = projects.some((project) => project.id === projectFilter) ? projectFilter : allProjects;
   useEffect(() => {
     if (screen === 'pull-requests' && isSuccess) setProjectFilter(projectId);
   }, [screen, isSuccess, projectId]);
+  useEffect(() => {
+    if (screen !== 'pull-requests') {
+      setView('authored');
+      setTarget(undefined);
+      setChoice(undefined);
+    }
+  }, [screen]);
 
   const visibleProjects = projectId === allProjects ? projects : projects.filter((project) => project.id === projectId);
   const projectLists = visibleProjects.map((project) => ({ ...project, current: data?.projects[project.id] }));
@@ -173,7 +191,8 @@ export function usePullRequests() {
     ? projectLists.find(({ id }) => id === target.projectId)?.current : undefined;
   const validTarget = target && current?.repository === target.repository && (!current.error || current.stale)
     && !data?.error ? target : undefined;
-  const pull = validTarget && current?.pulls.find((item) => item.number === validTarget.number);
+  const pull = validTarget && (current?.pulls.find((item) => item.number === validTarget.number)
+    ?? current?.recentPulls?.find((item) => item.number === validTarget.number));
   const detail = validTarget && (pull || validTarget.notificationTitle !== undefined)
     ? { ...validTarget, pull, error: current?.error } : undefined;
   const hasDetail = detail !== undefined;
@@ -239,7 +258,7 @@ export function usePullRequests() {
     const id = destination ?? item.projects.find((project) => project.id === projectId)?.id
       ?? (item.projects.length === 1 ? item.projects[0].id : undefined);
     setScreen('pull-requests');
-    if (fromToast) setView('overview');
+    if (fromToast) setView(id ? 'overview' : 'notifications');
     if (!id) {
       setProjectFilter(allProjects);
       setTarget(undefined);
@@ -302,7 +321,7 @@ export function usePullRequests() {
     previous.current = { account: data.account, keys };
   }, [data]);
 
-  return { projectQuery, projectId, projectLists, view, unread, detail, choice, showNotification,
+  return { projectQuery, projects, projectId, projectLists, view, unread, detail, choice, showNotification,
     openNotificationOnGitHub: async (item: Notification) => {
       if (await openOriginal(item.repository, item.event.number)) await markNotificationRead(item);
     },
@@ -338,20 +357,36 @@ export function usePullRequests() {
 
 type Tracker = ReturnType<typeof usePullRequests>;
 
-const roles = [
-  { key: 'authored', label: 'Authored by Me', empty: 'No open pull requests authored by you.' },
-  { key: 'requested', label: 'Review Requested', empty: 'No pull requests awaiting your review.' },
-] as const;
+const emptyPulls = {
+  overview: 'No open pull requests to track.',
+  authored: 'No open pull requests authored by you.',
+  requested: 'No pull requests awaiting your review.',
+};
+
+const pullStates = ['Open', 'Merged', 'Closed'] as const;
+type PullState = typeof pullStates[number];
 
 function messageFor(error: string, stale?: boolean) {
   return stale ? `Showing last known data. ${error}` : error;
 }
 
 export function PullRequestsView({ tracker }: { tracker: Tracker }) {
-  const { detail, projectLists, notifications, choice, view } = tracker;
+  const { detail, projects, projectLists, projectId, notifications, choice, view } = tracker;
+  const projectsById = new Map(projects.map((project) => [project.id, project]));
+  const projectOptions = readProjectOrder([...projectsById.keys()]).map((id) => projectsById.get(id)!);
+  const projectNames = new Set<string>();
+  const duplicateNames = new Set<string>();
+  for (const { name } of projects) {
+    if (projectNames.has(name)) duplicateNames.add(name);
+    projectNames.add(name);
+  }
   const [notificationFilter, setNotificationFilter] = useState<NotificationFilter>('Unread');
   const [selection, setSelection] = useState<Set<string>>(new Set());
   const [collapsed, setCollapsed] = useState<Set<string>>(() => new Set());
+  const [projectStates, setProjectStates] = useState<Record<string, PullState>>({});
+  const [closingDetail, setClosingDetail] = useState<Tracker['detail']>();
+  const [detailWidth, setDetailWidth] = useState<number>();
+  const [detailAreaWidth, setDetailAreaWidth] = useState(0);
   const toggleProject = (id: string) => setCollapsed((old) => {
     const next = new Set(old);
     if (!next.delete(id)) next.add(id);
@@ -370,15 +405,24 @@ export function PullRequestsView({ tracker }: { tracker: Tracker }) {
     if (await tracker.updateNotifications(selectedNotifications, action)) setSelection(new Set());
   }
   const scroll = useRef<HTMLDivElement>(null);
+  const detailArea = useRef<HTMLDivElement>(null);
+  const detailScroll = useRef<HTMLDivElement>(null);
   const title = useRef<HTMLHeadingElement>(null);
   const listTitle = useRef<HTMLHeadingElement>(null);
   const destination = useRef<HTMLButtonElement>(null);
-  const resume = useRef<{ top: number; row: string; view: ContentView; project: string }>();
+  const detailTrigger = useRef<HTMLButtonElement | null>(null);
   const detailKey = detail && rowId(detail.projectId, detail.repository, detail.number);
+  const displayedDetail = detail ?? closingDetail;
+  const hasDisplayedDetail = Boolean(displayedDetail);
+  const minDetailWidth = Math.min(480, detailAreaWidth);
+  const defaultDetailWidth = detailAreaWidth < 768 ? detailAreaWidth : Math.min(768, Math.round(detailAreaWidth * 0.78));
+  const visibleDetailWidth = Math.min(detailAreaWidth, Math.max(minDetailWidth, detailWidth ?? defaultDetailWidth));
   const desktop = isTauri();
   const canShowSnapshot = desktop && (!tracker.error || tracker.stale);
   const waiting = desktop && (tracker.projectQuery.isPending || (!tracker.error && projectLists.some(({ current }) => !current)));
   const loaded = !waiting && projectLists.some(({ current }) => current?.repository && (!current.error || current.stale));
+  const showNotifications = canShowSnapshot && (waiting || loaded || notifications.length > 0)
+    && projectLists.length > 0 && view === 'notifications';
   const counts = {
     overview: undefined,
     authored: loaded ? projectLists.reduce((total, { current }) => total + (current?.pulls.filter((pr) => pr.role === 'authored').length ?? 0), 0) : undefined,
@@ -387,21 +431,26 @@ export function PullRequestsView({ tracker }: { tracker: Tracker }) {
   };
 
   useLayoutEffect(() => {
-    if (!scroll.current) return;
-    if (detailKey) {
-      scroll.current.scrollTop = 0;
-      title.current?.focus({ preventScroll: true });
-      return;
-    }
-    const last = resume.current;
-    resume.current = undefined;
-    scroll.current.scrollTop = 0;
-    if (last?.view === view && last.project === tracker.projectId) {
-      scroll.current.scrollTop = last.top;
-      const row = document.getElementById(last.row);
-      (row ?? listTitle.current)?.focus({ preventScroll: true });
-    }
-  }, [detailKey, view, tracker.projectId]);
+    if (scroll.current) scroll.current.scrollTop = 0;
+  }, [view, projectId]);
+
+  useLayoutEffect(() => {
+    const area = detailArea.current;
+    if (!area) return;
+    const measure = () => setDetailAreaWidth(area.clientWidth);
+    measure();
+    if (typeof ResizeObserver === 'undefined') return;
+    const observer = new ResizeObserver(measure);
+    observer.observe(area);
+    return () => observer.disconnect();
+  }, [hasDisplayedDetail]);
+
+  useLayoutEffect(() => {
+    if (!detailKey) return;
+    setClosingDetail(undefined);
+    if (detailScroll.current) detailScroll.current.scrollTop = 0;
+    title.current?.focus({ preventScroll: true });
+  }, [detailKey]);
 
   useLayoutEffect(() => {
     if (choice) destination.current?.focus();
@@ -409,67 +458,75 @@ export function PullRequestsView({ tracker }: { tracker: Tracker }) {
 
   return (
     <section aria-labelledby="pull-requests-title" className="flex min-h-0 min-w-0 flex-1 flex-col">
-      <ModuleHeader id="pull-requests-title" title="Pull Requests" />
+      <Tabs value={view} orientation="vertical" onValueChange={(value) => tracker.selectView(value as ContentView)}
+        className="grid min-h-0 min-w-0 flex-1 grid-cols-[auto_minmax(0,1fr)] grid-rows-[auto_minmax(0,1fr)]">
+        <header className="col-span-full flex min-h-14 items-center border-b border-border bg-surface">
+          <div className="mx-auto w-full max-w-6xl px-4 sm:px-6">
+            <div className="flex flex-wrap items-center justify-between gap-x-6 gap-y-2 py-2">
+              <h1 id="pull-requests-title" className="flex items-center gap-2 text-sm font-semibold">
+                <GitPullRequest aria-hidden="true" className="size-4 shrink-0 text-git-rename-fg" />
+                Pull Requests
+              </h1>
+              <div className="flex min-w-0 max-w-full flex-wrap items-center gap-2">
+                {projectOptions.length > 0 && (
+                  <Select value={projectId} onValueChange={tracker.selectProject}>
+                    <SelectTrigger aria-label="Filter by project" className="min-w-0 max-w-full sm:w-52">
+                      <span className="truncate"><SelectValue>{projectsById.get(projectId)?.name ?? 'All projects'}</SelectValue></span>
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectGroup>
+                        <SelectItem value={allProjects}>All projects</SelectItem>
+                        {projectOptions.map(({ id, name, path }) => (
+                          <SelectItem key={id} value={id} title={path} className="h-auto min-h-7 py-1">
+                            <span className="min-w-0 wrap-anywhere">
+                              {name}
+                              {duplicateNames.has(name) && <span className="block text-xs text-muted-foreground">{path}</span>}
+                            </span>
+                          </SelectItem>
+                        ))}
+                      </SelectGroup>
+                    </SelectContent>
+                  </Select>
+                )}
+                <Button variant="outline" size="sm" disabled={tracker.loading || !desktop} onClick={tracker.refresh}>
+                  <RefreshCw aria-hidden="true" data-icon="inline-start" className={tracker.loading ? 'motion-safe:animate-spin' : undefined} />
+                  {tracker.loading ? 'Refreshing…' : 'Refresh'}
+                </Button>
+              </div>
+            </div>
+          </div>
+        </header>
 
-      <Tabs value={view} onValueChange={(value) => tracker.selectView(value as ContentView)} className="flex min-h-0 min-w-0 flex-1 flex-col">
-        <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 px-6 pt-4">
-          <TabsList aria-label="Pull request views" className="h-auto max-w-full flex-wrap justify-start">
-            {views.map(({ key, label, countVariant }) => (
-              <TabsTrigger key={key} value={key}>
-                {label}
+        <aside aria-label="Pull request navigation" className="col-start-1 row-start-2 min-h-0 w-14 overflow-y-auto border-r border-border bg-surface px-1 py-3 xl:w-52 xl:px-2">
+          <TabsList aria-label="Pull request views" className="flex h-auto w-full flex-col items-stretch gap-1 bg-transparent p-0">
+            {views.map(({ key, label, countVariant, Icon }) => (
+              <TabsTrigger key={key} value={key} title={label}
+                className="h-auto min-h-9 flex-col justify-center gap-0.5 px-1 py-1.5 text-left hover:bg-accent focus-visible:ring-inset aria-selected:bg-accent xl:flex-row xl:justify-start xl:gap-2 xl:px-2">
+                <Icon aria-hidden="true" className="shrink-0" />
+                <span className="sr-only xl:not-sr-only xl:flex-1">{label}</span>
                 {counts[key] !== undefined && (
                   <Badge variant={counts[key] ? countVariant : 'muted'} className="h-auto rounded-full px-1 tabular-nums">{counts[key]}</Badge>
                 )}
               </TabsTrigger>
             ))}
           </TabsList>
-          <Button variant="outline" size="sm" disabled={tracker.loading || !desktop} onClick={tracker.refresh}>
-            <RefreshCw aria-hidden="true" data-icon="inline-start" className={tracker.loading ? 'motion-safe:animate-spin' : undefined} />
-            {tracker.loading ? 'Refreshing…' : 'Refresh'}
-          </Button>
-        </div>
+        </aside>
 
-        {detail && (
-          <div className="shrink-0 px-6 pt-2">
-            <Button variant="ghost" size="sm" onClick={() => {
-              resume.current ??= { top: 0, row: '', view, project: tracker.projectId };
-              tracker.closeDetail();
-            }}>
-              <ArrowLeft aria-hidden="true" data-icon="inline-start" />
-              Back to list
-            </Button>
-          </div>
-        )}
-
-        <TabsContent ref={scroll} value={view} className="min-h-0 flex-1 overflow-x-hidden overflow-y-auto px-6 py-4 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring">
+        <TabsContent ref={scroll} value={view} className="col-start-2 row-start-2 grid min-h-0 min-w-0 grid-cols-[minmax(0,69rem)] content-start justify-center overflow-x-hidden overflow-y-auto px-4 py-6 sm:px-6 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring">
           {tracker.error && (
             <Alert variant={tracker.stale ? 'default' : 'destructive'} className="mb-4">
               <AlertDescription>{messageFor(tracker.error, tracker.stale)}</AlertDescription>
             </Alert>
           )}
-          {detail ? (
-            <>
-              {detail.error && (
-                <Alert className="mb-4"><AlertDescription>{messageFor(detail.error, true)}</AlertDescription></Alert>
-              )}
-              <PullRequestDetails
-                key={detailKey + ':' + detail.account}
-                ref={title}
-                projectId={detail.projectId}
-                account={detail.account}
-                summaryUpdatedAt={tracker.summaryUpdatedAt}
-                pull={detail.pull}
-                number={detail.number}
-                notificationTitle={detail.notificationTitle}
-                repository={detail.repository}
-                onOpen={() => void openOriginal(detail.repository, detail.number)}
-              />
-            </>
-          ) : (
             <div className="flex min-w-0 flex-col gap-4">
               <h2 ref={listTitle} tabIndex={-1} className="sr-only">{views.find(({ key }) => key === view)?.label} list</h2>
               {tracker.projectQuery.isError && (
-                <Alert variant="destructive"><AlertDescription>Could not load projects.</AlertDescription></Alert>
+                <Alert variant="destructive">
+                  <AlertDescription className="flex flex-wrap items-center gap-2">
+                    Could not load projects.
+                    <Button variant="outline" size="xs" onClick={() => void tracker.projectQuery.refetch()}>Retry</Button>
+                  </AlertDescription>
+                </Alert>
               )}
               {desktop && tracker.projectQuery.isPending && <p role="status" className="text-sm text-muted-foreground">Loading projects…</p>}
               {!tracker.projectQuery.isPending && !tracker.projectQuery.isError && projectLists.length === 0 && (
@@ -478,80 +535,112 @@ export function PullRequestsView({ tracker }: { tracker: Tracker }) {
               {!desktop && (
                 <Empty><EmptyMedia><GitPullRequest /></EmptyMedia><EmptyDescription>Pull requests are available in the desktop app.</EmptyDescription></Empty>
               )}
-              {canShowSnapshot && view !== 'notifications' && projectLists.map(({ id, name, current }) => {
-                const repository = current?.repository;
-                return (
-                  <section key={id} aria-label={name} className="flex min-w-0 flex-col gap-2">
-                    <header className="flex min-w-0 flex-wrap items-baseline gap-x-2">
-                      <h3 className="min-w-0 text-sm font-semibold">
-                        <button type="button" aria-expanded={!collapsed.has(id)} onClick={() => toggleProject(id)}
-                          className="flex min-w-0 cursor-pointer items-center gap-1 rounded-sm text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
-                          <ChevronDown aria-hidden="true" className={`size-4 shrink-0 text-muted-foreground transition-transform ${collapsed.has(id) ? '-rotate-90' : ''}`} />
-                          <span className="wrap-anywhere">{name}</span>
-                        </button>
-                      </h3>
-                      {repository && <span className="wrap-anywhere text-xs text-muted-foreground">{repository}</span>}
-                    </header>
-                    {!collapsed.has(id) && <>
-                    {current?.error && <Alert variant={current.stale ? 'default' : 'destructive'}><AlertDescription>{messageFor(current.error, current.stale)}</AlertDescription></Alert>}
-                    {!current && <p role="status" className="text-sm text-muted-foreground">Loading pull requests…</p>}
-                    {repository && current && (!current.error || current.stale) && (
-                      <div className="flex min-w-0 flex-col gap-4">
-                        {roles.filter((role) => view === 'overview' || view === role.key).map((role) => {
-                          const pulls = current.pulls.filter((pr) => pr.role === role.key);
-                          return (
-                            <section key={role.key} aria-label={role.label} className="flex min-w-0 flex-col gap-2">
-                              <h4 className="text-xs font-medium text-muted-foreground">{role.label}</h4>
-                              {pulls.length === 0 && <p className="py-3 text-xs text-muted-foreground">{role.empty}</p>}
-                              {pulls.map((pr) => {
-                                const idForRow = rowId(id, repository, pr.number);
-                                return (
-                                  <div key={pr.number} className="relative min-w-0">
-                                    <button type="button" id={idForRow}
-                                      className="group grid w-full min-w-0 cursor-pointer grid-cols-[auto_minmax(0,1fr)_auto] items-start gap-3 rounded-lg border border-border bg-surface py-3 pr-12 pl-3 text-left transition-colors hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
-                                      onClick={() => {
-                                        resume.current = { top: scroll.current?.scrollTop ?? 0, row: idForRow, view, project: tracker.projectId };
-                                        tracker.openDetail(id, repository, pr.number);
-                                      }}>
-                                      <GitPullRequest aria-hidden="true" className="mt-1 size-4 text-git-rename-fg" />
-                                      <span className="flex min-w-0 flex-col gap-1">
-                                        <span className="line-clamp-2 wrap-anywhere text-sm font-semibold">{pr.title}</span>
-                                        <span className="flex flex-wrap gap-x-2 text-xs font-normal text-muted-foreground">
-                                          <span className="wrap-anywhere">{repository} · #{pr.number}</span>
-                                          <PullRequestUpdated updatedAt={pr.updatedAt} />
-                                        </span>
-                                        <span className="flex flex-wrap gap-1.5">
-                                          {pullRequestProgress(pr).map(({ label, ...status }) => {
-                                            if (status.value === 'No update reported') return null;
-                                            const text = label === 'CI' || status.value === 'Unknown' ? `${label} ${status.value.toLowerCase()}` : status.value;
-                                            return <PullRequestStatusChip key={label} {...status} value={text} />;
-                                          })}
-                                        </span>
-                                      </span>
-                                    </button>
-                                    <CopyGitHubLinkButton url={`https://github.com/${repository}/pull/${pr.number}`}
-                                      label={`${repository} #${pr.number}`} className="absolute top-2 right-2" />
-                                  </div>
-                                );
-                              })}
-                            </section>
-                          );
-                        })}
-                      </div>
-                    )}
-                    </>}
-                  </section>
-                );
-              })}
+              {canShowSnapshot && view !== 'notifications' && projectLists.length > 0 && (
+                <div className="flex min-w-0 flex-col">
+                  {projectLists.map(({ id, name, current }) => {
+                    const repository = current?.repository;
+                    const expanded = !collapsed.has(id);
+                    const headingId = `pull-project-name-${id}`;
+                    const panelId = `pull-project-list-${id}`;
+                    const filterKey = `${view}:${id}`;
+                    const state = view === 'requested' ? 'Open' : projectStates[filterKey] ?? 'Open';
+                    const source = state === 'Open' ? current?.pulls : current?.recentPulls;
+                    const pulls = source?.filter((pr) => (view === 'overview' || pr.role === view)
+                      && (state === 'Open' || pr.state?.toLowerCase() === state.toLowerCase())) ?? [];
+                    const available = repository && current && (!current.error || current.stale);
+                    return (
+                      <section key={id} aria-labelledby={headingId} className={cn('min-w-0', expanded && 'mb-4 last:mb-0')}>
+                        <h3>
+                          <button type="button" aria-expanded={expanded} aria-controls={panelId} aria-labelledby={headingId}
+                            onClick={() => toggleProject(id)}
+                            className={cn('group flex w-full min-w-0 cursor-pointer items-center gap-3 px-3 text-left text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring',
+                              expanded ? 'py-2' : 'h-8')}>
+                            <ChevronRight aria-hidden="true" className="size-4 shrink-0 text-muted-foreground motion-safe:transition-transform group-aria-expanded:rotate-90" />
+                            <span id={headingId} title={name} className="truncate text-sm font-semibold">{repository ?? name}</span>
+                          </button>
+                        </h3>
+                        <div id={panelId} hidden={!expanded} className="overflow-hidden rounded-lg border border-border bg-card">
+                          {expanded && <>
+                            {current?.error && (
+                              <Alert variant={current.stale ? 'default' : 'destructive'} className="m-3">
+                                <AlertDescription>{messageFor(current.error, current.stale)}</AlertDescription>
+                              </Alert>
+                            )}
+                            {!current && <p role="status" className="px-5 py-3 text-sm text-muted-foreground">Loading pull requests…</p>}
+                            {available && view !== 'requested' && (
+                              <div role="group" aria-label={`PR status for ${repository}`} className="flex flex-wrap gap-1 border-b border-border bg-surface px-3 py-1.5">
+                                {pullStates.map((option) => (
+                                  <Button key={option} size="xs" variant={state === option ? 'secondary' : 'ghost'} aria-pressed={state === option}
+                                    onClick={() => setProjectStates((previous) => ({ ...previous, [filterKey]: option }))}>
+                                    {option}
+                                  </Button>
+                                ))}
+                              </div>
+                            )}
+                            {available && (pulls.length === 0 ? (
+                              <p className="px-5 py-3 text-sm text-muted-foreground">
+                                {state === 'Open' ? emptyPulls[view] : `No recently ${state.toLowerCase()} pull requests.`}
+                              </p>
+                            ) : (
+                              <table aria-labelledby={headingId} className="w-full table-fixed">
+                                <tbody className="divide-y divide-border">
+                                  {pulls.map((pr) => {
+                                    const idForRow = rowId(id, repository, pr.number);
+                                    const [{ icon: StateIcon, value: state }, ...progress] = pullRequestProgress(pr);
+                                    return (
+                                      <tr key={pr.number} className="hover:bg-muted">
+                                        <td className="p-0">
+                                          <button type="button" id={idForRow} aria-haspopup="dialog" data-pr-detail-trigger
+                                            className="flex w-full min-w-0 cursor-pointer items-start gap-2 px-3 py-3 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+                                            onClick={(event) => {
+                                              detailTrigger.current = event.currentTarget;
+                                              tracker.openDetail(id, repository, pr.number);
+                                            }}>
+                                            <StateIcon aria-hidden="true" className={cn('mt-0.5 size-4 shrink-0', state === 'Open' ? 'text-diff-add-fg' : 'text-muted-foreground')} />
+                                            <span className="flex min-w-0 flex-1 flex-col gap-1">
+                                              <span className="line-clamp-2 wrap-anywhere text-sm font-semibold">{pr.title}</span>
+                                              <span className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground">
+                                                <span className="font-mono">#{pr.number}</span>
+                                                <span className="sr-only">{state}</span>
+                                                <PullRequestAuthor author={pr.author} />
+                                                <PullRequestUpdated updatedAt={pr.updatedAt} />
+                                                {progress.map(({ label, ...status }) => {
+                                                  if (status.value === 'No update reported') return null;
+                                                  const text = label === 'CI' || status.value === 'Unknown' ? `${label} ${status.value.toLowerCase()}` : status.value;
+                                                  return <PullRequestStatusChip key={label} {...status} value={text} />;
+                                                })}
+                                              </span>
+                                            </span>
+                                          </button>
+                                        </td>
+                                        <td className="w-10 p-0">
+                                          <CopyGitHubLinkButton url={`https://github.com/${repository}/pull/${pr.number}`} label={`${repository} #${pr.number}`} />
+                                        </td>
+                                      </tr>
+                                    );
+                                  })}
+                                </tbody>
+                              </table>
+                            ))}
+                          </>}
+                        </div>
+                      </section>
+                    );
+                  })}
+                </div>
+              )}
               {canShowSnapshot && view === 'notifications' && projectLists.map(({ id, name, current }) => current?.error && (
                 <Alert key={id} variant={current?.stale ? 'default' : 'destructive'}>
                   <AlertDescription>{name} · {messageFor(current.error, current.stale)}</AlertDescription>
                 </Alert>
               ))}
-              {canShowSnapshot && (waiting || loaded || notifications.length > 0) && projectLists.length > 0 && (view === 'overview' || view === 'notifications') && (
-                <section aria-label="PR Notifications" className="flex min-w-0 flex-col gap-2">
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <h3 className="text-sm font-semibold">Notifications</h3>
+              {showNotifications && (
+                <section aria-labelledby="pull-request-inbox-title" className="flex min-w-0 flex-col gap-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border pb-2">
+                    <h3 id="pull-request-inbox-title" className="flex items-center gap-2 text-sm font-semibold">
+                      <Inbox aria-hidden="true" className="size-4 text-muted-foreground" />
+                      Inbox
+                    </h3>
                     <div role="group" aria-label="Filter notifications" className="flex gap-1 rounded-md bg-muted p-1">
                       {(['Unread', 'Read', 'All'] as const).map((filter) => (
                         <Button key={filter} variant={notificationFilter === filter ? 'outline' : 'ghost'} size="xs"
@@ -581,7 +670,7 @@ export function PullRequestsView({ tracker }: { tracker: Tracker }) {
                   {filteredNotifications.length > 0 && (
                     <div className="flex flex-wrap items-center justify-between gap-2 px-3">
                       <label className="flex min-h-7 cursor-pointer items-center gap-2 text-xs text-muted-foreground">
-                        <input type="checkbox" className="size-4 accent-primary"
+                        <input type="checkbox" className={inboxCheckboxClass}
                           aria-label="Select all visible notifications"
                           checked={allSelected}
                           disabled={tracker.updatingNotifications}
@@ -603,92 +692,148 @@ export function PullRequestsView({ tracker }: { tracker: Tracker }) {
                   )}
                   {filteredNotifications.length === 0 && (
                     <Empty>
-                      <EmptyMedia><Bell /></EmptyMedia>
+                      <EmptyMedia><Inbox /></EmptyMedia>
                       <EmptyDescription>{waiting ? 'Loading notifications…' : notificationFilter === 'All' ? 'No PR notifications.' : `No ${notificationFilter.toLowerCase()} PR notifications.`}</EmptyDescription>
                     </Empty>
                   )}
-                  {projectLists.map(({ id, name }) => {
-                    const items = filteredNotifications.filter((item) => item.projects.some((project) => project.id === id));
-                    if (!items.length) return null;
-                    return (
-                      <section key={id} aria-label={name} className="flex min-w-0 flex-col gap-2">
-                        <h4 className="wrap-anywhere text-sm font-medium">{name}</h4>
-                        <ul className="@container min-w-0 divide-y divide-border overflow-hidden rounded-lg border bg-card">
-                          {items.map((item) => {
-                            const { event, repository } = item;
-                            const { variant, Icon } = getNotificationType(event.kind);
-                            const key = notificationKey(item);
+                  {filteredNotifications.length > 0 && (
+                    <ul className="@container min-w-0 divide-y divide-border overflow-hidden rounded-lg border bg-card">
+                      {filteredNotifications.map((item) => {
+                        const { event, repository } = item;
+                        const { variant, Icon } = getNotificationType(event.kind);
+                        const key = notificationKey(item);
 
-                            return (
-                              <li key={key} className={`group ${event.read ? '' : 'bg-primary/5'}`}>
-                                <div className="flex min-w-0 items-center gap-2 px-3 py-2">
-                                  <input type="checkbox" className="size-4 shrink-0 accent-primary"
-                                    aria-label={`Select ${event.title} · ${repository}#${event.number}`}
-                                    checked={selection.has(key)}
-                                    disabled={tracker.updatingNotifications}
-                                    onChange={(input) => {
-                                      const checked = input.target.checked;
-                                      setSelection((current) => {
-                                        const next = new Set(current);
-                                        if (checked) next.add(key);
-                                        else next.delete(key);
-                                        return next;
-                                      });
-                                    }} />
-                                  <div className="flex min-w-0 flex-1 flex-col items-start gap-1 @[42rem]:flex-row @[42rem]:items-center @[42rem]:gap-3">
-                                    <button type="button"
-                                      aria-label={`${event.title} · #${event.number} · Open on GitHub${event.read ? '' : ' (Unread)'}`}
-                                      className={`min-h-6 min-w-0 max-w-full cursor-pointer truncate rounded-sm text-left text-sm hover:text-primary hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring @[42rem]:flex-1 ${event.read ? 'font-normal' : 'font-semibold'}`}
-                                      title={event.title}
-                                      onClick={() => void tracker.openNotificationOnGitHub(item)}>
-                                      {event.title}
-                                    </button>
-                                    <div className="flex max-w-full flex-wrap items-center gap-x-2 gap-y-1 @[42rem]:max-w-[45%] @[42rem]:flex-nowrap">
-                                      <span className="min-w-0 truncate font-mono text-xs text-muted-foreground" title={`${repository}#${event.number}`}>
-                                        {repository}#{event.number}
-                                      </span>
-                                      <Badge variant={variant} className="h-auto min-h-5 max-w-full whitespace-normal">
-                                        <Icon aria-hidden="true" />{event.kind}
-                                      </Badge>
-                                      {event.at && (
-                                        <span className="text-xs text-muted-foreground @[42rem]:hidden"><NotificationTime at={event.at} /></span>
-                                      )}
-                                    </div>
-                                    {!event.read && <span className="sr-only">Unread</span>}
-                                  </div>
-                                  <div className="grid shrink-0 items-center @[42rem]:w-28">
-                                    {event.at && (
-                                      <span className="col-start-1 row-start-1 hidden text-right text-xs tabular-nums text-muted-foreground group-hover:invisible group-focus-within:invisible @[42rem]:block">
-                                        <NotificationTime at={event.at} />
-                                      </span>
-                                    )}
-                                    <div role="group" aria-label="Notification actions"
-                                      className="pointer-events-none col-start-1 row-start-1 flex items-center justify-end gap-0.5 opacity-0 group-hover:pointer-events-auto group-hover:opacity-100 group-focus-within:pointer-events-auto group-focus-within:opacity-100">
-                                      <Button variant="ghost" size="icon-sm" disabled={tracker.updatingNotifications}
-                                        aria-label={`${event.read ? 'Mark as unread' : 'Mark as read'}: ${event.title}`} title={event.read ? 'Mark as unread' : 'Mark as read'}
-                                        onClick={() => void tracker.updateNotifications([item], event.read ? 'unread' : 'read')}>
-                                        {event.read ? <Mail /> : <MailOpen />}
-                                      </Button>
-                                      <Button variant="ghost" size="icon-sm" className="text-destructive" disabled={tracker.updatingNotifications}
-                                        aria-label={`Delete: ${event.title}`} title="Delete"
-                                        onClick={() => void tracker.updateNotifications([item], 'delete')}>
-                                        <Trash2 />
-                                      </Button>
-                                    </div>
-                                  </div>
+                        return (
+                          <li key={key} className={`group ${event.read ? '' : 'bg-primary/5'}`}>
+                            <div className="flex min-w-0 items-center gap-2 px-3 py-2 @max-[22rem]:grid @max-[22rem]:grid-cols-[auto_minmax(0,1fr)] @max-[22rem]:items-start">
+                              <input type="checkbox" className={inboxCheckboxClass}
+                                aria-label={`Select ${event.title} · ${repository}#${event.number}`}
+                                checked={selection.has(key)}
+                                disabled={tracker.updatingNotifications}
+                                onChange={(input) => {
+                                  const checked = input.target.checked;
+                                  setSelection((current) => {
+                                    const next = new Set(current);
+                                    if (checked) next.add(key);
+                                    else next.delete(key);
+                                    return next;
+                                  });
+                                }} />
+                              <div className="flex min-w-0 flex-1 flex-col items-start gap-1 @[42rem]:flex-row @[42rem]:items-center @[42rem]:gap-3">
+                                <button type="button"
+                                  aria-label={`${event.title} · #${event.number} · Open on GitHub${event.read ? '' : ' (Unread)'}`}
+                                  className={`min-h-6 min-w-0 max-w-full cursor-pointer truncate rounded-sm text-left text-sm hover:text-primary hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring @max-[22rem]:line-clamp-2 @max-[22rem]:wrap-anywhere @max-[22rem]:whitespace-normal @[42rem]:flex-1 ${event.read ? 'font-normal' : 'font-semibold'}`}
+                                  title={event.title}
+                                  onClick={() => void tracker.openNotificationOnGitHub(item)}>
+                                  {event.title}
+                                </button>
+                                <div className="flex max-w-full flex-wrap items-center gap-x-2 gap-y-1 @[42rem]:max-w-[45%] @[42rem]:flex-nowrap">
+                                  <span className="min-w-0 truncate font-mono text-xs text-muted-foreground" title={`${repository}#${event.number}`}>
+                                    {repository}#{event.number}
+                                  </span>
+                                  <Badge variant={variant} className="h-auto min-h-5 max-w-full whitespace-normal">
+                                    <Icon aria-hidden="true" />{event.kind}
+                                  </Badge>
+                                  {event.at && (
+                                    <span className="text-xs text-muted-foreground @[42rem]:hidden"><NotificationTime at={event.at} /></span>
+                                  )}
                                 </div>
-                              </li>
-                            );
-                          })}
-                        </ul>
-                      </section>
-                    );
-                  })}
+                                {!event.read && <span className="sr-only">Unread</span>}
+                              </div>
+                              <div className="grid shrink-0 items-center @max-[22rem]:col-start-2 @max-[22rem]:justify-self-end @[42rem]:w-28">
+                                {event.at && (
+                                  <span className="col-start-1 row-start-1 hidden text-right text-xs tabular-nums text-muted-foreground group-hover:invisible group-focus-within:invisible @[42rem]:block">
+                                    <NotificationTime at={event.at} />
+                                  </span>
+                                )}
+                                <div role="group" aria-label="Notification actions"
+                                  className="pointer-events-none col-start-1 row-start-1 flex items-center justify-end gap-0.5 opacity-0 group-hover:pointer-events-auto group-hover:opacity-100 group-focus-within:pointer-events-auto group-focus-within:opacity-100 @max-[22rem]:pointer-events-auto @max-[22rem]:opacity-100">
+                                  <Button variant="ghost" size="icon-sm" disabled={tracker.updatingNotifications}
+                                    aria-label={`${event.read ? 'Mark as unread' : 'Mark as read'}: ${event.title}`} title={event.read ? 'Mark as unread' : 'Mark as read'}
+                                    onClick={() => void tracker.updateNotifications([item], event.read ? 'unread' : 'read')}>
+                                    {event.read ? <Mail /> : <MailOpen />}
+                                  </Button>
+                                  <Button variant="ghost" size="icon-sm" className="text-destructive" disabled={tracker.updatingNotifications}
+                                    aria-label={`Delete: ${event.title}`} title="Delete"
+                                    onClick={() => void tracker.updateNotifications([item], 'delete')}>
+                                    <Trash2 />
+                                  </Button>
+                                </div>
+                              </div>
+                            </div>
+                          </li>
+                        );
+                      })}
+                    </ul>
+                  )}
                 </section>
               )}
             </div>
-          )}
         </TabsContent>
+
+        {displayedDetail && (
+          <div ref={detailArea} className="pointer-events-none relative col-start-2 row-start-2 min-h-0 overflow-hidden">
+            <Dialog modal={false} open={!!detail} onOpenChange={(open) => {
+              if (open || !detail) return;
+              setClosingDetail(detail);
+              tracker.closeDetail();
+            }}>
+              <DialogPanel aria-describedby={undefined}
+                ref={(panel) => { if (panel) panel.inert = !detail; }}
+                className="pointer-events-auto absolute inset-y-0 right-0 flex w-full flex-col border-l border-border bg-background shadow-xl outline-none data-[state=closed]:pointer-events-none motion-safe:data-[state=open]:animate-[pr-detail-enter_220ms_ease-out_both] motion-safe:data-[state=closed]:animate-[pr-detail-exit_160ms_ease-in_both]"
+                style={{ width: visibleDetailWidth || undefined }}
+                onFocusOutside={(event) => event.preventDefault()}
+                onPointerDownOutside={(event) => {
+                  if (event.target instanceof Element && event.target.closest('[data-pr-detail-trigger]')) event.preventDefault();
+                }}
+                onOpenAutoFocus={(event) => {
+                  event.preventDefault();
+                  title.current?.focus({ preventScroll: true });
+                }}
+                onCloseAutoFocus={(event) => {
+                  event.preventDefault();
+                  setClosingDetail(undefined);
+                  if (title.current?.isConnected) return;
+                  const trigger = detailTrigger.current;
+                  detailTrigger.current = null;
+                  if (document.activeElement !== document.body) return;
+                  (trigger?.isConnected ? trigger : listTitle.current)?.focus({ preventScroll: true });
+                }}>
+                {detail && minDetailWidth < detailAreaWidth && (
+                  <ResizeHandle side="right" label="Resize pull request details"
+                    value={visibleDetailWidth} min={minDetailWidth} max={detailAreaWidth}
+                    onChange={setDetailWidth} onReset={() => setDetailWidth(undefined)} />
+                )}
+                <div className="shrink-0 border-b border-border bg-surface px-3 py-2">
+                  <DialogTitle className="sr-only">Pull request details</DialogTitle>
+                  <DialogClose asChild>
+                    <Button variant="ghost" size="sm">
+                      <ArrowLeft aria-hidden="true" data-icon="inline-start" />
+                      Back to list
+                    </Button>
+                  </DialogClose>
+                </div>
+                <div ref={detailScroll} className="min-h-0 flex-1 overflow-y-auto overscroll-contain p-4 sm:p-6">
+                  {displayedDetail.error && (
+                    <Alert className="mb-4"><AlertDescription>{messageFor(displayedDetail.error, true)}</AlertDescription></Alert>
+                  )}
+                  <PullRequestDetails
+                    key={rowId(displayedDetail.projectId, displayedDetail.repository, displayedDetail.number) + ':' + displayedDetail.account}
+                    ref={title}
+                    projectId={displayedDetail.projectId}
+                    account={displayedDetail.account}
+                    summaryUpdatedAt={tracker.summaryUpdatedAt}
+                    pull={displayedDetail.pull}
+                    number={displayedDetail.number}
+                    notificationTitle={displayedDetail.notificationTitle}
+                    repository={displayedDetail.repository}
+                    onOpen={() => void openOriginal(displayedDetail.repository, displayedDetail.number)}
+                  />
+                </div>
+              </DialogPanel>
+            </Dialog>
+          </div>
+        )}
       </Tabs>
     </section>
   );

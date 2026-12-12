@@ -100,6 +100,7 @@ it('copies the issue link and keeps the mention unread', async () => {
 
   expect(writeText).toHaveBeenCalledWith('https://github.com/org/app/issues/42');
   expect(screen.getByRole('button', { name: 'Mark org/app #42 as read' })).toBeTruthy();
+  expect(invoke).not.toHaveBeenCalledWith('issue_mention_context', expect.anything());
   expect(invoke).not.toHaveBeenCalledWith('issue_mention_mark_read', expect.anything());
 });
 

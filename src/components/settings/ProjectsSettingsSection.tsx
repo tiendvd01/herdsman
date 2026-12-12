@@ -1,27 +1,26 @@
-import { useState } from 'react';
-import { useQueryClient } from '@tanstack/react-query';
+import { useId, useState } from 'react';
+import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { ChevronRight, Plus } from 'lucide-react';
 import { AddProjectDialog } from '@/components/project/AddProjectDialog';
 import { DeleteProjectDialog } from '@/components/project/DeleteProjectDialog';
-import { ProjectCodegraphDialog } from '@/components/project/ProjectCodegraphDialog';
-import { RenameDialog } from '@/components/project/RenameDialog';
-import { WorktreePostscriptDialog } from '@/components/project/WorktreePostscriptDialog';
+import { ProjectCodegraphControls } from '@/components/project/ProjectCodegraphDialog';
+import { WorktreePostscriptSettings } from '@/components/project/WorktreePostscriptDialog';
 import { Button } from '@/components/ui/button';
+import { Input, Label } from '@/components/ui/input';
 import { TruncatedText } from '@/components/ui/truncated-text';
-import { api } from '@/lib/api';
+import { api, errMsg } from '@/lib/api';
 import { qk, useSavedProjects } from '@/lib/queries';
+import type { Project } from '@/lib/types';
 
 export function ProjectsSettingsSection() {
   const projects = useSavedProjects();
-  const qc = useQueryClient();
   const [adding, setAdding] = useState(false);
   const [projectId, setProjectId] = useState<string | null>(null);
-  const [action, setAction] = useState<'rename' | 'codegraph' | 'postscript' | 'remove' | null>(null);
   const project = projects.data?.find((item) => item.id === projectId);
 
   if (project) {
     return (
-      <div className="flex flex-col gap-4">
+      <div className="flex min-w-0 flex-col gap-4">
         <nav aria-label="Breadcrumb">
           <ol className="flex min-w-0 items-center gap-2 text-sm">
             <li>
@@ -35,29 +34,7 @@ export function ProjectsSettingsSection() {
             </li>
           </ol>
         </nav>
-        <div className="flex min-w-0 flex-col gap-1">
-          <h2 className="break-words text-base font-semibold">{project.name}</h2>
-          <TruncatedText className="truncate font-mono text-xs text-muted-foreground">{project.path}</TruncatedText>
-          {project.missing && <span className="text-xs text-muted-foreground">Folder missing</span>}
-          {project.closed && <span className="text-xs text-muted-foreground">Closed</span>}
-        </div>
-        <div className="flex flex-wrap gap-2">
-          <Button size="sm" variant="outline" onClick={() => setAction('rename')}>Rename</Button>
-          <Button size="sm" variant="outline" disabled={project.missing} onClick={() => setAction('codegraph')}>CodeGraph Index</Button>
-          <Button size="sm" variant="outline" disabled={project.missing} onClick={() => setAction('postscript')}>Worktree Postscript</Button>
-          {!project.closed && <Button size="sm" variant="outline" onClick={() => setAction('remove')}>Close project</Button>}
-        </div>
-        {action === 'rename' && (
-          <RenameDialog open initial={project.name} title="Rename project" onOpenChange={() => setAction(null)}
-            onSave={async (name) => {
-              await api.projectRename(project.id, name);
-              void qc.invalidateQueries({ queryKey: qk.projects });
-            }}
-          />
-        )}
-        {action === 'codegraph' && <ProjectCodegraphDialog project={project} onClose={() => setAction(null)} />}
-        {action === 'postscript' && <WorktreePostscriptDialog projectId={project.id} onClose={() => setAction(null)} />}
-        {action === 'remove' && <DeleteProjectDialog open project={project} onOpenChange={() => setAction(null)} />}
+        <ProjectSettings key={project.id} project={project} />
       </div>
     );
   }
@@ -81,10 +58,7 @@ export function ProjectsSettingsSection() {
         <ul aria-label="Registered projects" className="divide-y divide-border rounded-lg border border-border">
           {projects.data.map((project) => (
             <li key={project.id}>
-              <button type="button" className="flex w-full items-center gap-3 rounded-md px-3 py-2 text-left hover:bg-accent focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring" onClick={() => {
-                setAction(null);
-                setProjectId(project.id);
-              }}>
+              <button type="button" className="flex w-full items-center gap-3 rounded-md px-3 py-2 text-left hover:bg-accent focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring" onClick={() => setProjectId(project.id)}>
                 <span className="flex min-w-0 flex-1 flex-col gap-0.5">
                   <TruncatedText className="truncate text-sm font-medium">{project.name}</TruncatedText>
                   <TruncatedText className="truncate font-mono text-xs text-muted-foreground">{project.path}</TruncatedText>
@@ -97,6 +71,66 @@ export function ProjectsSettingsSection() {
         </ul>
       )}
       {adding && <AddProjectDialog open onOpenChange={setAdding} />}
+    </div>
+  );
+}
+
+function ProjectSettings({ project }: { project: Project }) {
+  const qc = useQueryClient();
+  const nameId = useId();
+  const [draftName, setDraftName] = useState<string | null>(null);
+  const [closing, setClosing] = useState(false);
+  const name = draftName ?? project.name;
+  const rename = useMutation({
+    mutationFn: (name: string) => api.projectRename(project.id, name),
+    onSuccess: (updated) => {
+      qc.setQueryData<Project[]>(qk.savedProjects, (projects) => projects?.map((item) => item.id === updated.id ? updated : item));
+      setDraftName(null);
+      return qc.invalidateQueries({ queryKey: qk.projects });
+    },
+  });
+  const canSaveName = !!name.trim() && name.trim() !== project.name && !rename.isPending;
+
+  return (
+    <div className="divide-y divide-border">
+      <div className="flex min-w-0 flex-col gap-1 pb-4">
+        <h2 className="wrap-anywhere text-base font-semibold">{project.name}</h2>
+        <p className="wrap-anywhere font-mono text-xs text-muted-foreground">{project.path}</p>
+        {project.missing && <p className="text-xs text-muted-foreground">Folder missing</p>}
+        {project.closed && <p className="text-xs text-muted-foreground">Closed</p>}
+      </div>
+      <form className="flex flex-col gap-2 py-4" onSubmit={(event) => {
+        event.preventDefault();
+        if (canSaveName) rename.mutate(name.trim());
+      }}>
+        <Label htmlFor={nameId}>Project name</Label>
+        <div className="flex flex-wrap items-center gap-2">
+          <Input id={nameId} className="w-full max-w-sm" value={name} disabled={rename.isPending}
+            onChange={(event) => { setDraftName(event.target.value); rename.reset(); }} />
+          <Button type="submit" size="sm" disabled={!canSaveName}>Save name</Button>
+        </div>
+        {rename.isError && <p role="alert" className="text-sm text-destructive">{errMsg(rename.error)}</p>}
+      </form>
+      <section className="flex flex-col gap-2 py-4">
+        <h3 className="text-sm font-medium">CodeGraph Index</h3>
+        {project.missing
+          ? <p className="text-xs text-muted-foreground">The project folder is needed to check or update the index.</p>
+          : <div className="max-w-2xl"><ProjectCodegraphControls project={project} /></div>}
+      </section>
+      <section className="flex flex-col gap-2 py-4">
+        <h3 className="text-sm font-medium">Worktree Postscript</h3>
+        {project.missing
+          ? <p className="text-xs text-muted-foreground">The project folder is needed to edit the worktree command.</p>
+          : <WorktreePostscriptSettings projectId={project.id} />}
+      </section>
+      {!project.closed && (
+        <section className="flex flex-col items-start gap-2 py-4">
+          <h3 className="text-sm font-medium">Close project</h3>
+          <p className="text-xs text-muted-foreground">You can reopen it from Recent Projects in the sidebar.</p>
+          <Button size="sm" variant="outline" onClick={() => setClosing(true)}>Close project</Button>
+          {closing && <DeleteProjectDialog open project={project} onOpenChange={setClosing} />}
+        </section>
+      )}
     </div>
   );
 }

@@ -55,15 +55,15 @@ function renderMenu(w: Workspace) {
   const qc = new QueryClient();
   return render(
     <QueryClientProvider client={qc}>
-      <WorkspaceMenu ws={w} variant="sidebar" />
+      <WorkspaceMenu ws={w} row={<button type="button">{w.name}</button>} />
     </QueryClientProvider>,
   );
 }
 
 async function openMenu(name: string) {
-  const trigger = screen.getByRole('button', { name: `Options for workspace ${name}` });
-  fireEvent.keyDown(trigger, { key: 'Enter' });
-  await screen.findByRole('menu');
+  const row = screen.getByRole('button', { name });
+  fireEvent.contextMenu(row, { clientX: 20, clientY: 30 });
+  await screen.findByRole('menu', { name: `Options for workspace ${name}` });
 }
 
 describe('WorkspaceMenu (sidebar)', () => {
@@ -72,13 +72,26 @@ describe('WorkspaceMenu (sidebar)', () => {
     useUiStore.setState({ projectId: 'p1', workspaceId: 'open-ws', workspaceTerminalOpen: false });
   });
 
-  it('labels the trigger with the workspace name and lists Rename, Archive, Delete workspace', async () => {
+  it('opens the workspace actions from the row context menu', async () => {
     renderMenu(ws('other', 'Refactor store'));
     await openMenu('Refactor store');
     expect(screen.getByRole('menuitem', { name: 'Rename' })).toBeTruthy();
     expect(screen.getByRole('menuitem', { name: 'Archive' })).toBeTruthy();
     expect(screen.getByRole('menuitem', { name: 'Delete workspace' })).toBeTruthy();
     expect(screen.queryByRole('menuitem', { name: /CodeGraph Index/ })).toBeNull();
+  });
+
+  it('opens with Shift+F10 and restores row focus on Escape', async () => {
+    renderMenu(ws('other', 'Refactor store'));
+    const row = screen.getByRole('button', { name: 'Refactor store' });
+    expect(screen.queryByRole('button', { name: 'Options for workspace Refactor store' })).toBeNull();
+
+    row.focus();
+    fireEvent.keyDown(row, { key: 'F10', shiftKey: true });
+    const menu = await screen.findByRole('menu', { name: 'Options for workspace Refactor store' });
+    fireEvent.keyDown(menu, { key: 'Escape' });
+
+    await waitFor(() => expect(document.activeElement).toBe(row));
   });
 
   it('initializes CodeGraph in the worktree selected in the menu', async () => {

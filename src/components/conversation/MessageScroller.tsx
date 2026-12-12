@@ -1,9 +1,9 @@
 // React 18 viewport composition adapted from shadcn/ui Message Scroller (MIT).
-import { forwardRef, useCallback, useRef, useState, type ComponentPropsWithoutRef, type RefObject } from 'react';
+import { forwardRef, useCallback, useRef, useState, type ComponentPropsWithoutRef } from 'react';
 import { ArrowDown } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 
-export function useMessageScroller(viewport: RefObject<HTMLDivElement>) {
+export function useMessageScroller() {
   const stick = useRef(true);
   const lastScrollTop = useRef(0);
   const [awayFromLatest, setAwayFromLatest] = useState(false);
@@ -16,11 +16,10 @@ export function useMessageScroller(viewport: RefObject<HTMLDivElement>) {
     setAwayFromLatest(!nearBottom);
   }
 
-  function followLatest() {
+  const followLatest = useCallback(() => {
     stick.current = true;
-    viewport.current?.focus({ preventScroll: true });
     setAwayFromLatest(false);
-  }
+  }, []);
 
   const restoreScroll = useCallback((element: HTMLDivElement) => {
     stick.current = false;

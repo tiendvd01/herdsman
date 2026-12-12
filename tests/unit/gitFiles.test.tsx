@@ -183,8 +183,11 @@ it('keeps the list open and separates diff tabs from other files, workspaces and
   expect(diffTab(path).getAttribute('aria-selected')).toBe('true');
   expect(await screen.findByText('Patch for w1')).toBeTruthy();
   expect(screen.getByRole('list', { name: 'Changed files' })).toBeTruthy();
+  expect(screen.queryByRole('region', { name: 'Files' })).toBeNull();
+  fireEvent.mouseDown(screen.getByRole('tab', { name: 'Files' }), { button: 0 });
   const files = screen.getByRole('region', { name: 'Files' });
   expect(within(files).getByRole('textbox', { name: 'Search files' })).toBeTruthy();
+  fireEvent.mouseDown(screen.getByRole('tab', { name: 'Git' }), { button: 0 });
 
   selectChange(otherPath);
   expect(diffTab(otherPath).getAttribute('aria-selected')).toBe('true');

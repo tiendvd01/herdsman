@@ -21,6 +21,13 @@ pub struct PullRequests(tokio::sync::Mutex<()>);
 
 #[derive(Clone, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
+struct PullRequestAuthor {
+    login: String,
+    avatar_url: Option<String>,
+}
+
+#[derive(Clone, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
 struct PullRequest {
     number: u64,
     title: String,
@@ -32,6 +39,7 @@ struct PullRequest {
     head_ref_name: Option<String>,
     head_ref_oid: Option<String>,
     updated_at: Option<String>,
+    author: Option<PullRequestAuthor>,
     #[serde(default)]
     ci: Option<String>,
     #[serde(default)]
@@ -63,6 +71,10 @@ struct Notification {
 struct Snapshot {
     since: String,
     pulls: BTreeMap<u64, PullRequest>,
+    #[serde(default)]
+    other_open_pulls: BTreeMap<u64, PullRequest>,
+    #[serde(default)]
+    recent_pulls: Vec<PullRequest>,
     #[serde(default)]
     worktree_pulls: Vec<WorktreePull>,
     behind: BTreeSet<u64>,
@@ -271,13 +283,20 @@ query($owner:String!, $name:String!, $endCursor:String) {
     pullRequests(states:OPEN,first:50,after:$endCursor) {
       pageInfo { endCursor hasNextPage }
       nodes {
-        number headRefName state isDraft headRepository { nameWithOwner }
-        author { login }
+        number title state isDraft reviewDecision mergeStateStatus baseRefName headRefName updatedAt headRefOid
+        headRepository { nameWithOwner }
+        author { login avatarUrl(size:48) }
+        statusCheckRollup { state }
         reviewRequests(first:100) { nodes { requestedReviewer { ... on User { login } } } }
       }
     }
     recent: pullRequests(states:[MERGED,CLOSED],first:50,orderBy:{field:UPDATED_AT,direction:DESC}) {
-      nodes { number headRefName state isDraft headRepository { nameWithOwner } }
+      nodes {
+        number title state isDraft reviewDecision mergeStateStatus baseRefName headRefName updatedAt headRefOid
+        headRepository { nameWithOwner }
+        author { login avatarUrl(size:48) }
+        statusCheckRollup { state }
+      }
     }
   }
 }"#;
@@ -458,6 +477,9 @@ async fn remote_snapshot(
 ) -> AppResult<Snapshot> {
     let initial = snapshot.since.is_empty();
     let mut roles = BTreeMap::new();
+    let mut authors = BTreeMap::new();
+    let mut other_open_pulls = BTreeMap::new();
+    let mut recent_pulls = Vec::new();
     let mut worktree_pulls = BTreeMap::new();
     for (index, page) in graphql(gh, repo, PULLS_QUERY, &[])
         .await?
@@ -485,6 +507,16 @@ async fn remote_snapshot(
                 }
             }
         }
+        for node in recent.into_iter().flatten() {
+            let mut pr: PullRequest = serde_json::from_value(node.clone())?;
+            pr.ci = node["statusCheckRollup"]["state"]
+                .as_str()
+                .map(str::to_owned);
+            if same_account(&node["author"]["login"], account) {
+                pr.role = "authored".into();
+            }
+            recent_pulls.push(pr);
+        }
         for node in open {
             let Some(number) = node["number"].as_u64() else {
                 continue;
@@ -500,7 +532,16 @@ async fn remote_snapshot(
                 })
             {
                 roles.insert(number, "requested");
+            } else {
+                let mut pr: PullRequest = serde_json::from_value(node.clone())?;
+                pr.ci = node["statusCheckRollup"]["state"]
+                    .as_str()
+                    .map(str::to_owned);
+                other_open_pulls.insert(number, pr);
+                continue;
             }
+            let author: Option<PullRequestAuthor> = serde_json::from_value(node["author"].clone())?;
+            authors.insert(number, author);
         }
     }
     let tracked: BTreeSet<u64> = roles.keys().chain(snapshot.pulls.keys()).copied().collect();
@@ -520,6 +561,7 @@ async fn remote_snapshot(
         }
         let mut pr: PullRequest = serde_json::from_value(data.clone())?;
         pr.role = roles.get(&number).copied().unwrap_or_default().into();
+        pr.author = authors.remove(&number).flatten();
         pr.ci = data["statusCheckRollup"]["state"]
             .as_str()
             .map(str::to_owned);
@@ -572,6 +614,8 @@ async fn remote_snapshot(
         }
     }
     snapshot.pulls = pulls;
+    snapshot.other_open_pulls = other_open_pulls;
+    snapshot.recent_pulls = recent_pulls;
     snapshot.worktree_pulls = worktree_pulls.into_values().collect();
     snapshot.since = now.into();
     Ok(snapshot)
@@ -685,10 +729,15 @@ pub async fn pull_requests_refresh(
     while let Some(result) = jobs.join_next().await {
         let (repo, projects, snapshot, issue) =
             result.map_err(|_| error("unavailable", "Could not refresh Pull Requests."))??;
-        let pulls: Vec<_> = snapshot
+        let mut pulls: Vec<_> = snapshot
             .iter()
-            .flat_map(|state| state.pulls.values())
+            .flat_map(|state| state.pulls.values().chain(state.other_open_pulls.values()))
             .collect();
+        pulls.sort_unstable_by_key(|pull| pull.number);
+        let recent_pulls = snapshot
+            .as_ref()
+            .map(|state| state.recent_pulls.as_slice())
+            .unwrap_or_default();
         let worktree_pulls = snapshot
             .as_ref()
             .map(|state| state.worktree_pulls.as_slice())
@@ -696,7 +745,7 @@ pub async fn pull_requests_refresh(
         for project in &projects {
             results.insert(
                 project.id.clone(),
-                serde_json::json!({"repository": repo, "error": issue, "stale": issue.is_some() && snapshot.is_some(), "pulls": pulls, "worktreePulls": worktree_pulls}),
+                serde_json::json!({"repository": repo, "error": issue, "stale": issue.is_some() && snapshot.is_some(), "pulls": pulls, "recentPulls": recent_pulls, "worktreePulls": worktree_pulls}),
             );
         }
         let destinations: Vec<_> = projects
@@ -1029,6 +1078,8 @@ mod tests {
         }))
         .unwrap();
         assert!(snapshot.worktree_pulls.is_empty());
+        assert!(snapshot.other_open_pulls.is_empty());
+        assert!(snapshot.recent_pulls.is_empty());
     }
 
     #[test]
@@ -1134,15 +1185,20 @@ esac
                 vec![]
             };
             json!([{"data":{"viewer":{"login":"me"},"repository":{"pullRequests":{"nodes":[
-                {"number":1,"headRefName":"feature/work","state":"OPEN","isDraft":false,
-                 "headRepository":{"nameWithOwner":"Org/Repo"},"author":{"login":"other"},"reviewRequests":{"nodes":reviewers}},
-                {"number":2,"headRefName":"feature/work","state":"OPEN","isDraft":false,
-                 "headRepository":{"nameWithOwner":"other/repo"}}
+                {"number":1,"title":"Change","headRefName":"feature/work","state":"OPEN","isDraft":false,
+                 "mergeStateStatus":"CLEAN","baseRefName":"main",
+                 "headRepository":{"nameWithOwner":"Org/Repo"},
+                 "author":{"login":"other","avatarUrl":"https://avatars.githubusercontent.com/u/1"},"reviewRequests":{"nodes":reviewers}},
+                {"number":2,"title":"Contributor change","headRefName":"feature/work","state":"OPEN","isDraft":false,
+                 "mergeStateStatus":"CLEAN","baseRefName":"main","statusCheckRollup":{"state":"SUCCESS"},
+                 "headRepository":{"nameWithOwner":"other/repo"},
+                 "author":{"login":"contributor","avatarUrl":"https://avatars.githubusercontent.com/u/2"}}
             ]},"recent":{"nodes":[
-                {"number":3,"headRefName":"feature/work","state":"MERGED","isDraft":false,
-                 "headRepository":{"nameWithOwner":"org/repo"}},
-                {"number":4,"headRefName":"feature/closed","state":"CLOSED","isDraft":false,
-                 "headRepository":{"nameWithOwner":"org/repo"}}
+                {"number":3,"title":"Merged change","headRefName":"feature/work","state":"MERGED","isDraft":false,
+                 "mergeStateStatus":"UNKNOWN","baseRefName":"main","headRepository":{"nameWithOwner":"org/repo"},
+                 "author":{"login":"me","avatarUrl":"https://avatars.githubusercontent.com/u/3"}},
+                {"number":4,"title":"Closed change","headRefName":"feature/closed","state":"CLOSED","isDraft":false,
+                 "mergeStateStatus":"UNKNOWN","baseRefName":"main","headRepository":{"nameWithOwner":"org/repo"}}
             ]}}}}])
         };
         let detail = |behind, failed| {
@@ -1167,6 +1223,20 @@ esac
         .await
         .unwrap();
         assert_eq!(baseline.pulls[&1].role, "requested");
+        assert_eq!(baseline.recent_pulls[0].state, "MERGED");
+        assert_eq!(baseline.recent_pulls[0].role, "authored");
+        assert_eq!(baseline.recent_pulls[1].state, "CLOSED");
+        assert_eq!(baseline.pulls[&1].author.as_ref().unwrap().login, "other");
+        assert!(!baseline.pulls.contains_key(&2));
+        let unrelated = &baseline.other_open_pulls[&2];
+        assert_eq!(unrelated.title, "Contributor change");
+        assert_eq!(unrelated.ci.as_deref(), Some("SUCCESS"));
+        let author = unrelated.author.as_ref().unwrap();
+        assert_eq!(author.login, "contributor");
+        assert_eq!(
+            author.avatar_url.as_deref(),
+            Some("https://avatars.githubusercontent.com/u/2")
+        );
         assert_eq!(
             baseline
                 .worktree_pulls
@@ -1229,6 +1299,8 @@ esac
             .await
             .unwrap();
         assert!(complete.pulls.is_empty());
+        assert_eq!(complete.other_open_pulls.len(), 1);
+        assert!(complete.other_open_pulls.contains_key(&2));
         assert_eq!(complete.worktree_pulls[0].number, 1);
         assert_eq!(complete.worktree_pulls[0].state, "MERGED");
         assert_eq!(complete.notifications.len(), 3);

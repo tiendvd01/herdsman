@@ -3,10 +3,15 @@ import { TooltipProvider } from '@/components/ui/tooltip';
 import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, fireEvent, render as rtlRender, screen, waitFor, within } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { EditorView } from '@codemirror/view';
 
 vi.mock('@/lib/api', () => ({
   api: {
     projectList: vi.fn(async () => [{ id: 'alpha', name: 'Alpha', path: '/projects/alpha' }, { id: 'beta', name: 'Beta', path: '/projects/beta', missing: true }]),
+    projectRename: vi.fn(),
+    projectCodegraphStatus: vi.fn(),
+    projectPostscriptGet: vi.fn(),
+    projectPostscriptSet: vi.fn(),
     removedProjects: vi.fn(async () => []),
     githubAccounts: vi.fn(async () => ['personal-account', 'work-account']),
     projectSkillCatalog: vi.fn(),
@@ -14,6 +19,7 @@ vi.mock('@/lib/api', () => ({
     fontFamilies: vi.fn(async () => ['Arial', 'Courier New', 'Georgia', 'Menlo']),
     notificationsRequestPermission: vi.fn(async () => {}),
   },
+  errMsg: String,
 }));
 
 import { api } from '@/lib/api';
@@ -89,23 +95,55 @@ describe('SettingsView', () => {
     expect(await within(dialog).findByText('No removed projects.')).toBeTruthy();
   });
 
-  it('opens the selected project settings and returns to the list through the breadcrumb', async () => {
+  it('shows project settings inline, saves edits, and returns through the breadcrumb', async () => {
+    vi.mocked(api.projectCodegraphStatus).mockResolvedValue({
+      toolAvailable: true, indexed: false, ignored: false, tracked: false, running: false,
+      runtimeError: null, runError: null, stats: null,
+    });
+    vi.mocked(api.projectPostscriptGet).mockResolvedValue('echo ready');
+    vi.mocked(api.projectPostscriptSet).mockResolvedValue(undefined);
     render(<SettingsView section="projects" />);
     const list = await screen.findByRole('list', { name: 'Registered projects' });
     fireEvent.click(within(list).getByRole('button', { name: /Alpha/ }));
 
     expect(screen.getByRole('heading', { name: 'Alpha' })).toBeTruthy();
     expect(screen.queryByRole('list', { name: 'Registered projects' })).toBeNull();
-    expect(screen.getByRole<HTMLButtonElement>('button', { name: 'CodeGraph Index' }).disabled).toBe(false);
+    expect(screen.getAllByRole('heading', { level: 3 }).map((item) => item.textContent)).toEqual([
+      'CodeGraph Index', 'Worktree Postscript', 'Close project',
+    ]);
+    expect(await screen.findByRole('button', { name: 'Initialize index' })).toBeTruthy();
+    const name = screen.getByRole<HTMLInputElement>('textbox', { name: 'Project name' });
+    expect(name.value).toBe('Alpha');
+    const command = await screen.findByRole('textbox', { name: 'Shell command' });
+    expect(document.activeElement).not.toBe(command);
+    const editor = EditorView.findFromDOM(command)!;
+    expect(editor.state.sliceDoc()).toBe('echo ready');
+    act(() => editor.dispatch({ changes: { from: editor.state.doc.length, insert: '\necho done' } }));
+    fireEvent.click(screen.getByRole('button', { name: 'Save command' }));
+    await waitFor(() => expect(api.projectPostscriptSet).toHaveBeenCalledWith('alpha', 'echo ready\necho done'));
+    expect(screen.getByRole('textbox', { name: 'Shell command' })).toBe(command);
+    expect(screen.queryByRole('dialog')).toBeNull();
+
     const breadcrumb = screen.getByRole('navigation', { name: 'Breadcrumb' });
     expect(within(breadcrumb).getByText('Alpha').getAttribute('aria-current')).toBe('page');
+    const renamed = { id: 'alpha', name: 'New Alpha', path: '/projects/alpha', sort: 0, created_at: 0, missing: false };
+    const beta = { ...renamed, id: 'beta', name: 'Beta', path: '/projects/beta', missing: true };
+    vi.mocked(api.projectRename).mockResolvedValue(renamed);
+    vi.mocked(api.projectList).mockResolvedValueOnce([renamed, beta]);
+    fireEvent.change(name, { target: { value: '  New Alpha  ' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save name' }));
+    expect(await screen.findByRole('heading', { name: 'New Alpha' })).toBeTruthy();
+    expect(api.projectRename).toHaveBeenCalledWith('alpha', 'New Alpha');
+
     fireEvent.click(within(breadcrumb).getByRole('button', { name: 'Projects' }));
 
     fireEvent.click(screen.getByRole('button', { name: /Beta/ }));
     expect(screen.getByRole('heading', { name: 'Beta' })).toBeTruthy();
     expect(screen.getByText('/projects/beta')).toBeTruthy();
-    expect(screen.getByRole<HTMLButtonElement>('button', { name: 'CodeGraph Index' }).disabled).toBe(true);
-    expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Worktree Postscript' }).disabled).toBe(true);
+    expect(screen.getByRole('heading', { name: 'CodeGraph Index' })).toBeTruthy();
+    expect(screen.getByRole('heading', { name: 'Worktree Postscript' })).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Initialize index' })).toBeNull();
+    expect(screen.queryByRole('textbox', { name: 'Shell command' })).toBeNull();
   });
 
   it('shows Appearance by default in the Settings page', () => {

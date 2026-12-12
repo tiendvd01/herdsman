@@ -180,12 +180,20 @@ pub struct StoredHistoryEntry {
     workspace: Workspace,
     project_name: String,
     snippet: Option<String>,
+    completed_at: Option<i64>,
 }
 
 #[tauri::command]
 pub async fn history_stored(st: St<'_>, query: String, workspace_id: Option<String>) -> AppResult<Vec<StoredHistoryEntry>> {
     let state = st.inner().clone();
-    tokio::task::spawn_blocking(move || stored_history(&state.db.lock(), &query, workspace_id.as_deref()))
+    tokio::task::spawn_blocking(move || {
+        let mut entries = stored_history(&state.db.lock(), &query, workspace_id.as_deref())?;
+        for entry in &mut entries {
+            let log = state.session_dir(&entry.session.id).join("events.ndjson");
+            entry.completed_at = agent::last_turn_completed_at(&log);
+        }
+        Ok(entries)
+    })
         .await.map_err(|error| AppError::new("search_failed", error.to_string()))?
 }
 
@@ -215,6 +223,7 @@ fn stored_history(db: &rusqlite::Connection, query: &str, workspace_id: Option<&
             workspace: workspace.clone(),
             project_name: projects.get(&workspace.project_id)?.clone(),
             snippet,
+            completed_at: None,
         })
     }).collect())
 }

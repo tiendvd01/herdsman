@@ -2,12 +2,13 @@ import { AnimatePresence, motion, useIsPresent } from 'motion/react';
 import { interfaceTransition, useReduceInterfaceMotion } from '@/lib/interfaceMotion';
 import { PanelReveal } from './PanelReveal';
 import { usePathLabel } from '@/lib/homePath';
+import { SidebarContextMenu } from './SidebarContextMenu';
 import { SidebarLayout } from './SidebarLayout';
 import { TruncatedText } from '@/components/ui/truncated-text';
 // Left sidebar: app header, ⌘K search, projects → workspaces, hc status.
 import { useEffect, useState, type ReactNode } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { AlertTriangle, Check, ChevronsUpDown, ChevronRight, MoreHorizontal, Plus, Search, X } from 'lucide-react';
+import { AlertTriangle, Check, ChevronsUpDown, ChevronRight, Plus, Search } from 'lucide-react';
 import { api, errMsg } from '@/lib/api';
 import { qk, usePaletteWorkspaces, useProjects, useWorkspaces } from '@/lib/queries';
 import type { Project, Workspace } from '@/lib/types';
@@ -18,7 +19,7 @@ import { Button, Kbd } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import { Tooltip } from '@/components/ui/tooltip';
-import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
+import { DropdownMenu, DropdownMenuContent, DropdownMenuGroup, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
 import { CreateWorkspaceDialog } from '@/components/workspace/CreateWorkspaceDialog';
 import { ProjectCodegraphDialog } from '@/components/project/ProjectCodegraphDialog';
 import { WorktreePostscriptDialog } from '@/components/project/WorktreePostscriptDialog';
@@ -101,12 +102,12 @@ export function Sidebar({ pullRequestsByProject }: { pullRequestsByProject?: Rec
               <ProjectNode key={focusedProject.id} project={focusedProject} reorder={projectOrder} pulls={pullRequestsByProject?.[focusedProject.id]} removeProject={removeProject}
                 switcher={<FocusProjectSwitcher project={focusedProject} projects={projects} />} />
             </nav>
-          ) : <div className="mx-2 flex min-h-0 flex-1 flex-col py-1">
-            <div className="flex h-8 shrink-0 items-center justify-between pl-2">
+          ) : <div data-reorder-scroll className="mx-1 my-1 min-h-0 flex-1 overflow-y-auto px-1">
+            <div className="sticky top-0 z-10 flex h-8 items-center justify-between bg-sidebar pl-2">
               <span className="text-sm font-medium text-muted-foreground">Projects</span>
               <RecentProjects projects={projects} />
             </div>
-            <nav data-reorder-scroll className="-mx-1 flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto px-1" aria-label="Projects">
+            <nav className="flex flex-col gap-2" aria-label="Projects">
               {projects.length === 0 ? (
                 <p className="px-2 py-6 text-center text-xs text-muted-foreground">No projects yet. Click + to add or restore a project.</p>
               ) : (
@@ -199,16 +200,6 @@ function RecentProjects({ projects }: { projects: Project[] }) {
   );
 }
 
-function RemoveProjectButton({ project, removal, className }: { project: Project; removal: ProjectRemoval; className?: string }) {
-  return (
-    <Button variant="muted" size="icon-sm" className={cn('shrink-0', className)}
-      aria-label={`Close ${project.name}`} title={`Close ${project.name}`}
-      disabled={removal.isPending} onClick={() => removal.mutate(project.id)}>
-      <X />
-    </Button>
-  );
-}
-
 function FocusProjectSwitcher({ project, projects }: { project: Project; projects: Project[] }) {
   const { data: workspaces } = usePaletteWorkspaces();
 
@@ -275,64 +266,65 @@ function ProjectNode({ project, reorder, switcher, pulls, removeProject }: {
 
   return (
     <div className="flex flex-col">
-      <div {...(switcher ? {} : reorder.row(project.id))} className={cn('group flex items-center rounded-lg transition-colors motion-reduce:transition-none hover:bg-sidebar-accent hover:text-sidebar-accent-foreground',
-        selectedProject && (selectedWs ? 'bg-muted/55' : 'bg-sidebar-accent font-medium text-sidebar-accent-foreground ring-1 ring-inset ring-sidebar-primary/25'), reorder.indicator)}>
-        {!switcher && (
-          <Button type="button" variant="ghost" size="icon-sm" className="shrink-0"
-            aria-label={`${collapsed ? 'Expand' : 'Collapse'} ${project.name}`} aria-expanded={!collapsed}
-            onClick={() => toggle(project.id)}>
-            <ChevronRight className={cn('text-muted-foreground transition-transform duration-150 motion-reduce:transition-none', !collapsed && 'rotate-90')} />
-          </Button>
-        )}
-        {switcher ?? <button
-          {...reorder.item(project.id)}
-          type="button"
-          className="flex h-8 min-w-0 flex-1 touch-none select-none items-center gap-1.5 rounded-lg px-1.5 text-left focus-visible:outline-2 focus-visible:outline-sidebar-ring focus-visible:-outline-offset-2"
-          aria-current={selectedProject ? 'true' : undefined}
-          onClick={() => {
-            if (!selectedProject) {
-              useUiStore.getState().selectWorkspace(project.id, workspaceOrder.order[0] ?? null);
-              if (collapsed) toggle(project.id);
-            }
-          }}
-        >
-          <TruncatedText className={cn('min-w-0 flex-1 truncate text-sm font-medium', selectedProject && 'font-semibold')}>{project.name}</TruncatedText>
-          {project.missing ? (
-            <Tooltip content="The project folder no longer exists">
-              <AlertTriangle className="size-3.5 shrink-0 text-st-blocked" />
-            </Tooltip>
-          ) : null}
-        </button>}
-        <DropdownMenu>
-          <DropdownMenuTrigger asChild>
-            <Button variant="muted" size="icon-sm" className="shrink-0 opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 data-[state=open]:opacity-100" aria-label="Project options">
-              <MoreHorizontal />
+      <SidebarContextMenu label={`Options for project ${project.name}`} row={
+        <div {...(switcher ? {} : reorder.row(project.id))} className={cn('flex items-center rounded-lg transition-colors motion-reduce:transition-none hover:bg-sidebar-accent hover:text-sidebar-accent-foreground data-menu-open:bg-sidebar-accent data-menu-open:text-sidebar-accent-foreground',
+          selectedProject && (selectedWs ? 'bg-muted/55' : 'bg-sidebar-accent font-medium text-sidebar-accent-foreground ring-1 ring-inset ring-sidebar-primary/25'), reorder.indicator)}>
+          {!switcher && (
+            <Button type="button" variant="ghost" size="icon-sm" className="shrink-0"
+              aria-label={`${collapsed ? 'Expand' : 'Collapse'} ${project.name}`} aria-expanded={!collapsed}
+              onClick={() => toggle(project.id)}>
+              <ChevronRight className={cn('text-muted-foreground transition-transform duration-150 motion-reduce:transition-none', !collapsed && 'rotate-90')} />
             </Button>
-          </DropdownMenuTrigger>
-          <DropdownMenuContent>
-            <DropdownMenuItem disabled className="font-mono text-xs">
-              {pathLabel(project.path)}
-            </DropdownMenuItem>
-            <DropdownMenuSeparator />
-            <DropdownMenuItem onSelect={() => setRenaming(true)}>Rename</DropdownMenuItem>
-            <DropdownMenuItem disabled={project.missing} onSelect={() => setShowCodegraph(true)}>CodeGraph Index</DropdownMenuItem>
-            <DropdownMenuItem disabled={project.missing} onSelect={() => setEditingPostscript(true)}>Worktree Postscript</DropdownMenuItem>
-          </DropdownMenuContent>
-        </DropdownMenu>
-        <RemoveProjectButton project={project} removal={removeProject} className="opacity-0 group-hover:opacity-100 group-focus-within:opacity-100" />
-        <Tooltip content={`New workspace in ${project.name}`}>
-          <Button
-            variant="muted"
-            size="icon-sm"
-            className="shrink-0"
-            onClick={() => useUiStore.getState().setNewWorkspaceFor(project.id)}
-            aria-label={`New workspace in ${project.name}`}
-            disabled={project.missing}
+          )}
+          {switcher ?? <button
+            {...reorder.item(project.id)}
+            type="button"
+            className="flex h-8 min-w-0 flex-1 touch-none select-none items-center gap-1.5 rounded-lg px-1.5 text-left focus-visible:outline-2 focus-visible:outline-sidebar-ring focus-visible:-outline-offset-2"
+            aria-current={selectedProject ? 'true' : undefined}
+            onClick={() => {
+              if (!selectedProject) {
+                useUiStore.getState().selectWorkspace(project.id, workspaceOrder.order[0] ?? null);
+                if (collapsed) toggle(project.id);
+              }
+            }}
           >
-            <Plus />
-          </Button>
-        </Tooltip>
-      </div>
+            <TruncatedText className={cn('min-w-0 flex-1 truncate text-sm leading-5 font-medium', selectedProject && 'font-semibold')}>{project.name}</TruncatedText>
+            {project.missing ? (
+              <Tooltip content="The project folder no longer exists">
+                <AlertTriangle className="size-3.5 shrink-0 text-st-blocked" />
+              </Tooltip>
+            ) : null}
+          </button>}
+          <Tooltip content={`New workspace in ${project.name}`}>
+            <Button
+              variant="muted"
+              size="icon-sm"
+              className="shrink-0"
+              onClick={() => useUiStore.getState().setNewWorkspaceFor(project.id)}
+              aria-label={`New workspace in ${project.name}`}
+              disabled={project.missing}
+            >
+              <Plus />
+            </Button>
+          </Tooltip>
+        </div>
+      }>
+        <DropdownMenuGroup>
+          <DropdownMenuItem disabled className="font-mono text-xs">{pathLabel(project.path)}</DropdownMenuItem>
+        </DropdownMenuGroup>
+        <DropdownMenuSeparator />
+        <DropdownMenuGroup>
+          <DropdownMenuItem onSelect={() => setRenaming(true)}>Rename</DropdownMenuItem>
+          <DropdownMenuItem disabled={project.missing} onSelect={() => setShowCodegraph(true)}>CodeGraph Index</DropdownMenuItem>
+          <DropdownMenuItem disabled={project.missing} onSelect={() => setEditingPostscript(true)}>Worktree Postscript</DropdownMenuItem>
+        </DropdownMenuGroup>
+        <DropdownMenuSeparator />
+        <DropdownMenuGroup>
+          <DropdownMenuItem disabled={removeProject.isPending} onSelect={() => removeProject.mutate(project.id)}>
+            Close project
+          </DropdownMenuItem>
+        </DropdownMenuGroup>
+      </SidebarContextMenu>
       <AnimatePresence initial={false}>
         {(switcher || !collapsed) && <ProjectList>
           {workspaces.length === 0 ? <li className="px-2 py-1.5 text-xs text-muted-foreground">No workspaces yet</li> : null}

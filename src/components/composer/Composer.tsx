@@ -231,6 +231,7 @@ export function Composer({
   visible = true,
   disabled,
   onNeedResume,
+  onSend,
   agentName = 'Agent',
   firstPrompt,
   branch,
@@ -251,6 +252,7 @@ export function Composer({
   visible?: boolean;
   disabled?: boolean;
   onNeedResume?: () => Promise<void>;
+  onSend?: () => void;
   agentName?: string;
   firstPrompt?: boolean;
   branch?: ReactNode;
@@ -566,6 +568,7 @@ export function Composer({
       });
     }
     try {
+      if (id) onSend?.();
       if (forking) {
         await forkSession(session, throughSeq === undefined ? sessionId : `${sessionId}:${throughSeq}`, throughSeq);
       } else if (clearCommand && !compact) {

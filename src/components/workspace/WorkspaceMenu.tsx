@@ -1,9 +1,10 @@
 // rename, archive, delete a workspace; warns when the worktree has uncommitted changes.
-import { useEffect, useState } from 'react';
+import { useEffect, useState, type ReactElement } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { MoreHorizontal } from 'lucide-react';
 import { Button, Kbd } from '@/components/ui/button';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuGroup, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
+import { SidebarContextMenu } from '@/components/layout/SidebarContextMenu';
 import { ConfirmDialog } from '@/components/ui/alert-dialog';
 import { ProjectCodegraphDialog } from '@/components/project/ProjectCodegraphDialog';
 import { RenameDialog } from '@/components/project/RenameDialog';
@@ -12,11 +13,9 @@ import { api, errMsg } from '@/lib/api';
 import { openInRex, openWorkspaceInZed } from '@/lib/actions';
 import { effectiveShortcut, shortcutLabel, useShortcutBindings } from '@/lib/keyboardShortcuts';
 import type { Workspace } from '@/lib/types';
-import { cn } from '@/lib/utils';
 import { useUiStore } from '@/stores/useUiStore';
 
-/** Workspace actions; `header` is the open workspace's header, `sidebar` sits in a sidebar row (shown on hover/focus). */
-export function WorkspaceMenu({ ws, variant = 'header' }: { ws: Workspace; variant?: 'header' | 'sidebar' }) {
+export function WorkspaceMenu({ ws, row }: { ws: Workspace; row?: ReactElement }) {
   const qc = useQueryClient();
   const zedShortcut = effectiveShortcut('open-in-zed', useShortcutBindings());
   const isCurrent = useUiStore((s) => s.screen === 'projects' && s.workspaceId === ws.id);
@@ -59,50 +58,54 @@ export function WorkspaceMenu({ ws, variant = 'header' }: { ws: Workspace; varia
     }
   }
 
+  const label = `Options for workspace ${ws.name ?? 'New workspace'}`;
+  const items = (
+    <>
+      <DropdownMenuGroup>
+        <DropdownMenuItem
+          disabled={ws.worktree_removed}
+          aria-keyshortcuts={isCurrent ? shortcutLabel(zedShortcut, true) : undefined}
+          onSelect={() => void openWorkspaceInZed(ws.id)}
+        >
+          Open in Zed
+          {isCurrent && <Kbd aria-hidden="true" className="ml-auto">{shortcutLabel(zedShortcut)}</Kbd>}
+        </DropdownMenuItem>
+        <DropdownMenuItem disabled={ws.worktree_removed || ws.archived_at != null}
+          onSelect={() => void openInRex(ws.id)}>
+          Open in Terminal
+        </DropdownMenuItem>
+        {isWt && ws.deleted_at == null && (
+          <DropdownMenuItem onSelect={() => setCodegraphOpen(true)}>CodeGraph Index…</DropdownMenuItem>
+        )}
+      </DropdownMenuGroup>
+      <DropdownMenuSeparator />
+      <DropdownMenuGroup>
+        <DropdownMenuItem onSelect={() => setRenaming(true)}>Rename</DropdownMenuItem>
+        <DropdownMenuItem onSelect={() => setAction('archive')}>Archive</DropdownMenuItem>
+      </DropdownMenuGroup>
+      <DropdownMenuSeparator />
+      <DropdownMenuGroup>
+        <DropdownMenuItem destructive onSelect={() => setAction('delete')}>
+          Delete workspace
+        </DropdownMenuItem>
+      </DropdownMenuGroup>
+    </>
+  );
+
   return (
     <>
-      <DropdownMenu>
-        <DropdownMenuTrigger asChild>
-          <Button
-            variant={variant === 'sidebar' ? 'muted' : 'ghost'}
-            size={variant === 'sidebar' ? 'icon-sm' : 'icon'}
-            aria-label={`Options for workspace ${ws.name ?? 'New workspace'}`}
-            onClick={(e) => e.stopPropagation()}
-            className={cn(
-              variant === 'sidebar' &&
-                'mr-1 shrink-0 opacity-0 hover:bg-sidebar-primary/10 active:bg-sidebar-primary/20 group-hover:opacity-100 focus-visible:opacity-100 data-[state=open]:bg-sidebar-primary/10 data-[state=open]:opacity-100',
-            )}
-          >
-            <MoreHorizontal />
-          </Button>
-        </DropdownMenuTrigger>
-        <DropdownMenuContent align="end">
-          <DropdownMenuGroup>
-            <DropdownMenuItem
-              disabled={ws.worktree_removed}
-              aria-keyshortcuts={isCurrent ? shortcutLabel(zedShortcut, true) : undefined}
-              onSelect={() => void openWorkspaceInZed(ws.id)}
-            >
-              Open in Zed
-              {isCurrent && <Kbd aria-hidden="true" className="ml-auto">{shortcutLabel(zedShortcut)}</Kbd>}
-            </DropdownMenuItem>
-            <DropdownMenuItem disabled={ws.worktree_removed || ws.archived_at != null}
-              onSelect={() => void openInRex(ws.id)}>
-              Open in Terminal
-            </DropdownMenuItem>
-            {isWt && ws.deleted_at == null && (
-              <DropdownMenuItem onSelect={() => setCodegraphOpen(true)}>CodeGraph Index…</DropdownMenuItem>
-            )}
-          </DropdownMenuGroup>
-          <DropdownMenuSeparator />
-          <DropdownMenuItem onSelect={() => setRenaming(true)}>Rename</DropdownMenuItem>
-          <DropdownMenuItem onSelect={() => setAction('archive')}>Archive</DropdownMenuItem>
-          <DropdownMenuSeparator />
-          <DropdownMenuItem destructive onSelect={() => setAction('delete')}>
-            Delete workspace
-          </DropdownMenuItem>
-        </DropdownMenuContent>
-      </DropdownMenu>
+      {row ? (
+        <SidebarContextMenu row={row} label={label}>{items}</SidebarContextMenu>
+      ) : (
+        <DropdownMenu>
+          <DropdownMenuTrigger asChild>
+            <Button variant="ghost" size="icon" aria-label={label} onClick={(event) => event.stopPropagation()}>
+              <MoreHorizontal />
+            </Button>
+          </DropdownMenuTrigger>
+          <DropdownMenuContent align="end">{items}</DropdownMenuContent>
+        </DropdownMenu>
+      )}
       {codegraphOpen && isWt && ws.deleted_at == null && (
         <ProjectCodegraphDialog workspace={ws} onClose={() => setCodegraphOpen(false)} />
       )}

@@ -65,6 +65,7 @@ export interface StoredHistoryEntry {
   workspace: Workspace;
   project_name: string;
   snippet: string | null;
+  completed_at: number | null;
 }
 
 /** Hit in a Claude Code transcript (~/.claude/projects), not a Herdsman/hc session. */

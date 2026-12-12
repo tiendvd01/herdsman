@@ -1061,7 +1061,15 @@ pub(crate) fn completed_turn(log: &Path) -> Option<(u64, i64)> {
     completed_turn_before(log, None)
 }
 
+pub(crate) fn last_turn_completed_at(log: &Path) -> Option<i64> {
+    read_turn_completion(log, None, true).map(|(_, ts)| ts)
+}
+
 fn completed_turn_before(log: &Path, before_seq: Option<u64>) -> Option<(u64, i64)> {
+    read_turn_completion(log, before_seq, false)
+}
+
+fn read_turn_completion(log: &Path, before_seq: Option<u64>, skip_incomplete: bool) -> Option<(u64, i64)> {
     let read_tail = || -> std::io::Result<Option<(u64, i64)>> {
         let mut file = File::open(log)?;
         let end = file.metadata()?.len();
@@ -1085,7 +1093,7 @@ fn completed_turn_before(log: &Path, before_seq: Option<u64>) -> Option<(u64, i6
                     Some("turn_end") if event["interrupted"] != true && event["is_error"] != true => {
                         return Ok(safe_integer(&event["seq"]).zip(event["ts"].as_i64()));
                     }
-                    Some("turn_end" | "user_message" | "session_started") => return Ok(None),
+                    Some("turn_end" | "user_message" | "session_started") if !skip_incomplete => return Ok(None),
                     _ => {}
                 }
             }
@@ -1489,6 +1497,7 @@ mod tests {
             let previous_turn = json!({"type": "turn_end", "seq": 1, "ts": 99});
             std::fs::write(&log, format!("{previous_turn}\n{event}\n{idle}\n")).unwrap();
             assert_eq!(completed_turn(&log), expected);
+            assert_eq!(last_turn_completed_at(&log), Some(expected.map_or(99, |(_, ts)| ts)));
         }
     }
 

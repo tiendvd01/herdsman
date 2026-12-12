@@ -3,10 +3,12 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { clearMocks, mockIPC } from '@tauri-apps/api/mocks';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { MessageList } from '@/components/conversation/MessageList';
+import { SessionView } from '@/components/conversation/SessionView';
+import { TooltipProvider } from '@/components/ui/tooltip';
 import { api } from '@/lib/api';
 import { openFindInView } from '@/lib/findInView';
 import { saveSessionScroll, sessionScroll } from '@/lib/sessionScroll';
-import type { AgentEvent } from '@/lib/types';
+import type { AgentEvent, Session, Workspace } from '@/lib/types';
 import { useSessionStore } from '@/stores/useSessionStore';
 import { useUiStore } from '@/stores/useUiStore';
 
@@ -74,6 +76,57 @@ it('animates a newly appended message when following the conversation', () => {
   const appended = container.querySelector<HTMLElement>('[data-index="1"] > div');
   expect(appended?.style.opacity).toBe('0.65');
   expect(history?.style.opacity).toBe('1');
+});
+
+it.each(['idle', 'working'] as const)('jumps to the latest when submitting from an older message while %s', async (status) => {
+  const session: Session = {
+    id: 'claude', workspace_id: 'workspace-a', engine: 'claude', status, permission_mode: 'ask',
+    hc_terminal: null, title: null, model: null, engine_session_id: null, last_seen_seq: 0,
+    pinned_tab: true, created_at: 0, updated_at: 0, ended_at: null,
+  };
+  const ws: Workspace = {
+    id: session.workspace_id, project_id: 'project-a', dir_kind: 'worktree', work_dir: '/workspace',
+    name: null, branch: null, base_branch: null, archived_at: null, worktree_removed: false, created_at: 0,
+  };
+  const enqueue = vi.fn();
+  mockIPC((command, args) => {
+    if (command === 'session_open') useSessionStore.getState().applyEvents(session.id, replies(1, 19));
+    if (command === 'session_list_commands') return { commands: [] };
+    if (command === 'session_list_models') return { models: [] };
+    if (command === 'session_prompt_queue') enqueue(args);
+  });
+  vi.spyOn(HTMLElement.prototype, 'scrollHeight', 'get').mockImplementation(function (this: HTMLElement) {
+    const content = this.firstElementChild as HTMLElement | null;
+    return Number.parseFloat(content?.style.height || '0');
+  });
+  const queryClient = new QueryClient();
+  render(
+    <QueryClientProvider client={queryClient}>
+      <TooltipProvider>
+        <SessionView session={session} ws={ws} />
+      </TooltipProvider>
+    </QueryClientProvider>,
+  );
+  const composer = screen.getByLabelText('Message the agent') as HTMLTextAreaElement;
+  await waitFor(() => expect(composer.disabled).toBe(false));
+  const viewport = screen.getByRole('region', { name: 'Conversation' });
+  scroll(viewport, 720);
+  expect(screen.getByRole('button', { name: 'Jump to latest' })).toBeTruthy();
+
+  fireEvent.change(composer, { target: { value: 'Follow up' } });
+  await act(async () => {
+    if (status === 'idle') fireEvent.click(screen.getByRole('button', { name: 'Send' }));
+    else fireEvent.keyDown(composer, { key: 'Enter' });
+  });
+
+  expect(enqueue).toHaveBeenCalledOnce();
+  expect(viewport.scrollTop).toBe(viewport.scrollHeight - viewport.clientHeight);
+  expect(screen.queryByRole('button', { name: 'Jump to latest' })).toBeNull();
+  expect(document.activeElement).toBe(composer);
+
+  const { sendingPrompts, finishSendingPrompt } = useSessionStore.getState();
+  const sending = sendingPrompts[session.id];
+  if (sending) act(() => finishSendingPrompt(session.id, sending.id));
 });
 
 it('restores the reading position and the latest message across repeated workspace switches', () => {

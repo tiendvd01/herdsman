@@ -20,7 +20,7 @@ const workspace: Workspace = {
   branch: null, base_branch: null, archived_at: null, worktree_removed: false, created_at: 10,
 };
 const saved: StoredHistoryEntry = {
-  workspace, project_name: 'Project', snippet: 'A [[query]] from Herdsman',
+  workspace, project_name: 'Project', snippet: 'A [[query]] from Herdsman', completed_at: 20,
   session: {
     id: 's1', workspace_id: 'w1', engine: 'claude', hc_terminal: null, title: 'Saved session',
     status: 'done', permission_mode: 'ask', model: null, engine_session_id: 'c1',
@@ -53,6 +53,33 @@ function renderPanel() {
   render(<QueryClientProvider client={client}><TooltipProvider><RightPanel /></TooltipProvider></QueryClientProvider>);
   return screen.getByRole('tabpanel', { name: 'History' });
 }
+
+it('keeps history ordered by the last completed turn when an older session is closed', async () => {
+  const newer: StoredHistoryEntry = {
+    ...saved, completed_at: 30,
+    session: { ...saved.session, id: 's2', engine_session_id: 'newer', title: 'Newer session', ended_at: null },
+  };
+  vi.mocked(api.historyStored).mockResolvedValue([saved, newer]);
+  vi.mocked(api.historyClaude).mockResolvedValue({ hits: [duplicate], partial: false });
+  const panel = renderPanel();
+  const rows = within(await within(panel).findByRole('list', { name: 'Sessions' }));
+  const timestamps = () => rows.getAllByRole('listitem').map((row) => row.querySelector('time')?.dateTime);
+  const expected = [new Date(30).toISOString(), new Date(20).toISOString()];
+  expect(timestamps()).toEqual(expected);
+
+  vi.mocked(api.historyStored).mockResolvedValue([
+    { ...saved, session: { ...saved.session, updated_at: 50, ended_at: 50 } }, newer,
+  ]);
+  vi.mocked(api.historyClaude).mockResolvedValue({ hits: [{ ...duplicate, updated_at: 50 }], partial: false });
+  const refresh = within(panel).getByRole('button', { name: 'Refresh session history' });
+  await waitFor(() => expect(refresh).toHaveProperty('disabled', false));
+  fireEvent.click(refresh);
+  await waitFor(() => {
+    expect(api.historyClaude).toHaveBeenCalledTimes(2);
+    expect(refresh).toHaveProperty('disabled', false);
+  });
+  expect(timestamps()).toEqual(expected);
+});
 
 it('marks busy local Claude sessions and live Herdsman sessions as running', async () => {
   vi.mocked(api.historyStored).mockResolvedValue([saved]);
@@ -118,12 +145,52 @@ it('finds a linked Codex session by CLI preview and opens the stored session onc
   await within(panel).findByRole('button', { name: /Independent Codex/ });
   expect(api.historyCodex).toHaveBeenCalledWith('w1');
   fireEvent.change(within(panel).getByRole('searchbox'), { target: { value: 'REVIEW prompt' } });
-  await waitFor(() => expect(within(panel).getAllByRole('button')).toHaveLength(1));
+  await waitFor(() => expect(within(panel).getAllByRole('listitem')).toHaveLength(1));
   const linkedRow = within(panel).getByRole('button', { name: /Managed Codex/ });
   expect(within(linkedRow).getByText(/Herdsman · Codex CLI/)).toBeTruthy();
   expect(api.historyCodex).toHaveBeenCalledTimes(1);
   fireEvent.click(linkedRow);
   await waitFor(() => expect(useUiStore.getState().tempTabs.w1).toContain('s1'));
+});
+
+it('filters the merged session list by agent and counts the visible results', async () => {
+  Element.prototype.scrollIntoView ??= () => {};
+  const modeled = { ...saved, session: { ...saved.session, model: 'claude-sonnet' } };
+  vi.mocked(api.historyStored).mockResolvedValue([modeled]);
+  vi.mocked(api.historyClaude).mockResolvedValue({ hits: [duplicate], partial: false });
+  vi.mocked(api.historyCodex).mockResolvedValue([codexOutside]);
+  const panel = renderPanel();
+  expect(await within(panel).findByText('2 sessions')).toBeTruthy();
+  expect(within(panel).getByText('claude-sonnet')).toBeTruthy();
+
+  const filter = within(panel).getByRole('combobox', { name: 'Filter by agent' });
+  fireEvent.keyDown(filter, { key: 'Enter' });
+  fireEvent.keyDown(await screen.findByRole('option', { name: 'Codex' }), { key: 'Enter' });
+  expect(within(panel).getByText('1 session')).toBeTruthy();
+  expect(within(panel).getByRole('button', { name: /CLI Codex conversation/ })).toBeTruthy();
+  expect(within(panel).queryByRole('button', { name: /Saved session/ })).toBeNull();
+
+  fireEvent.change(within(panel).getByRole('searchbox'), { target: { value: 'review prompt' } });
+  expect(await within(panel).findByText('1 result')).toBeTruthy();
+  fireEvent.keyDown(filter, { key: 'Enter' });
+  fireEvent.keyDown(await screen.findByRole('option', { name: 'Echo' }), { key: 'Enter' });
+  expect(within(panel).getByText('0 results')).toBeTruthy();
+  expect(within(panel).getByText('No matching sessions')).toBeTruthy();
+});
+
+it('refreshes history in the current scope without clearing the search', async () => {
+  vi.mocked(api.historyStored).mockResolvedValue([saved]);
+  vi.mocked(api.historyClaude).mockResolvedValue({ hits: [], partial: false });
+  const panel = renderPanel();
+  const search = within(panel).getByRole<HTMLInputElement>('searchbox');
+  fireEvent.change(search, { target: { value: 'query' } });
+  await within(panel).findByText('1 result');
+
+  fireEvent.click(within(panel).getByRole('button', { name: 'Refresh session history' }));
+  await waitFor(() => expect(api.historyCodex).toHaveBeenCalledTimes(2));
+  expect(vi.mocked(api.historyStored).mock.calls).toEqual([['', 'w1'], ['query', 'w1'], ['', 'w1'], ['query', 'w1']]);
+  expect(api.historyClaude).toHaveBeenLastCalledWith('query', 'w1');
+  expect(search.value).toBe('query');
 });
 
 it('opens an All projects result in the selected workspace using its original working folder', async () => {

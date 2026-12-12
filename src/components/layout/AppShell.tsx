@@ -71,13 +71,12 @@ export function AppShell() {
   const workspaceId = useUiStore((s) => s.workspaceId);
   const [skillsSelection, setSkillsSelection] = useState<string>();
   const projectQuery = useSavedProjects(projectSettingsVisible);
-  const pickerQuery = pullRequestsVisible ? pullRequests.projectQuery : projectQuery;
-  const pickerProjects = new Map(pickerQuery.data?.map((project) => [project.id, project]));
+  const pickerProjects = new Map(projectQuery.data?.map((project) => [project.id, project]));
   const orderedPickerProjects = readProjectOrder([...pickerProjects.keys()]).map((id) => pickerProjects.get(id)!);
   const skillsProjectId = pickerProjects.get(skillsSelection ?? workspaceProjectId ?? '')?.id ?? orderedPickerProjects[0]?.id;
 
   const terminalProjectId = workspaceId ? workspaceProjectId
-    : pullRequestsVisible ? pickerProjects.get(pullRequests.projectId ?? '')?.id
+    : pullRequestsVisible ? (pullRequests.projectId === allProjects ? undefined : pullRequests.projectId)
     : projectSettingsVisible ? skillsProjectId
     : workspaceProjectId;
 
@@ -143,14 +142,13 @@ export function AppShell() {
         {fileClose.dialog}
         <NavigationRail unread={pullRequests.unread} mentionsUnread={mentionsUnread} />
         <div hidden={!projectsVisible} className={!projectsVisible ? undefined : 'contents'}><Sidebar pullRequestsByProject={pullRequests.worktreePullsByProject} /></div>
-        {(pullRequestsVisible || projectSettingsVisible) && (
+        {projectSettingsVisible && (
           <ProjectPickerSidebar
             projects={orderedPickerProjects}
-            selectedId={pullRequestsVisible ? pullRequests.projectId : skillsProjectId}
-            allProjectsId={pullRequestsVisible ? allProjects : undefined}
-            pending={pickerQuery.isPending && (!pullRequestsVisible || isTauri())}
-            onRetry={pickerQuery.isError ? () => void pickerQuery.refetch() : undefined}
-            onSelect={pullRequestsVisible ? pullRequests.selectProject : setSkillsSelection}
+            selectedId={skillsProjectId}
+            pending={projectQuery.isPending}
+            onRetry={projectQuery.isError ? () => void projectQuery.refetch() : undefined}
+            onSelect={setSkillsSelection}
           />
         )}
         {screen === 'settings' && <SettingsSidebar section={settingsSection} onSelect={setSettingsSection} />}

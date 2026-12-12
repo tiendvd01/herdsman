@@ -3,10 +3,11 @@ import { defaultKeymap, history, historyKeymap } from '@codemirror/commands';
 import { syntaxHighlighting } from '@codemirror/language';
 import { Compartment, EditorState } from '@codemirror/state';
 import { EditorView, keymap, lineNumbers } from '@codemirror/view';
-import { useMutation, useQuery } from '@tanstack/react-query';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogFooter, DialogHeader } from '@/components/ui/dialog';
 import { Spinner } from '@/components/ui/spinner';
+import { toast } from '@/components/ui/toast';
 import { api, errMsg } from '@/lib/api';
 import { codeHighlightStyle, languageForFile } from '@/lib/highlightCode';
 
@@ -28,10 +29,11 @@ const shellEditorTheme = EditorView.theme({
   '&.cm-focused': { outline: 'none' },
 });
 
-function ShellCommandEditor({ initialCommand, editor, disabled }: {
+function ShellCommandEditor({ initialCommand, editor, disabled, autoFocus }: {
   initialCommand: string;
   editor: MutableRefObject<EditorView | null>;
   disabled: boolean;
+  autoFocus: boolean;
 }) {
   const [initial] = useState(initialCommand);
   const host = useRef<HTMLDivElement>(null);
@@ -55,7 +57,7 @@ function ShellCommandEditor({ initialCommand, editor, disabled }: {
       ],
     });
     editor.current = view;
-    view.focus();
+    if (autoFocus) view.focus();
     void languageForFile('postscript.sh').then((support) => {
       if (editor.current === view && support) view.dispatch({ effects: shellEditorLanguage.reconfigure(support) });
     }).catch(() => {});
@@ -63,7 +65,7 @@ function ShellCommandEditor({ initialCommand, editor, disabled }: {
       editor.current = null;
       view.destroy();
     };
-  }, [editor, fieldId, initial]);
+  }, [autoFocus, editor, fieldId, initial]);
 
   useEffect(() => {
     editor.current?.dispatch({ effects: shellEditorReadOnly.reconfigure([
@@ -83,9 +85,15 @@ function ShellCommandEditor({ initialCommand, editor, disabled }: {
 }
 
 export function WorktreePostscriptDialog({ projectId, onClose }: { projectId: string; onClose: () => void }) {
+  return <WorktreePostscriptSettings projectId={projectId} onClose={onClose} />;
+}
+
+export function WorktreePostscriptSettings({ projectId, onClose }: { projectId: string; onClose?: () => void }) {
   const editor = useRef<EditorView | null>(null);
+  const qc = useQueryClient();
+  const queryKey = ['project-postscript', projectId];
   const query = useQuery({
-    queryKey: ['project-postscript', projectId],
+    queryKey,
     queryFn: () => api.projectPostscriptGet(projectId),
     staleTime: 0,
     gcTime: 0,
@@ -93,28 +101,47 @@ export function WorktreePostscriptDialog({ projectId, onClose }: { projectId: st
   });
   const save = useMutation({
     mutationFn: (command: string) => api.projectPostscriptSet(projectId, command),
-    onSuccess: onClose,
+    onSuccess: (_, command) => {
+      if (onClose) {
+        onClose();
+      } else {
+        qc.setQueryData(queryKey, command.trim() ? command : null);
+        toast('Saved worktree postscript');
+      }
+    },
   });
   const error = save.error ?? query.error;
+
+  const submit = <Button type="submit" disabled={!query.isSuccess || save.isPending}>{onClose ? 'Save' : 'Save command'}</Button>;
+  const form = (
+    <form onSubmit={(event) => {
+      event.preventDefault();
+      if (editor.current && query.isSuccess && !save.isPending) save.mutate(editor.current.state.sliceDoc());
+    }}>
+      {query.isPending && <Spinner label="Loading postscript" />}
+      {query.data !== undefined && (
+        <ShellCommandEditor key={projectId} initialCommand={query.data ?? ''} editor={editor} disabled={save.isPending} autoFocus={!!onClose} />
+      )}
+      {error && <p role="alert" className="mt-2 text-sm text-destructive">{errMsg(error)}</p>}
+      {onClose ? (
+        <DialogFooter className="mt-4">
+          <Button type="button" variant="outline" onClick={onClose} disabled={save.isPending}>Cancel</Button>
+          {submit}
+        </DialogFooter>
+      ) : (
+        <div className="mt-3">
+          {query.isError ? <Button type="button" variant="outline" onClick={() => void query.refetch()}>Retry</Button> : submit}
+        </div>
+      )}
+    </form>
+  );
+  if (!onClose) return form;
 
   return (
     <Dialog open onOpenChange={(open) => { if (!open && !save.isPending) onClose(); }}>
       <DialogContent>
         <DialogHeader title="Worktree Postscript" />
-        <form onSubmit={(event) => {
-          event.preventDefault();
-          if (editor.current && query.isSuccess && !save.isPending) save.mutate(editor.current.state.sliceDoc());
-        }}>
-          {query.isPending && <Spinner label="Loading postscript" />}
-          {query.data !== undefined && (
-            <ShellCommandEditor key={projectId} initialCommand={query.data ?? ''} editor={editor} disabled={save.isPending} />
-          )}
-          {error && <p role="alert" className="mt-2 text-sm text-destructive">{errMsg(error)}</p>}
-          <DialogFooter className="mt-4">
-            <Button type="button" variant="outline" onClick={onClose} disabled={save.isPending}>Cancel</Button>
-            <Button type="submit" disabled={!query.isSuccess || save.isPending}>Save</Button>
-          </DialogFooter>
-        </form>
+        {form}
       </DialogContent>
     </Dialog>
   );
